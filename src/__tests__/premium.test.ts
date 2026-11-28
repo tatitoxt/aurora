@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { licenseIsPremium, premiumEnforced } from "../premium";
+import { licenseIsPremium, premiumEnforced, premiumEnforcedFor } from "../premium";
 import { premiumCheckoutUrl } from "../PremiumLock";
 
 describe("premium tier", () => {
@@ -15,10 +15,11 @@ describe("premium tier", () => {
     expect(licenseIsPremium({ state: "offline", grace_until_ms: Date.now() - 1 })).toBe(false);
   });
 
-  it("stays open while no Lemon Squeezy product is configured", () => {
-    // branding.json ships licenseProductId 0 until the store product exists;
-    // locking users out before checkout exists would be wrong.
-    expect(premiumEnforced()).toBe(false);
+  it("fails closed in the packaged app when no Lemon Squeezy product is configured", () => {
+    expect(premiumEnforcedFor(true, 0)).toBe(true);
+    expect(premiumEnforcedFor(true, 123)).toBe(true);
+    expect(premiumEnforcedFor(false, 0)).toBe(false);
+    expect(premiumEnforced()).toBe(false); // Vitest uses the browser preview bridge.
   });
 
   it("does not expose a placeholder or third-party checkout as a purchase link", () => {
