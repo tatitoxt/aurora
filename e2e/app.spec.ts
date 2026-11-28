@@ -83,6 +83,9 @@ test.describe("Free and premium tier boundaries", () => {
     await page.goto(`${APP}/#/browse`);
     await expect(page.locator(".brw")).toBeVisible();
     await expect(page.locator(".premlock")).toHaveCount(0);
+    await page.getByRole("button", { name: "Lyrics", exact: true }).click();
+    await expect(page.locator(".brw__lyrics")).toBeVisible();
+    await expect(page.locator(".brw__lyricslist p").first()).toContainText("Lights out");
 
     await page.goto(`${APP}/#/hud`);
     await expect(page.locator(".hud--locked .premlock")).toBeVisible();
