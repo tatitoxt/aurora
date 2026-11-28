@@ -550,6 +550,26 @@ export const bridge = {
               artworkUrl,
             })),
           ),
+  catalogCollection: (collectionId: number): Promise<CatalogSong[]> =>
+    isTauri()
+      ? invokeCmd<CatalogSong[]>("catalog_collection", { collectionId })
+      : fetch(`https://itunes.apple.com/lookup?id=${collectionId}&entity=song`)
+          .then((r) => r.json())
+          .then((j: { results: Record<string, string & number>[] }) =>
+            j.results.slice(1).map((r) => ({
+              title: r.trackName,
+              artist: r.artistName,
+              album: r.collectionName,
+              durationMs: r.trackTimeMillis,
+              artworkUrl: String(r.artworkUrl100 ?? "").replace("100x100bb", "300x300bb"),
+              previewUrl: r.previewUrl ? String(r.previewUrl) : undefined,
+              collectionArtist: r.collectionArtistName ? String(r.collectionArtistName) : undefined,
+              discNumber: typeof r.discNumber === "number" ? r.discNumber : undefined,
+              trackNumber: typeof r.trackNumber === "number" ? r.trackNumber : undefined,
+              collectionId: typeof r.collectionId === "number" ? r.collectionId : collectionId,
+            })),
+          )
+          .catch(() => []),
   extPlay: (provider: string, query: string): Promise<boolean> =>
     isTauri()
       ? invokeCmd<boolean>("ext_play", { provider, query })

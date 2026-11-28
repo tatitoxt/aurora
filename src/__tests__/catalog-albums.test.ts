@@ -25,6 +25,24 @@ describe("catalog album metadata", () => {
     }
   });
 
+  it("loads a selected collection from the iTunes lookup endpoint", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      json: async () => ({ results: [
+        { wrapperType: "collection", collectionId: 42 },
+        { wrapperType: "track", collectionId: 42, trackName: "Track", artistName: "Artist", collectionName: "Album", trackTimeMillis: 1000 },
+      ] }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const rows = await bridge.catalogCollection(42);
+      expect(fetchMock.mock.calls[0][0]).toContain("lookup?id=42&entity=song");
+      expect(rows).toHaveLength(1);
+      expect(rows[0].collectionId).toBe(42);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("keeps different editions distinct using collection ids", () => {
     const songs = [
       song({ title: "Track 1", collectionId: 10 }),

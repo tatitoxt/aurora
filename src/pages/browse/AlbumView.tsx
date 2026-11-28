@@ -15,6 +15,7 @@ export default function AlbumView({
   loading,
   playExternal,
   goArtist,
+  collectionId,
 }: {
   artist: string;
   album: string;
@@ -22,6 +23,7 @@ export default function AlbumView({
   loading: boolean;
   playExternal: (query: string) => void;
   goArtist: (name: string) => void;
+  collectionId?: number;
 }) {
   const t = useT();
   const previewing = usePreviewing();
@@ -39,6 +41,7 @@ export default function AlbumView({
           <button className="brw__alartist" onClick={() => goArtist(artist)} title={artist}>
             {artist}
           </button>
+          {collectionId != null && <small>Release #{collectionId}</small>}
           {songs.length > 0 && (
             <small>
               {songs.length} {t("lib.tracks")}
