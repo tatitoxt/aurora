@@ -14,6 +14,10 @@ test.describe("Noctbeat landing", () => {
   test("shows honest checkout status and links to the release page", async ({ page }) => {
     await page.goto("/");
     await expect(page.locator("#buy-link")).toHaveAttribute("aria-disabled", "true");
+    await expect(page.locator("#buy-link")).toHaveAttribute("tabindex", "-1");
+    await expect(page.locator("#buy-link")).toHaveAttribute("href", "#pricing");
+    await expect(page.locator("#buy-link")).not.toBeFocused();
+    expect(new URL(page.url()).hash).toBe("");
     await expect(page.locator("#hero-download")).toHaveAttribute("href", "https://github.com/tatitoxt/aurora/releases");
     await expect(page.locator("#nav-download")).toHaveAttribute("href", "https://github.com/tatitoxt/aurora/releases");
     await expect(page.locator("#closing-download")).toHaveAttribute("href", "https://github.com/tatitoxt/aurora/releases");
@@ -21,6 +25,17 @@ test.describe("Noctbeat landing", () => {
     await expect(page.locator("#download")).toContainText("first release is ready");
     await page.locator("#lang-toggle").click();
     await expect(page.locator("#download")).toContainText("primer release");
+  });
+
+  test("does not enable checkout for an unrelated or malformed URL", async ({ page }) => {
+    await page.addInitScript(() => {
+      const branding = (window as unknown as { BRANDING: { checkoutUrl: string; licenseProductId: number } }).BRANDING;
+      branding.checkoutUrl = "https://evil.example/checkout/buy/real-looking-id";
+      branding.licenseProductId = 12345;
+    });
+    await page.goto("/");
+    await expect(page.locator("#buy-link")).toHaveAttribute("aria-disabled", "true");
+    await expect(page.locator("#buy-link")).toHaveAttribute("href", "#pricing");
   });
 
   test("toggles ES/EN copy", async ({ page }) => {

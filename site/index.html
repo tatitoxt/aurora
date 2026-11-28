@@ -111,7 +111,18 @@
       document.getElementById("year").textContent = new Date().getFullYear();
       const checkout = BRANDING.checkoutUrl || "";
       const buyLink = document.getElementById("buy-link");
-      const checkoutReady = checkout.startsWith("https://") && !checkout.includes("REPLACE_WITH_PRODUCT_ID");
+      const configuredCheckoutUrl = (() => {
+        try {
+          const url = new URL(checkout);
+          return url.protocol === "https:" &&
+            url.hostname === "noctbeat.lemonsqueezy.com" &&
+            /^\/checkout\/buy\/[A-Za-z0-9_-]+$/.test(url.pathname) &&
+            !url.pathname.includes("REPLACE_WITH_PRODUCT_ID");
+        } catch {
+          return false;
+        }
+      })();
+      const checkoutReady = configuredCheckoutUrl && Number(BRANDING.licenseProductId) > 0;
       if (checkoutReady) {
         buyLink.href = checkout;
         buyLink.target = "_blank";
@@ -120,7 +131,9 @@
       } else {
         buyLink.href = "#pricing";
         buyLink.setAttribute("aria-disabled", "true");
+        buyLink.setAttribute("tabindex", "-1");
         buyLink.title = "Checkout is not available yet";
+        buyLink.addEventListener("click", (event) => event.preventDefault());
       }
       document.querySelectorAll("a[href^='#']").forEach((anchor) => anchor.addEventListener("click", (event) => {
         const target = document.querySelector(anchor.getAttribute("href"));
