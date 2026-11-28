@@ -1,38 +1,58 @@
 import { expect, test } from "@playwright/test";
 
 test.describe("Noctbeat landing", () => {
-  test("renders hero, features and buy link", async ({ page }) => {
+  test("explains the free player and premium immersive tier", async ({ page }) => {
     await page.goto("/");
-    await expect(page.locator("h1")).toContainText("floats over everything");
-    await expect(page.locator(".card")).toHaveCount(12);
-    await expect(page.locator("#extension")).toContainText("extension");
-    await expect(page.locator("#buy-link")).toHaveAttribute("href", /lemonsqueezy|noctbeat/);
-    await expect(page.locator("nav")).toContainText("Noctbeat");
+    await expect(page.locator("h1")).toContainText("Your music.");
+    await expect(page.locator("#experience")).toContainText("FREE, ALWAYS");
+    await expect(page.locator("#experience")).toContainText("THE IMMERSIVE SIDE");
+    await expect(page.locator("#experience")).toContainText("Lyrics in the Browse player");
+    await expect(page.locator("#pricing")).toContainText("One-time license, no subscription");
+    await expect(page.locator(".site-header")).toContainText("Noctbeat");
   });
 
-  test("download buttons link the stable installers with unsigned-app help", async ({ page }) => {
+  test("shows honest checkout status and links to the release page", async ({ page }) => {
     await page.goto("/");
-    await expect(page.locator("#dl-win")).toHaveAttribute("href", /releases\/latest\/download\/Noctbeat-Windows-Setup\.exe$/);
-    await expect(page.locator("#dl-mac")).toHaveAttribute("href", /releases\/latest\/download\/Noctbeat-macOS\.dmg$/);
-    await expect(page.locator("#download")).toContainText("Run anyway");
+    await expect(page.locator("#buy-link")).toHaveAttribute("aria-disabled", "true");
+    await expect(page.locator("#hero-download")).toHaveAttribute("href", "https://github.com/tatitoxt/aurora/releases");
+    await expect(page.locator("#nav-download")).toHaveAttribute("href", "https://github.com/tatitoxt/aurora/releases");
+    await expect(page.locator("#closing-download")).toHaveAttribute("href", "https://github.com/tatitoxt/aurora/releases");
+    await expect(page.locator("#pricing")).toContainText("checkout will appear here when sales open");
+    await expect(page.locator("#download")).toContainText("first release is ready");
     await page.locator("#lang-toggle").click();
-    await expect(page.locator("#dl-mac")).toContainText("Descargar para Mac");
-    await expect(page.locator("#download")).toContainText("Abrir");
+    await expect(page.locator("#download")).toContainText("primer release");
   });
 
   test("toggles ES/EN copy", async ({ page }) => {
     await page.goto("/");
     await page.locator("#lang-toggle").click();
-    await expect(page.locator("h1")).toContainText("flota sobre todo");
+    await expect(page.locator("h1")).toContainText("Tu música.");
     await expect(page.locator("html")).toHaveAttribute("lang", "es");
     await page.locator("#lang-toggle").click();
-    await expect(page.locator("h1")).toContainText("floats over everything");
+    await expect(page.locator("h1")).toContainText("Your music.");
   });
 
   test("remembers language across reload", async ({ page }) => {
     await page.goto("/");
     await page.locator("#lang-toggle").click();
     await page.reload();
-    await expect(page.locator("h1")).toContainText("flota sobre todo");
+    await expect(page.locator("h1")).toContainText("Tu música.");
+  });
+
+  test("mobile navigation opens and closes on section selection", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+    await page.locator("#menu-toggle").click();
+    await expect(page.locator("#menu-toggle")).toHaveAttribute("aria-expanded", "true");
+    await expect(page.locator("#mobile-nav")).toBeVisible();
+    await page.locator("#mobile-nav a[href='#pricing']").click();
+    await expect(page.locator("#menu-toggle")).toHaveAttribute("aria-expanded", "false");
+    await expect(page.locator("#mobile-nav")).toBeHidden();
+  });
+
+  test("answers product and availability questions", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.locator(".faq-list")).toContainText("Noctbeat doesn’t host a music catalog");
+    await expect(page.locator(".faq-list")).toContainText("The one-time license and public installers are not live yet");
   });
 });
