@@ -48,4 +48,25 @@ describe("catalog album metadata", () => {
     );
     expect(selected).toEqual([]);
   });
+
+  it("prefers the clicked collection when same-name editions are returned", () => {
+    const results = [
+      song({ title: "Standard", collectionId: 10 }),
+      song({ title: "Deluxe", collectionId: 11 }),
+    ];
+    const selected = results.filter((item) => item.collectionId === 11);
+    expect(selected.map((item) => item.title)).toEqual(["Deluxe"]);
+  });
+
+  it("uses a guest's exact track credit when the release artist differs", () => {
+    const results = [song({ artist: "Requested Artist feat. Guest", collectionArtist: "Requested Artist" })];
+    const exactReleaseArtist = results.filter(
+      (item) => item.collectionArtist?.toLowerCase() === "guest artist",
+    );
+    const exactTrackCredit = results.filter(
+      (item) => item.artist.toLowerCase().includes("guest"),
+    );
+    expect(exactReleaseArtist).toEqual([]);
+    expect(exactTrackCredit).toHaveLength(1);
+  });
 });

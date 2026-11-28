@@ -34,7 +34,7 @@ export default function SearchView({
   openPlaylist: (p: PlaylistFile) => void;
   playlists: PlaylistFile[];
   goArtist: (name: string) => void;
-  goAlbum: (artist: string, album: string) => void;
+  goAlbum: (artist: string, album: string, collectionId?: number) => void;
 }) {
   const t = useT();
   return (

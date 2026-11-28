@@ -47,7 +47,7 @@ export default function SearchPanel({
       view onto the history stack) instead of the internal sub-page. */
   onArtist?: (name: string) => void;
   /** Route album clicks externally (Browse owns album pages/history). */
-  onAlbum?: (artist: string, album: string) => void;
+  onAlbum?: (artist: string, album: string, collectionId?: number) => void;
   /** Spotify-style section filter for the caller's filter chips. */
   filter?: "all" | "songs" | "artists" | "albums" | "none";
 }) {
@@ -243,7 +243,7 @@ export default function SearchPanel({
                           ? s.collectionId === a.collectionId
                           : s.album === a.album && (s.collectionArtist || s.artist) === a.artist,
                       );
-                      if (onAlbum) onAlbum(a.artist, a.album);
+                      if (onAlbum) onAlbum(a.artist, a.album, a.collectionId);
                       else if (firstTrack) play(firstTrack);
                     }}
                   >
