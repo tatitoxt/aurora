@@ -47,6 +47,9 @@ impl Http for UreqHttp {
 pub struct LicenseClient<'a> {
     pub base_url: &'a str,
     pub http: &'a dyn Http,
+    /// Expected Lemon Squeezy product. Zero disables licensing and must
+    /// never be interpreted as accepting keys from every product.
+    pub license_product_id: u64,
     /// Where `license.json` (last good validation) is persisted.
     pub state_path: PathBuf,
     pub instance_name: String,
@@ -67,13 +70,14 @@ struct StoredLicense {
 
 impl<'a> LicenseClient<'a> {
     fn expected_product_id(&self) -> u64 {
-        crate::branding::branding().license_product_id
+        self.license_product_id
     }
 
     pub fn new(http: &'a dyn Http, state_path: impl Into<PathBuf>) -> Self {
         Self {
             base_url: "https://api.lemonsqueezy.com",
             http,
+            license_product_id: crate::branding::branding().license_product_id,
             state_path: state_path.into(),
             instance_name: "noctbeat-desktop".into(),
             now_ms: crate::lyrics::unix_ms,
@@ -96,6 +100,12 @@ impl<'a> LicenseClient<'a> {
     /// instance bound to this machine name. Persists the key, the customer
     /// email and the instance id for offline grace and later deactivation.
     pub fn activate(&self, key: &str) -> LicenseState {
+        let product_id = self.expected_product_id();
+        if product_id == 0 {
+            return LicenseState::Invalid {
+                reason: "license product is not configured".into(),
+            };
+        }
         let body = format!(
             "license_key={}&instance_name={}",
             urlencoded(key),
@@ -103,7 +113,7 @@ impl<'a> LicenseClient<'a> {
         );
         let url = format!("{}/v1/licenses/activate", self.base_url);
         match self.http.post_json(&url, &body) {
-            Ok(text) => match parse_activate(&text, self.expected_product_id()) {
+            Ok(text) => match parse_activate(&text, product_id) {
                 Ok(Some(act)) => {
                     let prev = self.read();
                     let st = StoredLicense {
@@ -152,6 +162,13 @@ impl<'a> LicenseClient<'a> {
         let Some(stored) = self.read() else {
             return LicenseState::Unlicensed;
         };
+        let product_id = self.expected_product_id();
+        if product_id == 0 {
+            let _ = std::fs::remove_file(&self.state_path);
+            return LicenseState::Invalid {
+                reason: "license product is not configured".into(),
+            };
+        }
         let body = match &stored.instance_id {
             Some(id) => format!(
                 "license_key={}&instance_id={}",
@@ -166,7 +183,7 @@ impl<'a> LicenseClient<'a> {
         };
         let url = format!("{}/v1/licenses/validate", self.base_url);
         match self.http.post_json(&url, &body) {
-            Ok(text) => match parse_validate(&text, self.expected_product_id()) {
+            Ok(text) => match parse_validate(&text, product_id) {
                 Ok(Some(email)) => {
                     let st = StoredLicense {
                         last_validated_ms: (self.now_ms)(),
@@ -270,6 +287,9 @@ struct Activation {
 /// Returns Ok(Some(Activation)), Ok(None) not activated,
 /// Err(reason) malformed.
 fn parse_activate(text: &str, expected_product_id: u64) -> Result<Option<Activation>, String> {
+    if expected_product_id == 0 {
+        return Err("license product is not configured".into());
+    }
     let v: serde_json::Value =
         serde_json::from_str(text).map_err(|e| format!("bad response: {e}"))?;
     let activated = v
@@ -286,15 +306,13 @@ fn parse_activate(text: &str, expected_product_id: u64) -> Result<Option<Activat
     if status != "active" {
         return Err(format!("license status is '{status}'"));
     }
-    if expected_product_id != 0 {
-        let pid = v
-            .pointer("/license_key/product_id")
-            .or_else(|| v.pointer("/meta/product_id"))
-            .and_then(|x| x.as_u64())
-            .unwrap_or(0);
-        if pid != expected_product_id {
-            return Err("key belongs to a different product".to_string());
-        }
+    let pid = v
+        .pointer("/license_key/product_id")
+        .or_else(|| v.pointer("/meta/product_id"))
+        .and_then(|x| x.as_u64())
+        .unwrap_or(0);
+    if pid != expected_product_id {
+        return Err("key belongs to a different product".to_string());
     }
     let email = v
         .get("customer_email")
@@ -315,6 +333,9 @@ fn parse_activate(text: &str, expected_product_id: u64) -> Result<Option<Activat
 /// customer_email?}` — success = valid && status=="active".
 /// Returns Ok(Some(email)) valid, Ok(None) invalid, Err(reason) malformed.
 fn parse_validate(text: &str, expected_product_id: u64) -> Result<Option<Option<String>>, String> {
+    if expected_product_id == 0 {
+        return Err("license product is not configured".into());
+    }
     let v: serde_json::Value =
         serde_json::from_str(text).map_err(|e| format!("bad response: {e}"))?;
     let valid = v.get("valid").and_then(|x| x.as_bool()).unwrap_or(false);
@@ -328,16 +349,13 @@ fn parse_validate(text: &str, expected_product_id: u64) -> Result<Option<Option<
     if status != "active" {
         return Err(format!("license status is '{status}'"));
     }
-    // A key is only valid for THIS product once a product id is configured.
-    if expected_product_id != 0 {
-        let pid = v
-            .pointer("/license_key/product_id")
-            .or_else(|| v.pointer("/meta/product_id"))
-            .and_then(|x| x.as_u64())
-            .unwrap_or(0);
-        if pid != expected_product_id {
-            return Err("key belongs to a different product".to_string());
-        }
+    let pid = v
+        .pointer("/license_key/product_id")
+        .or_else(|| v.pointer("/meta/product_id"))
+        .and_then(|x| x.as_u64())
+        .unwrap_or(0);
+    if pid != expected_product_id {
+        return Err("key belongs to a different product".to_string());
     }
     let email = v
         .get("customer_email")
@@ -353,6 +371,17 @@ fn unused(_: &Path) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn configured_client<'a>(
+        http: &'a dyn Http,
+        state_path: impl Into<PathBuf>,
+    ) -> LicenseClient<'a> {
+        let mut client = LicenseClient::new(http, state_path);
+        // Tests exercising the vendor flow use a known product id; the
+        // dedicated missing-product tests retain the production default.
+        client.license_product_id = 123;
+        client
+    }
 
     struct MockHttp(Result<String, String>);
     impl Http for MockHttp {
@@ -391,13 +420,14 @@ mod tests {
     /// `licenses/activate` response shape; `valid:true` is harmless extra so
     /// the same mock can answer a follow-up `licenses/validate`.
     const ACT: &str = r#"{"activated":true,"valid":true,"license_key":{"status":"active"},
-        "instance":{"id":"inst1"},"customer_email":"a@b.c"}"#;
+        "instance":{"id":"inst1"},"customer_email":"a@b.c",
+        "meta":{"product_id":123}}"#;
 
     #[test]
     fn activate_valid_persists() {
         let http = MockHttp(Ok(ACT.into()));
         let dir = tmp("a");
-        let c = LicenseClient::new(&http, dir.join("license.json"));
+        let c = configured_client(&http, dir.join("license.json"));
         match c.activate("KEY") {
             LicenseState::Valid { customer_email, .. } => {
                 assert_eq!(customer_email.as_deref(), Some("a@b.c"))
@@ -416,7 +446,7 @@ mod tests {
     fn activate_posts_to_activate_endpoint() {
         let http = RecordingHttp::ok(ACT);
         let dir = tmp("ep");
-        let c = LicenseClient::new(&http, dir.join("license.json"));
+        let c = configured_client(&http, dir.join("license.json"));
         c.activate("K E Y");
         let posts = http.posts.borrow();
         assert_eq!(posts.len(), 1);
@@ -427,11 +457,57 @@ mod tests {
     }
 
     #[test]
+    fn activation_without_product_id_fails_before_network_call() {
+        let http = RecordingHttp::ok(ACT);
+        let dir = tmp("missing-product-activate");
+        let c = LicenseClient::new(&http, dir.join("license.json"));
+        let state = c.activate("KEY");
+        assert!(
+            matches!(state, LicenseState::Invalid { ref reason } if reason.contains("product is not configured"))
+        );
+        assert!(http.posts.borrow().is_empty());
+        assert!(!dir.join("license.json").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn refresh_without_product_id_removes_stored_license_without_network_call() {
+        let http = RecordingHttp::ok(ACT);
+        let dir = tmp("missing-product-refresh");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("license.json");
+        std::fs::write(
+            &path,
+            r#"{"key":"KEY","customer_email":"a@b.c","last_validated_ms":1,"instance_id":"inst1"}"#,
+        )
+        .unwrap();
+        let c = LicenseClient::new(&http, &path);
+        let state = c.refresh();
+        assert!(
+            matches!(state, LicenseState::Invalid { ref reason } if reason.contains("product is not configured"))
+        );
+        assert!(http.posts.borrow().is_empty());
+        assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parsers_reject_active_license_when_product_id_is_unconfigured() {
+        assert!(matches!(
+            parse_activate(ACT, 0),
+            Err(reason) if reason.contains("product is not configured")
+        ));
+        assert!(parse_validate(ACT, 0)
+            .unwrap_err()
+            .contains("product is not configured"));
+    }
+
+    #[test]
     fn refresh_sends_instance_id() {
         let http = RecordingHttp::ok(ACT);
         let dir = tmp("ri");
         let path = dir.join("license.json");
-        let c = LicenseClient::new(&http, &path);
+        let c = configured_client(&http, &path);
         c.activate("KEY");
         c.refresh();
         let posts = http.posts.borrow();
@@ -446,16 +522,17 @@ mod tests {
         let http = RecordingHttp::ok(ACT);
         let dir = tmp("rp");
         let path = dir.join("license.json");
-        let c = LicenseClient::new(&http, &path);
+        let c = configured_client(&http, &path);
         c.activate("KEY1");
         // Second activation mints a new instance; the old one must be freed.
         let http2 = RecordingHttp::ok(
             r#"{"activated":true,"valid":true,"license_key":{"status":"active"},
-                "instance":{"id":"inst2"},"customer_email":"a@b.c"}"#,
+                "instance":{"id":"inst2"},"customer_email":"a@b.c",
+                "meta":{"product_id":123}}"#,
         );
         let c2 = LicenseClient {
             http: &http2,
-            ..LicenseClient::new(&http2, &path)
+            ..configured_client(&http2, &path)
         };
         match c2.activate("KEY2") {
             LicenseState::Valid { .. } => {}
@@ -477,7 +554,7 @@ mod tests {
         // A file where the license directory should be: create_dir_all fails.
         let blocker = dir.join("not-a-dir");
         std::fs::write(&blocker, "x").unwrap();
-        let c = LicenseClient::new(&http, blocker.join("license.json"));
+        let c = configured_client(&http, blocker.join("license.json"));
         match c.activate("KEY") {
             LicenseState::Invalid { reason } => assert!(reason.contains("save")),
             s => panic!("expected Invalid, got {s:?}"),
@@ -494,7 +571,7 @@ mod tests {
         let http = RecordingHttp::ok(ACT);
         let dir = tmp("dc");
         let path = dir.join("license.json");
-        let c = LicenseClient::new(&http, &path);
+        let c = configured_client(&http, &path);
         c.activate("KEY");
         assert!(path.exists());
         c.deactivate().unwrap();
@@ -521,7 +598,7 @@ mod tests {
             r#"{"key":"K","customer_email":null,"last_validated_ms":1,"instance_id":"i9"}"#,
         )
         .unwrap();
-        let c = LicenseClient::new(&http, &path);
+        let c = configured_client(&http, &path);
         c.deactivate().unwrap();
         assert!(!path.exists());
         let posts = http.posts.borrow();
@@ -535,7 +612,7 @@ mod tests {
         let http = MockHttp(Ok(
             r#"{"valid":false,"error":"license_key not found"}"#.into()
         ));
-        let c = LicenseClient::new(&http, tmp("i").join("license.json"));
+        let c = configured_client(&http, tmp("i").join("license.json"));
         assert!(matches!(c.activate("BAD"), LicenseState::Invalid { .. }));
     }
 
@@ -544,7 +621,7 @@ mod tests {
         let http = MockHttp(Ok(
             r#"{"activated":true,"license_key":{"status":"disabled"}}"#.into(),
         ));
-        let c = LicenseClient::new(&http, tmp("s").join("license.json"));
+        let c = configured_client(&http, tmp("s").join("license.json"));
         match c.activate("K") {
             LicenseState::Invalid { reason } => assert!(reason.contains("disabled")),
             s => panic!("expected Invalid, got {s:?}"),
@@ -556,7 +633,7 @@ mod tests {
         let ok = MockHttp(Ok(ACT.into()));
         let dir = tmp("g");
         let path = dir.join("license.json");
-        let good = LicenseClient::new(&ok, &path);
+        let good = configured_client(&ok, &path);
         static mut T: u64 = 1_000_000;
         fn now() -> u64 {
             unsafe { T }
@@ -572,7 +649,7 @@ mod tests {
         let c = LicenseClient {
             http: &bad,
             now_ms: now,
-            ..LicenseClient::new(&bad, &path)
+            ..configured_client(&bad, &path)
         };
         match c.refresh() {
             LicenseState::Offline { grace_until_ms } => {
