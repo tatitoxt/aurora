@@ -15,8 +15,10 @@ test.describe("Noctbeat landing", () => {
     await page.goto("/");
     await expect(page.locator("#buy-link")).toHaveAttribute("aria-disabled", "true");
     await expect(page.locator("#buy-link")).toHaveAttribute("tabindex", "-1");
-    await expect(page.locator("#buy-link")).toHaveAttribute("href", "#pricing");
+    await expect(page.locator("#buy-link")).not.toHaveAttribute("href", /./);
     await expect(page.locator("#buy-link")).not.toBeFocused();
+    expect(new URL(page.url()).hash).toBe("");
+    await page.locator("#buy-link").click();
     expect(new URL(page.url()).hash).toBe("");
     await expect(page.locator("#hero-download")).toHaveAttribute("href", "https://github.com/tatitoxt/aurora/releases");
     await expect(page.locator("#nav-download")).toHaveAttribute("href", "https://github.com/tatitoxt/aurora/releases");
@@ -35,7 +37,16 @@ test.describe("Noctbeat landing", () => {
     });
     await page.goto("/");
     await expect(page.locator("#buy-link")).toHaveAttribute("aria-disabled", "true");
-    await expect(page.locator("#buy-link")).toHaveAttribute("href", "#pricing");
+    await expect(page.locator("#buy-link")).not.toHaveAttribute("href", /./);
+  });
+
+  test("skip link moves focus to the main content and updates the hash", async ({ page }) => {
+    await page.goto("/");
+    await page.keyboard.press("Tab");
+    await expect(page.locator(".skip-link")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#main")).toBeFocused();
+    expect(new URL(page.url()).hash).toBe("#main");
   });
 
   test("toggles ES/EN copy", async ({ page }) => {
@@ -52,6 +63,13 @@ test.describe("Noctbeat landing", () => {
     await page.locator("#lang-toggle").click();
     await page.reload();
     await expect(page.locator("h1")).toContainText("Tu música.");
+  });
+
+  test("migrates the previous saved language preference", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("lang", "es"));
+    await page.goto("/");
+    await expect(page.locator("h1")).toContainText("Tu música.");
+    await expect.poll(() => page.evaluate(() => localStorage.getItem("noctbeat.language"))).toBe("es");
   });
 
   test("mobile navigation opens and closes on section selection", async ({ page }) => {

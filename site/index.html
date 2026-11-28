@@ -30,7 +30,7 @@
       </nav>
     </header>
 
-    <main id="main">
+    <main id="main" tabindex="-1">
       <section class="hero" id="top">
         <div class="hero-copy">
           <p class="eyebrow"><span class="status-dot"></span><span data-i18n="eyebrow">A desktop music companion</span></p>
@@ -81,7 +81,13 @@
         }
       };
       let language = localStorage.getItem("noctbeat.language");
-      if (!language) language = navigator.language?.toLowerCase().startsWith("es") ? "es" : "en";
+      if (language !== "en" && language !== "es") {
+        const previousLanguage = localStorage.getItem("lang");
+        language = previousLanguage === "en" || previousLanguage === "es"
+          ? previousLanguage
+          : navigator.language?.toLowerCase().startsWith("es") ? "es" : "en";
+        if (previousLanguage === language) localStorage.setItem("noctbeat.language", language);
+      }
       const applyLanguage = () => {
         const strings = copy[language] || copy.en;
         document.documentElement.lang = language;
@@ -129,15 +135,20 @@
         buyLink.rel = "noreferrer";
         document.querySelectorAll("[data-i18n='pricePlaceholder']").forEach((node) => node.remove());
       } else {
-        buyLink.href = "#pricing";
+        buyLink.removeAttribute("href");
         buyLink.setAttribute("aria-disabled", "true");
         buyLink.setAttribute("tabindex", "-1");
         buyLink.title = "Checkout is not available yet";
-        buyLink.addEventListener("click", (event) => event.preventDefault());
       }
       document.querySelectorAll("a[href^='#']").forEach((anchor) => anchor.addEventListener("click", (event) => {
-        const target = document.querySelector(anchor.getAttribute("href"));
-        if (target) { event.preventDefault(); target.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" }); }
+        const hash = anchor.getAttribute("href");
+        const target = hash && document.querySelector(hash);
+        if (target) {
+          event.preventDefault();
+          history.pushState(null, "", hash);
+          if (target.id === "main") target.focus({ preventScroll: true });
+          target.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+        }
       }));
       applyLanguage();
     </script>
