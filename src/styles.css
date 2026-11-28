@@ -3082,6 +3082,7 @@ select { color-scheme: dark; }
 }
 .premlock__buy { border: none; background: var(--text); color: var(--bg); }
 .premlock__buy:hover { filter: brightness(1.08); }
+.premlock__buy:disabled { cursor: not-allowed; filter: none; opacity: .58; }
 .premlock__key {
   border: 1px solid var(--hair-strong); background: var(--surface-1); color: var(--text);
 }

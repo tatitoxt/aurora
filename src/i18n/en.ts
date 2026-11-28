@@ -85,6 +85,7 @@ const en = {
   "prem.title": "Noctbeat Premium",
   "prem.copy": "Fullscreen music video, synced karaoke lyrics, desktop lyrics and the floating HUD.",
   "prem.upgrade": "Upgrade",
+  "prem.salesUnavailable": "Sales not open yet",
   "prem.enterKey": "Enter license key",
   // fullscreen
   "fs.share": "Share",

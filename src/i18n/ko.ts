@@ -145,6 +145,7 @@ const ko: Record<keyof typeof en, string> = {
   "prem.title": "Noctbeat Premium",
   "prem.copy": "전체 화면 뮤직비디오, 동기화된 카라오케 가사, 데스크톱 가사 및 플로팅 HUD.",
   "prem.upgrade": "업그레이드",
+  "prem.salesUnavailable": "판매가 아직 시작되지 않았습니다",
   "prem.enterKey": "라이선스 키 입력",
   "fs.size": "커버 크기",
   "fs.lockSize": "크기 잠금",

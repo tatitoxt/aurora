@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { licenseIsPremium, premiumEnforced } from "../premium";
+import { premiumCheckoutUrl } from "../PremiumLock";
 
 describe("premium tier", () => {
   it("accepts valid and offline-grace licenses", () => {
@@ -18,5 +19,26 @@ describe("premium tier", () => {
     // branding.json ships licenseProductId 0 until the store product exists;
     // locking users out before checkout exists would be wrong.
     expect(premiumEnforced()).toBe(false);
+  });
+
+  it("does not expose a placeholder or third-party checkout as a purchase link", () => {
+    expect(
+      premiumCheckoutUrl({
+        checkoutUrl: "https://noctbeat.lemonsqueezy.com/checkout/buy/REPLACE_WITH_PRODUCT_ID",
+        licenseProductId: 0,
+      }),
+    ).toBeNull();
+    expect(
+      premiumCheckoutUrl({
+        checkoutUrl: "https://evil.example/checkout/buy/real-id",
+        licenseProductId: 123,
+      }),
+    ).toBeNull();
+    expect(
+      premiumCheckoutUrl({
+        checkoutUrl: "https://noctbeat.lemonsqueezy.com/checkout/buy/variant_123",
+        licenseProductId: 123,
+      }),
+    ).toBe("https://noctbeat.lemonsqueezy.com/checkout/buy/variant_123");
   });
 });
