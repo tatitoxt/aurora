@@ -35,7 +35,7 @@ describe("catalog album metadata", () => {
     vi.stubGlobal("fetch", fetchMock);
     try {
       const rows = await bridge.catalogCollection(42);
-      expect(fetchMock.mock.calls[0][0]).toContain("lookup?id=42&entity=song");
+      expect(fetchMock.mock.calls[0][0]).toContain("lookup?id=42&entity=song&limit=200");
       expect(rows).toHaveLength(1);
       expect(rows[0].collectionId).toBe(42);
     } finally {

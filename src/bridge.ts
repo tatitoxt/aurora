@@ -553,7 +553,7 @@ export const bridge = {
   catalogCollection: (collectionId: number): Promise<CatalogSong[]> =>
     isTauri()
       ? invokeCmd<CatalogSong[]>("catalog_collection", { collectionId })
-      : fetch(`https://itunes.apple.com/lookup?id=${collectionId}&entity=song`)
+      : fetch(`https://itunes.apple.com/lookup?id=${collectionId}&entity=song&limit=200`)
           .then((r) => r.json())
           .then((j: { results: Record<string, string & number>[] }) =>
             j.results.slice(1).map((r) => ({

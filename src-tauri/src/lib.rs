@@ -350,6 +350,7 @@ async fn catalog_collection(collection_id: u64) -> Result<Vec<CatalogSong>, Stri
         let v: serde_json::Value = ureq::get("https://itunes.apple.com/lookup")
             .query("id", &collection_id.to_string())
             .query("entity", "song")
+            .query("limit", "200")
             .timeout(std::time::Duration::from_secs(8))
             .call()
             .map_err(|e| e.to_string())?
