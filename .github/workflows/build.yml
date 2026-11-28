@@ -30,9 +30,20 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libxdo-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libasound2-dev
       - run: pnpm install --frozen-lockfile
-      # Signing env is only exported when the secret is actually set — an
-      # empty-string TAURI_SIGNING_PRIVATE_KEY makes tauri-action attempt
-      # signing and fail the whole build.
+      - name: Validate public release configuration
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: node scripts/validate-release-config.mjs
+      # Public releases must be signed. Do not create an apparently usable
+      # release with an unsigned updater when either secret is missing.
+      - name: Require updater signing secrets
+        if: github.ref_type == 'tag'
+        shell: bash
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          PASS: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          test -n "$KEY" || { echo "Missing TAURI_SIGNING_PRIVATE_KEY"; exit 1; }
       - name: Configure updater signing
         shell: bash
         run: |
@@ -45,8 +56,7 @@ jobs:
           PASS: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
       # tauri-action builds every bundle and — on tag pushes — opens a
       # draft GitHub Release with installers + updater artifacts
-      # (latest.json + .sig files). Without the signing secret the release
-      # is published unsigned and in-app auto-update stays disabled.
+      # (latest.json + .sig files).
       - uses: tauri-apps/tauri-action@v0
         with:
           # On tag pushes, creates (or attaches to) the release for this tag.
@@ -81,3 +91,26 @@ jobs:
             src-tauri/target/release/bundle/**/*.msi
             src-tauri/target/release/bundle/**/*.dmg
           if-no-files-found: ignore
+
+  release-assets:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: bundle
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate generated release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          node <<'NODE'
+          const { execFileSync } = require("node:child_process");
+          const repo = process.env.REPOSITORY;
+          const tag = process.env.TAG;
+          const raw = execFileSync("gh", ["release", "view", tag, "--repo", repo, "--json", "assets"], { encoding: "utf8" });
+          const release = JSON.parse(raw);
+          const names = new Set(release.assets.map((asset) => asset.name));
+          const required = ["latest.json", "Noctbeat-Windows-Setup.exe", "Noctbeat-macOS.dmg"];
+          const missing = required.filter((name) => !names.has(name));
+          if (missing.length) throw new Error(`Release is missing required assets: ${missing.join(", ")}`);
+          NODE

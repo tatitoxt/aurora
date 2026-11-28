@@ -18,6 +18,8 @@ The first public release is not ready until each row has current, reproducible e
 
 Do not merge this checklist by filling in secrets or real billing identifiers in source control. Once the owner has configured provider accounts/secrets, collect evidence with a test transaction and clean-machine installs before announcing availability.
 
+`pnpm release:validate` verifies the product ID, live checkout URL, HTTPS homepage and minisign public key. It is expected to fail with the current development placeholders. The tag workflow runs this check before packaging, requires the updater private key, and verifies the required release assets after the platform builds finish.
+
 ## Auto-update
 
 The updater plugin is wired end-to-end:
@@ -35,7 +37,7 @@ gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD -b "<password or empty>"
 
 (The keypair was generated with `pnpm tauri signer generate`; the private key lives outside the repo — keep it safe, losing it means updates stop working. The matching public key is already committed in `tauri.conf.json`.)
 
-Until those secrets exist, releases still publish but ship unsigned updater artifacts, so in-app update stays off.
+Until the private key exists, tag builds stop before creating a public release. Workflow-dispatch builds remain available for internal packaging and do not publish a release.
 
 ## OS signing (store-quality)
 
