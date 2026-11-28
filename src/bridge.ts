@@ -126,6 +126,8 @@ export interface CatalogSong {
   /** Release ordering metadata when the catalog source provides it. */
   discNumber?: number;
   trackNumber?: number;
+  /** iTunes collection identity, used to keep same-name editions separate. */
+  collectionId?: number;
 }
 export interface QueueItem {
   track: Track;
@@ -522,7 +524,7 @@ export const bridge = {
     isTauri()
       ? invokeCmd<CatalogSong[]>("catalog_search", { query })
       : fetch(
-          `https://itunes.apple.com/search?media=music&entity=song&limit=30&term=${encodeURIComponent(query)}`,
+          `https://itunes.apple.com/search?media=music&entity=song&limit=200&term=${encodeURIComponent(query)}`,
         )
           .then((r) => r.json())
           .then((j: { results: Record<string, string & number>[] }) =>
@@ -536,6 +538,7 @@ export const bridge = {
               collectionArtist: r.collectionArtistName ? String(r.collectionArtistName) : undefined,
               discNumber: typeof r.discNumber === "number" ? r.discNumber : undefined,
               trackNumber: typeof r.trackNumber === "number" ? r.trackNumber : undefined,
+              collectionId: typeof r.collectionId === "number" ? r.collectionId : undefined,
             })),
           )
           .catch(() =>

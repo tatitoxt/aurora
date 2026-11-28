@@ -299,6 +299,7 @@ struct CatalogSong {
     collection_artist: Option<String>,
     disc_number: Option<u64>,
     track_number: Option<u64>,
+    collection_id: Option<u64>,
 }
 
 /// Song metadata for the Spotify-style search results (Apple's public
@@ -311,7 +312,7 @@ async fn catalog_search(query: String) -> Result<Vec<CatalogSong>, String> {
             .query("term", &query)
             .query("media", "music")
             .query("entity", "song")
-            .query("limit", "30")
+            .query("limit", "200")
             .timeout(std::time::Duration::from_secs(8))
             .call()
             .map_err(|e| e.to_string())?
@@ -334,6 +335,7 @@ async fn catalog_search(query: String) -> Result<Vec<CatalogSong>, String> {
                 collection_artist: r["collectionArtistName"].as_str().map(|u| u.to_string()),
                 disc_number: r["discNumber"].as_u64(),
                 track_number: r["trackNumber"].as_u64(),
+                collection_id: r["collectionId"].as_u64(),
             })
             .filter(|c| !c.title.is_empty())
             .collect())

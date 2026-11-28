@@ -658,9 +658,9 @@ export default function Browse() {
         const exact = r.filter(
           (s) =>
             s.album.trim().toLowerCase() === album.trim().toLowerCase() &&
-            (s.collectionArtist || s.artist).toLowerCase().includes(artist.trim().toLowerCase()),
+            (s.collectionArtist || s.artist).trim().toLowerCase() === artist.trim().toLowerCase(),
         );
-        const rows = (exact.length > 0 ? exact : r.filter((s) => s.album.trim().toLowerCase() === album.trim().toLowerCase()))
+        const rows = exact
           .slice()
           .sort((a, b) =>
             (a.discNumber ?? 1) - (b.discNumber ?? 1) ||

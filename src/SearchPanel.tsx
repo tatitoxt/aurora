@@ -90,15 +90,28 @@ export default function SearchPanel({
   /* Albums are metadata groupings of the song results — first artwork
      wins, duplicates from the same release collapse into one card. */
   const albums = useMemo(() => {
-    const seen = new Map<string, { artist: string; album: string; art: string; count: number }>();
+    const seen = new Map<
+      string,
+      { artist: string; album: string; art: string; count: number; collectionId?: number }
+    >();
     for (const s of songs) {
       const album = s.album?.trim();
       if (!album) continue;
       const artist = s.collectionArtist || s.artist;
-      const key = `${artist.toLowerCase()}:${album.toLowerCase()}`;
+      const key =
+        s.collectionId != null
+          ? `${artist.toLowerCase()}:${album.toLowerCase()}:collection:${s.collectionId}`
+          : `${artist.toLowerCase()}:${album.toLowerCase()}`;
       const cur = seen.get(key);
       if (cur) cur.count += 1;
-      else seen.set(key, { artist, album, art: s.artworkUrl, count: 1 });
+      else
+        seen.set(key, {
+          artist,
+          album,
+          art: s.artworkUrl,
+          count: 1,
+          collectionId: s.collectionId,
+        });
     }
     return [...seen.values()].slice(0, 8);
   }, [songs]);
@@ -221,12 +234,18 @@ export default function SearchPanel({
               <div className="srch__artists srch__albums">
                 {albums.map((a) => (
                   <button
-                    key={`${a.artist}:${a.album}`}
+                    key={`${a.artist}:${a.album}:${a.collectionId ?? "unknown"}`}
                     className="srch__artist srch__album"
                     title={`${a.album} — ${a.artist}`}
-                    onClick={() =>
-                      onAlbum ? onAlbum(a.artist, a.album) : play(songs.find((s) => s.album === a.album && s.artist === a.artist) ?? songs[0])
-                    }
+                    onClick={() => {
+                      const firstTrack = songs.find((s) =>
+                        a.collectionId != null
+                          ? s.collectionId === a.collectionId
+                          : s.album === a.album && (s.collectionArtist || s.artist) === a.artist,
+                      );
+                      if (onAlbum) onAlbum(a.artist, a.album);
+                      else if (firstTrack) play(firstTrack);
+                    }}
                   >
                     <img src={a.art} alt="" />
                     <span>{a.album}</span>
