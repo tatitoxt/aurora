@@ -8,7 +8,6 @@ import {
   type NowPlaying,
   type Settings,
   type QueueState,
-  type LrcLine,
 } from "../bridge";
 import {
   Monitor,
@@ -26,6 +25,7 @@ import {
 import { LineLyrics } from "../Lyrics";
 import PremiumLock from "../PremiumLock";
 import { usePremiumStatus } from "../premium";
+import { useTrackLyrics } from "../useTrackLyrics";
 import { activeLyricIndex } from "../lib";
 import { lyricOffsetFor, subscribeLyroff } from "../lyroff";
 import {
@@ -88,7 +88,6 @@ function HudSurface() {
     () => localStorage.getItem("noctbeat.hudlyrics") !== "0",
   );
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
-  const [lyrics, setLyrics] = useState<LrcLine[] | null>(null);
   const [clock, setClock] = useState(() => new Date());
   const videoReq = useRef(0);
 
@@ -124,10 +123,7 @@ function HudSurface() {
     if (artworkUrl) void bridge.artSrc(artworkUrl).then(setArt);
     else setArt("");
   }, [artworkUrl]);
-  useEffect(() => {
-    void bridge.getLyrics().then(setLyrics);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [trackKey]);
+  const lyrics = useTrackLyrics(trackKey);
   useEffect(() => {
     setVideoUrl(null);
     const req = ++videoReq.current;

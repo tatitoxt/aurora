@@ -9,7 +9,6 @@ import {
   subscribe,
   DEFAULT_SETTINGS,
   type NowPlaying,
-  type LrcLine,
   type QueueState,
   type Settings,
 } from "../bridge";
@@ -80,6 +79,7 @@ import ShareCard, { SHARE_EVENT } from "../ShareCard";
 import AmbientBg from "../AmbientBg";
 import { openPalette } from "../Palette";
 import { StickerLayer } from "../Stickers";
+import { useTrackLyrics } from "../useTrackLyrics";
 
 const PROVIDERS = [
   { id: "auto", label: "Automatic", icon: Sparkle, live: true },
@@ -147,7 +147,6 @@ export default function Stage() {
     });
   };
   const [np, setNp] = useState<NowPlaying | null>(null);
-  const [lyrics, setLyrics] = useState<LrcLine[] | null>(null);
   const [queue, setQueue] = useState<QueueState>({
     items: [],
     currentIndex: null,
@@ -429,18 +428,16 @@ export default function Stage() {
     return () => window.removeEventListener("pointerdown", down, true);
   }, [volOpen, moreOpen, provOpen]);
 
+  const lyrics = useTrackLyrics(track?.id ?? null, premium === "premium");
   useEffect(() => {
     if (!track) {
-      setLyrics(null);
       setArt("");
       return;
     }
-    if (premium === "premium") void bridge.getLyrics().then(setLyrics);
-    else setLyrics(null);
     bridge.getQueue().then(setQueue);
     if (track.artworkUrl) void bridge.artSrc(track.artworkUrl).then(setArt);
     else setArt("");
-  }, [track?.id, premium]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [track?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The videoclip is ALWAYS the backdrop: resolved once per track
   // (track?.id dep — np object changes every tick). Falls back to the

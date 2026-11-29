@@ -2,15 +2,15 @@
     scrolling to the active line. Subscribes to now-playing itself so
     the rest of Browse doesn't re-render per tick. */
 import { useEffect, useRef, useState } from "react";
-import { bridge, subscribe, type LrcLine, type NowPlaying } from "../../bridge";
+import { bridge, subscribe, type NowPlaying } from "../../bridge";
 import { useT } from "../../i18n";
 import { X } from "@phosphor-icons/react";
 import { activeLyricIndex } from "../../lib";
 import { lyricOffsetFor } from "../../lyroff";
+import { useTrackLyrics } from "../../useTrackLyrics";
 
 export default function LyricsPanel({ close }: { close: () => void }) {
   const t = useT();
-  const [lines, setLines] = useState<LrcLine[] | null>(null);
   const [np, setNp] = useState<NowPlaying | null>(null);
   const [sig, setSig] = useState("");
   const listRef = useRef<HTMLDivElement>(null);
@@ -26,20 +26,7 @@ export default function LyricsPanel({ close }: { close: () => void }) {
       }),
     [],
   );
-  useEffect(() => {
-    let live = true;
-    void bridge
-      .getLyrics()
-      .then((l) => {
-        if (live) setLines(l);
-      })
-      .catch(() => {
-        if (live) setLines(null);
-      });
-    return () => {
-      live = false;
-    };
-  }, [sig]);
+  const lines = useTrackLyrics(sig || null);
 
   const lyricPos = (np?.positionMs ?? 0) + lyricOffsetFor(np);
   const active = lines ? activeLyricIndex(lines, lyricPos) : -1;
