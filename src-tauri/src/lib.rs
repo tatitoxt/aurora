@@ -3057,10 +3057,12 @@ mod yt_search_tests {
             eprintln!("no key — skipped");
             return;
         }
-        let u = tauri::async_runtime::block_on(yt_video(
-            "Juice WRLD".into(),
-            "Lucid Dreams".into(),
-        ));
-        assert!(u.ok().flatten().unwrap_or_default().contains("youtube.com/embed/"));
+        let u =
+            tauri::async_runtime::block_on(yt_video("Juice WRLD".into(), "Lucid Dreams".into()));
+        assert!(u
+            .ok()
+            .flatten()
+            .unwrap_or_default()
+            .contains("youtube.com/embed/"));
     }
 }
