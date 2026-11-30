@@ -375,7 +375,15 @@ async fn yt_video(artist: String, title: String) -> Result<Option<String>, Strin
             .ok()
             .and_then(|b| serde_json::from_str(&b).ok())?;
         let norm = |x: &str| x.trim().to_lowercase();
-        let (a, t) = (norm(&artist), norm(&title));
+        let t = norm(&title);
+        // Collaborations credit artists with varying separators ("A & B",
+        // "A X B", "A, B"). Accept the clip when ANY credited name appears.
+        let artists: Vec<String> = norm(&artist)
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| w.len() >= 3 && !["feat", "and", "the", "with"].contains(w))
+            .map(str::to_owned)
+            .collect();
+        let by_artist = |st: &str, ch: &str| artists.iter().any(|a| st.contains(a) || ch.contains(a));
         // Only clips clearly belonging to the song: title must name it, and
         // the uploader or the clip title must name the artist. Otherwise we
         // risk showing a cover or another artist's video behind the lyrics.
@@ -386,7 +394,7 @@ async fn yt_video(artist: String, title: String) -> Result<Option<String>, Strin
             let snip = &it["snippet"];
             let st = norm(snip["title"].as_str().unwrap_or_default());
             let ch = norm(snip["channelTitle"].as_str().unwrap_or_default());
-            if id.is_empty() || !st.contains(&t) || !(st.contains(&a) || ch.contains(&a)) {
+            if id.is_empty() || !st.contains(&t) || !by_artist(&st, &ch) {
                 continue;
             }
             if st.contains("official") && official.is_none() {
