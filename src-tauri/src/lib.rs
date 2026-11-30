@@ -350,6 +350,45 @@ fn ext_video(
     }))
 }
 
+/// The muted YouTube backdrop for a track whose audio does NOT come from a
+/// YouTube tab (Spotify/SoundCloud/local): find the official clip with the
+/// Data API. Key from NOCTBEAT_YT_KEY (runtime env or baked at build).
+#[tauri::command]
+fn yt_video(artist: String, title: String) -> Option<String> {
+    let key = std::env::var("NOCTBEAT_YT_KEY")
+        .ok()
+        .or_else(|| option_env!("NOCTBEAT_YT_KEY").map(str::to_owned))?;
+    let resp: serde_json::Value = ureq::get("https://www.googleapis.com/youtube/v3/search")
+        .query("part", "snippet")
+        .query("type", "video")
+        .query("videoEmbeddable", "true")
+        .query("videoCategoryId", "10")
+        .query("maxResults", "5")
+        .query("fields", "items(id/videoId,snippet(title))")
+        .query("q", &format!("{artist} {title}"))
+        .query("key", &key)
+        .timeout(std::time::Duration::from_secs(8))
+        .call()
+        .ok()?
+        .into_string()
+        .ok()
+        .and_then(|b| serde_json::from_str(&b).ok())?;
+    let norm = |x: &str| x.trim().to_lowercase();
+    let (a, t) = (norm(&artist), norm(&title));
+    let mut pick: Option<String> = None;
+    for it in resp["items"].as_array()? {
+        let id = it["id"]["videoId"].as_str().unwrap_or_default();
+        let st = norm(it["snippet"]["title"].as_str().unwrap_or_default());
+        if id.is_empty() || !st.contains(&t) {
+            continue;
+        }
+        if st.contains(&a) || pick.is_none() {
+            pick = Some(id.to_owned());
+        }
+    }
+    pick.map(|id| format!("https://www.youtube.com/embed/{id}?enablejsapi=1&rel=0&modestbranding=1&playsinline=1&controls=0&iv_load_policy=3&mute=1&autoplay=1"))
+}
+
 #[tauri::command]
 fn ext_play(state: State<AppState>, provider: String, query: String) -> Result<bool, String> {
     let sent = state
@@ -2716,6 +2755,7 @@ pub fn run() {
             system_accent,
             ext_play,
             ext_video,
+            yt_video,
             catalog_search,
             media_control,
             get_palette,
@@ -2996,4 +3036,18 @@ fn build_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
         *d = Some(default_icon);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod yt_search_tests {
+    use super::*;
+    #[test]
+    fn picks_official_clip() {
+        if std::env::var("NOCTBEAT_YT_KEY").is_err() {
+            eprintln!("no key — skipped");
+            return;
+        }
+        let u = yt_video("Juice WRLD".into(), "Lucid Dreams".into());
+        assert!(u.unwrap_or_default().contains("youtube.com/embed/"));
+    }
 }
