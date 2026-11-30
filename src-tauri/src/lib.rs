@@ -817,7 +817,7 @@ async fn play_items(
         return Err(format!("no item at index {index}"));
     }
     /* Fail before replacing the queue: a moved/deleted file must not
-       wipe the listener's current queue and playback. */
+    wipe the listener's current queue and playback. */
     let target = &items[index];
     if !target.path.contains("://")
         && !target.path.starts_with("remote:")
@@ -1021,8 +1021,7 @@ fn list_playlists(state: State<AppState>) -> Result<Vec<PlaylistFile>, String> {
 fn create_playlist(state: State<AppState>, name: String) -> Result<PlaylistFile, String> {
     let dir = resolve_music_dir(&state, None)?;
     let file = unique_playlist_path(&dir, &name);
-    std::fs::write(&file, "#EXTM3U\n")
-        .map_err(|e| format!("write {}: {e}", file.display()))?;
+    std::fs::write(&file, "#EXTM3U\n").map_err(|e| format!("write {}: {e}", file.display()))?;
     Ok(PlaylistFile {
         name: file
             .file_stem()
