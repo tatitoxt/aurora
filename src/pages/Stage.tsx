@@ -693,9 +693,9 @@ export default function Stage() {
       onMouseDown={onGlassMouseDown}
     >
       {!clearBg && <div className="fs__bg">
-        {videoUrl ? (
-          <FsVideo url={videoUrl} posMs={pos} playing={playing} audible={!bridge.isTauri()} />
-        ) : wall.length > 1 ? (
+        {/* Art/mesh stays mounted under the clip: when the embed errors or
+            finds nothing it stays transparent and the art shows through. */}
+        {wall.length > 1 ? (
           <div className="fs__wall">
             {(wall.length < 24
               ? Array.from(
@@ -712,8 +712,11 @@ export default function Stage() {
         ) : (
           <div className={playing ? "fs__mesh" : "fs__mesh fs__mesh--still"} />
         )}
+        {videoUrl && (
+          <FsVideo url={videoUrl} posMs={pos} playing={playing} audible={!bridge.isTauri()} />
+        )}
         <div className="fs__veil" />
-        {settings.ambientBg && !videoUrl && <AmbientBg playing={playing} />}
+        {settings.ambientBg && <AmbientBg playing={playing} />}
       </div>}
       <div className="fs__grain" aria-hidden="true" />
 
