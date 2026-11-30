@@ -378,10 +378,17 @@ async fn yt_video(artist: String, title: String) -> Result<Option<String>, Strin
         let t = norm(&title);
         // Collaborations credit artists with varying separators ("A & B",
         // "A X B", "A, B"). Accept the clip when ANY credited name appears.
-        let artists: Vec<String> = norm(&artist)
+        let artists: Vec<String> = artist
             .split(|c: char| !c.is_alphanumeric())
-            .filter(|w| w.len() >= 2 && !["feat", "and", "the", "with"].contains(w))
-            .map(str::to_owned)
+            // >=3 chars, or 2-char tokens that are stylized (U2, IU; lowercase
+            // filler like "in"/"of" is dropped). BTS keeps 'bts' (len 3).
+            .filter(|w| {
+                w.chars().count() >= 3
+                    || (w.chars().count() == 2
+                        && w.chars().any(|c| c.is_ascii_uppercase() || c.is_ascii_digit()))
+            })
+            .map(|w| w.to_lowercase())
+            .filter(|w| !["feat", "and", "the", "with"].contains(&w.as_str()))
             .collect();
         // Artist must appear in the channel name, or in the clip title OUTSIDE
         // the song-title substring (a title like "U2" must not credit itself).
