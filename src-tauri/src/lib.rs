@@ -380,10 +380,23 @@ async fn yt_video(artist: String, title: String) -> Result<Option<String>, Strin
         // "A X B", "A, B"). Accept the clip when ANY credited name appears.
         let artists: Vec<String> = norm(&artist)
             .split(|c: char| !c.is_alphanumeric())
-            .filter(|w| w.len() >= 3 && !["feat", "and", "the", "with"].contains(w))
+            .filter(|w| w.len() >= 2 && !["feat", "and", "the", "with"].contains(w))
             .map(str::to_owned)
             .collect();
-        let by_artist = |st: &str, ch: &str| artists.iter().any(|a| st.contains(a) || ch.contains(a));
+        // Artist must appear in the channel name, or in the clip title OUTSIDE
+        // the song-title substring (a title like "U2" must not credit itself).
+        // Short names (U2, IU) match whole words only to avoid substring noise.
+        let word_hit = |a: &str, text: &str| {
+            if a.len() <= 2 {
+                text.split(|c: char| !c.is_alphanumeric()).any(|w| w == a)
+            } else {
+                text.contains(a)
+            }
+        };
+        let by_artist = |st: &str, ch: &str| {
+            let st_rest = st.replacen(&t, "", 1);
+            artists.iter().any(|a| word_hit(a, &st_rest) || word_hit(a, ch))
+        };
         // Only clips clearly belonging to the song: title must name it, and
         // the uploader or the clip title must name the artist. Otherwise we
         // risk showing a cover or another artist's video behind the lyrics.
