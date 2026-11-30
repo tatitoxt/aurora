@@ -354,39 +354,50 @@ fn ext_video(
 /// YouTube tab (Spotify/SoundCloud/local): find the official clip with the
 /// Data API. Key from NOCTBEAT_YT_KEY (runtime env or baked at build).
 #[tauri::command]
-fn yt_video(artist: String, title: String) -> Option<String> {
-    let key = std::env::var("NOCTBEAT_YT_KEY")
-        .ok()
-        .or_else(|| option_env!("NOCTBEAT_YT_KEY").map(str::to_owned))?;
-    let resp: serde_json::Value = ureq::get("https://www.googleapis.com/youtube/v3/search")
-        .query("part", "snippet")
-        .query("type", "video")
-        .query("videoEmbeddable", "true")
-        .query("videoCategoryId", "10")
-        .query("maxResults", "5")
-        .query("fields", "items(id/videoId,snippet(title))")
-        .query("q", &format!("{artist} {title}"))
-        .query("key", &key)
-        .timeout(std::time::Duration::from_secs(8))
-        .call()
-        .ok()?
-        .into_string()
-        .ok()
-        .and_then(|b| serde_json::from_str(&b).ok())?;
-    let norm = |x: &str| x.trim().to_lowercase();
-    let (a, t) = (norm(&artist), norm(&title));
-    let mut pick: Option<String> = None;
-    for it in resp["items"].as_array()? {
-        let id = it["id"]["videoId"].as_str().unwrap_or_default();
-        let st = norm(it["snippet"]["title"].as_str().unwrap_or_default());
-        if id.is_empty() || !st.contains(&t) {
-            continue;
+async fn yt_video(artist: String, title: String) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let key = std::env::var("NOCTBEAT_YT_KEY")
+            .ok()
+            .or_else(|| option_env!("NOCTBEAT_YT_KEY").map(str::to_owned))?;
+        let resp: serde_json::Value = ureq::get("https://www.googleapis.com/youtube/v3/search")
+            .query("part", "snippet")
+            .query("type", "video")
+            .query("videoEmbeddable", "true")
+            .query("videoCategoryId", "10")
+            .query("maxResults", "5")
+            .query("fields", "items(id/videoId,snippet(title,channelTitle))")
+            .query("q", &format!("{artist} {title}"))
+            .query("key", &key)
+            .timeout(std::time::Duration::from_secs(8))
+            .call()
+            .ok()?
+            .into_string()
+            .ok()
+            .and_then(|b| serde_json::from_str(&b).ok())?;
+        let norm = |x: &str| x.trim().to_lowercase();
+        let (a, t) = (norm(&artist), norm(&title));
+        // Only clips clearly belonging to the song: title must name it, and
+        // the uploader or the clip title must name the artist. Otherwise we
+        // risk showing a cover or another artist's video behind the lyrics.
+        let mut clip: Option<String> = None;
+        let mut official: Option<String> = None;
+        for it in resp["items"].as_array()? {
+            let id = it["id"]["videoId"].as_str().unwrap_or_default();
+            let snip = &it["snippet"];
+            let st = norm(snip["title"].as_str().unwrap_or_default());
+            let ch = norm(snip["channelTitle"].as_str().unwrap_or_default());
+            if id.is_empty() || !st.contains(&t) || !(st.contains(&a) || ch.contains(&a)) {
+                continue;
+            }
+            if st.contains("official") && official.is_none() {
+                official = Some(id.to_owned());
+            }
+            clip.get_or_insert_with(|| id.to_owned());
         }
-        if st.contains(&a) || pick.is_none() {
-            pick = Some(id.to_owned());
-        }
-    }
-    pick.map(|id| format!("https://www.youtube.com/embed/{id}?enablejsapi=1&rel=0&modestbranding=1&playsinline=1&controls=0&iv_load_policy=3&mute=1&autoplay=1"))
+        official.or(clip).map(|id| format!("https://www.youtube.com/embed/{id}?enablejsapi=1&rel=0&modestbranding=1&playsinline=1&controls=0&iv_load_policy=3&mute=1&autoplay=1"))
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1757,12 +1768,12 @@ fn open_extension_folder(app: tauri::AppHandle) -> Result<(), String> {
 
 fn open_in_system(url: &str) -> Result<(), String> {
     #[cfg(target_os = "linux")]
-    let r = std::process::Command::new("xdg-open").arg(&url).spawn();
+    let r = std::process::Command::new("xdg-open").arg(url).spawn();
     #[cfg(target_os = "macos")]
-    let r = std::process::Command::new("open").arg(&url).spawn();
+    let r = std::process::Command::new("open").arg(url).spawn();
     #[cfg(target_os = "windows")]
     let r = std::process::Command::new("rundll32")
-        .args(["url.dll,FileProtocolHandler", &url])
+        .args(["url.dll,FileProtocolHandler", url])
         .spawn();
     match r {
         Ok(mut child) => {
@@ -3046,7 +3057,10 @@ mod yt_search_tests {
             eprintln!("no key — skipped");
             return;
         }
-        let u = yt_video("Juice WRLD".into(), "Lucid Dreams".into());
-        assert!(u.unwrap_or_default().contains("youtube.com/embed/"));
+        let u = tauri::async_runtime::block_on(yt_video(
+            "Juice WRLD".into(),
+            "Lucid Dreams".into(),
+        ));
+        assert!(u.ok().flatten().unwrap_or_default().contains("youtube.com/embed/"));
     }
 }
