@@ -351,90 +351,21 @@ fn ext_video(
 }
 
 /// The muted YouTube backdrop for a track whose audio does NOT come from a
-/// YouTube tab (Spotify/SoundCloud/local): find the official clip with the
-/// Data API. Key from NOCTBEAT_YT_KEY (runtime env or baked at build).
+/// YouTube tab (Spotify/SoundCloud/local): a search-list embed that plays
+/// YouTube's top clip for "{artist} {title}". No API key, no quota — YouTube
+/// itself resolves which video to show; when it has none the embed stays
+/// dark and Stage keeps its artwork/mesh fallback underneath.
 #[tauri::command]
-async fn yt_video(artist: String, title: String) -> Result<Option<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let key = std::env::var("NOCTBEAT_YT_KEY")
-            .ok()
-            .or_else(|| option_env!("NOCTBEAT_YT_KEY").map(str::to_owned))?;
-        let resp: serde_json::Value = ureq::get("https://www.googleapis.com/youtube/v3/search")
-            .query("part", "snippet")
-            .query("type", "video")
-            .query("videoEmbeddable", "true")
-            .query("videoCategoryId", "10")
-            .query("maxResults", "5")
-            .query("fields", "items(id/videoId,snippet(title,channelTitle))")
-            .query("q", &format!("{artist} {title}"))
-            .query("key", &key)
-            .timeout(std::time::Duration::from_secs(8))
-            .call()
-            .ok()?
-            .into_string()
-            .ok()
-            .and_then(|b| serde_json::from_str(&b).ok())?;
-        let norm = |x: &str| x.trim().to_lowercase();
-        let t = norm(&title);
-        // Collaborations credit artists with varying separators ("A & B",
-        // "A X B", "A, B"). Accept the clip when ANY credited name appears.
-        let mut artists: Vec<String> = artist
-            .split(|c: char| !c.is_alphanumeric())
-            // >=3 chars, or 2-char tokens that are stylized (U2, IU; lowercase
-            // filler like "in"/"of" is dropped). BTS keeps 'bts' (len 3).
-            .filter(|w| {
-                w.chars().count() >= 3
-                    || (w.chars().count() == 2
-                        && w.chars().any(|c| c.is_ascii_uppercase() || c.is_ascii_digit()))
-            })
-            .map(|w| w.to_lowercase())
-            .filter(|w| !["feat", "and", "the", "with"].contains(&w.as_str()))
-            .collect();
-        // Nothing survived filtering (The xx, 王菲): fall back to the whole
-        // credited name so their official clips can still match.
-        if artists.is_empty() {
-            let whole = norm(&artist);
-            if whole.is_empty() {
-                return None; // no artist metadata: cannot verify a clip belongs to the song
-            }
-            artists.push(whole);
-        }
-        // Artist must appear in the channel name, or in the clip title OUTSIDE
-        // the song-title substring (a title like "U2" must not credit itself).
-        // Short names (U2, IU) match whole words only to avoid substring noise.
-        let word_hit = |a: &str, text: &str| {
-            if a.len() <= 2 {
-                text.split(|c: char| !c.is_alphanumeric()).any(|w| w == a)
-            } else {
-                text.contains(a)
-            }
-        };
-        let by_artist = |st: &str, ch: &str| {
-            let st_rest = st.replacen(&t, "", 1);
-            artists.iter().any(|a| word_hit(a, &st_rest) || word_hit(a, ch))
-        };
-        // Only clips clearly belonging to the song: title must name it, and
-        // the uploader or the clip title must name the artist. Otherwise we
-        // risk showing a cover or another artist's video behind the lyrics.
-        let mut clip: Option<String> = None;
-        let mut official: Option<String> = None;
-        for it in resp["items"].as_array()? {
-            let id = it["id"]["videoId"].as_str().unwrap_or_default();
-            let snip = &it["snippet"];
-            let st = norm(snip["title"].as_str().unwrap_or_default());
-            let ch = norm(snip["channelTitle"].as_str().unwrap_or_default());
-            if id.is_empty() || !st.contains(&t) || !by_artist(&st, &ch) {
-                continue;
-            }
-            if st.contains("official") && official.is_none() {
-                official = Some(id.to_owned());
-            }
-            clip.get_or_insert_with(|| id.to_owned());
-        }
-        official.or(clip).map(|id| format!("https://www.youtube.com/embed/{id}?enablejsapi=1&rel=0&modestbranding=1&playsinline=1&controls=0&iv_load_policy=3&mute=1&autoplay=1"))
-    })
-    .await
-    .map_err(|e| e.to_string())
+fn yt_video(artist: String, title: String) -> Option<String> {
+    let q = format!("{artist} {title}");
+    let q: String = q
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { '+' })
+        .collect();
+    if q.trim_matches('+').is_empty() {
+        return None;
+    }
+    Some(format!("https://www.youtube.com/embed/?listType=search&list={q}&rel=0&modestbranding=1&playsinline=1&controls=0&iv_load_policy=3&mute=1&autoplay=1"))
 }
 
 #[tauri::command]
@@ -3090,16 +3021,7 @@ mod yt_search_tests {
     use super::*;
     #[test]
     fn picks_official_clip() {
-        if std::env::var("NOCTBEAT_YT_KEY").is_err() {
-            eprintln!("no key — skipped");
-            return;
-        }
-        let u =
-            tauri::async_runtime::block_on(yt_video("Juice WRLD".into(), "Lucid Dreams".into()));
-        assert!(u
-            .ok()
-            .flatten()
-            .unwrap_or_default()
-            .contains("youtube.com/embed/"));
+        let u = yt_video("Juice WRLD".into(), "Lucid Dreams".into());
+        assert!(u.unwrap_or_default().contains("listType=search"));
     }
 }
