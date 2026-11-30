@@ -393,7 +393,11 @@ async fn yt_video(artist: String, title: String) -> Result<Option<String>, Strin
         // Nothing survived filtering (The xx, 王菲): fall back to the whole
         // credited name so their official clips can still match.
         if artists.is_empty() {
-            artists.push(norm(&artist));
+            let whole = norm(&artist);
+            if whole.is_empty() {
+                return None; // no artist metadata: cannot verify a clip belongs to the song
+            }
+            artists.push(whole);
         }
         // Artist must appear in the channel name, or in the clip title OUTSIDE
         // the song-title substring (a title like "U2" must not credit itself).
