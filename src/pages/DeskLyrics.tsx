@@ -1,9 +1,10 @@
 import { useT } from "../i18n";
 import { useEffect, useState } from "react";
-import { bridge, subscribe, type LrcLine, type NowPlaying } from "../bridge";
+import { bridge, subscribe, type NowPlaying } from "../bridge";
 import { KaraokeLyric } from "../Lyrics";
 import { activeLyricIndex } from "../lib";
 import { lyricOffsetFor, subscribeLyroff } from "../lyroff";
+import { useTrackLyrics } from "../useTrackLyrics";
 import { X } from "@phosphor-icons/react";
 import PremiumLock from "../PremiumLock";
 import { usePremiumStatus } from "../premium";
@@ -37,7 +38,6 @@ export default function DeskLyrics() {
 function DeskLyricsSurface() {
   const t = useT();
   const [np, setNp] = useState<NowPlaying | null>(null);
-  const [lyrics, setLyrics] = useState<LrcLine[] | null>(null);
   const [tick, setTick] = useState(0);
   useEffect(() => subscribeLyroff(() => setTick((t) => t + 1)), []);
   void tick;
@@ -48,10 +48,7 @@ function DeskLyricsSurface() {
   }, []);
 
   const trackId = np?.track?.id ?? "";
-  useEffect(() => {
-    setLyrics(null);
-    if (trackId) void bridge.getLyrics().then(setLyrics);
-  }, [trackId]);
+  const lyrics = useTrackLyrics(trackId || null);
 
   const pos = np?.positionMs ?? 0;
   const lyricPos = pos + lyricOffsetFor(np);
