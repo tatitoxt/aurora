@@ -168,6 +168,7 @@ export default function Browse() {
   const [arLocal, setArLocal] = useState<QueueItem[]>([]);
   const [arLoading, setArLoading] = useState(false);
   const [alSongs, setAlSongs] = useState<CatalogSong[]>([]);
+  const [alCollectionId, setAlCollectionId] = useState<number | undefined>();
   const [alLoading, setAlLoading] = useState(false);
   /* Long lists render in 200-row pages revealed by a sentinel — a
      2 000-track playlist shouldn't mount 2 000 rows of DOM at once. */
@@ -641,26 +642,45 @@ export default function Browse() {
     const payload = view.slice(3);
     const sep = payload.indexOf("/");
     if (sep < 0) return;
+    const rest = payload.slice(sep + 1);
+    const idSeparator = rest.lastIndexOf("/");
+    const maybeId = idSeparator >= 0 ? Number(rest.slice(idSeparator + 1)) : NaN;
+    const collectionId = Number.isSafeInteger(maybeId) && maybeId > 0 ? maybeId : undefined;
     const artist = decodeURIComponent(payload.slice(0, sep));
-    const album = decodeURIComponent(payload.slice(sep + 1));
-    const key = `${artist.toLowerCase()}:${album.toLowerCase()}`;
+    const album = decodeURIComponent(collectionId != null ? rest.slice(0, idSeparator) : rest);
+    const key = `${artist.toLowerCase()}:${album.toLowerCase()}:${collectionId ?? ""}`;
     setAlLoading(true);
     setAlSongs([]);
+    setAlCollectionId(collectionId);
     const cached = alCatalogCache.current.get(key);
     if (cached) {
       setAlSongs(cached);
       setAlLoading(false);
       return;
     }
-    void bridge
-      .catalogSearch(`${album} ${artist}`)
+    const load = collectionId != null
+      ? bridge.catalogCollection(collectionId)
+      : bridge.catalogSearch(`${album} ${artist}`);
+    void load
       .then((r) => {
-        const exact = r.filter(
+        const byCollection = collectionId != null
+          ? r.filter((s) => s.collectionId === collectionId)
+          : [];
+        const exactReleaseArtist = r.filter(
           (s) =>
             s.album.trim().toLowerCase() === album.trim().toLowerCase() &&
-            (s.collectionArtist || s.artist).toLowerCase().includes(artist.trim().toLowerCase()),
+            (s.collectionArtist || s.artist).trim().toLowerCase() === artist.trim().toLowerCase(),
         );
-        const rows = (exact.length > 0 ? exact : r.filter((s) => s.album.trim().toLowerCase() === album.trim().toLowerCase()))
+        const exactTrackCredit = r.filter(
+          (s) =>
+            s.album.trim().toLowerCase() === album.trim().toLowerCase() &&
+            s.artist.trim().toLowerCase() === artist.trim().toLowerCase(),
+        );
+        const rows = (collectionId != null
+          ? byCollection
+          : exactReleaseArtist.length > 0
+            ? exactReleaseArtist
+            : exactTrackCredit)
           .slice()
           .sort((a, b) =>
             (a.discNumber ?? 1) - (b.discNumber ?? 1) ||
@@ -831,24 +851,32 @@ export default function Browse() {
       : "";
   const arName = view.startsWith("ar:") ? decodeURIComponent(view.slice(3)) : "";
   const alParts = view.startsWith("al:") ? view.slice(3).split("/") : [];
-  const alArtist = alParts.length === 2 ? decodeURIComponent(alParts[0]) : "";
-  const alName = alParts.length === 2 ? decodeURIComponent(alParts[1]) : "";
-  const goAlbum = (artist: string, album: string) =>
-    go(`al:${encodeURIComponent(artist)}/${encodeURIComponent(album)}`);
-  /* Spotify groups an artist page by release — keep first-seen album
-     order; empty album names fall into a "singles" bucket last. */
+  const alArtist = alParts.length >= 2 ? decodeURIComponent(alParts[0]) : "";
+  const alName = alParts.length >= 2 ? decodeURIComponent(alParts[1]) : "";
+  const goAlbum = (artist: string, album: string, collectionId?: number) =>
+    go(
+      `al:${encodeURIComponent(artist)}/${encodeURIComponent(album)}${
+        collectionId != null ? `/${collectionId}` : ""
+      }`,
+    );
+  /* Keep same-title editions as distinct artist-page links. */
   const arGroups = useMemo(() => {
     const m = new Map<string, CatalogSong[]>();
     for (const s of arSongs) {
-      const k = s.album?.trim() || "";
+      const album = s.album?.trim() || "";
+      const releaseArtist = s.collectionArtist || arName;
+      const k = album
+        ? `${album}\u0000${releaseArtist}\u0000${s.collectionId ?? ""}`
+        : "";
       const g = m.get(k);
       if (g) g.push(s);
       else m.set(k, [s]);
     }
     const singles = m.get("") ?? [];
     m.delete("");
-    return [...m.entries(), ...(singles.length ? [["", singles] as [string, CatalogSong[]]] : [])];
-  }, [arSongs]);
+    return [...m.values()].map((rows) => [rows[0]?.album ?? "", rows] as [string, CatalogSong[]])
+      .concat(singles.length ? [["", singles]] : []);
+  }, [arSongs, arName]);
   /* Liked songs by this artist — the artist page shows your own
      relationship, not just the catalog (Spotify does the same). */
   const arLiked = useMemo(
@@ -1387,6 +1415,7 @@ export default function Browse() {
             album={alName}
             songs={alSongs}
             loading={alLoading}
+            collectionId={alCollectionId}
             playExternal={playExternal}
             goArtist={(n) => go(`ar:${encodeURIComponent(n)}`)}
           />

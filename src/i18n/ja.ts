@@ -145,6 +145,7 @@ const ja: Record<keyof typeof en, string> = {
   "prem.title": "Noctbeat Premium",
   "prem.copy": "フルスクリーンのミュージックビデオ、同期カラオケ歌詞、デスクトップ歌詞、フローティングHUD。",
   "prem.upgrade": "アップグレード",
+  "prem.salesUnavailable": "販売はまだ開始していません",
   "prem.enterKey": "ライセンスキーを入力",
   "fs.size": "カバーサイズ",
   "fs.lockSize": "サイズをロック",

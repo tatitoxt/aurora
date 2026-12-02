@@ -147,6 +147,7 @@ const es: Record<keyof typeof en, string> = {
   "prem.title": "Noctbeat Premium",
   "prem.copy": "Video musical a pantalla completa, letras karaoke sincronizadas, letras de escritorio y el HUD flotante.",
   "prem.upgrade": "Mejorar",
+  "prem.salesUnavailable": "Ventas aún no disponibles",
   "prem.enterKey": "Ingresar clave de licencia",
   "fs.size": "Tamaño de covers",
   "fs.lockSize": "Bloquear tamaño",

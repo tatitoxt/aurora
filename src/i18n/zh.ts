@@ -145,6 +145,7 @@ const zh: Record<keyof typeof en, string> = {
   "prem.title": "Noctbeat Premium",
   "prem.copy": "全屏音乐视频、同步卡拉 OK 歌词、桌面歌词和浮动 HUD。",
   "prem.upgrade": "升级",
+  "prem.salesUnavailable": "销售尚未开放",
   "prem.enterKey": "输入许可证密钥",
   "fs.size": "\u5c01\u9762\u5927\u5c0f",
   "fs.lockSize": "\u9501\u5b9a\u5c3a\u5bf8",

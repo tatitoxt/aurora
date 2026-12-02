@@ -33,7 +33,7 @@ export default function ArtistView({
   playExternal: (query: string) => void;
   playLiked: (e: FavEntry, pool?: FavEntry[]) => void;
   goArtist: (name: string) => void;
-  goAlbum?: (artist: string, album: string) => void;
+  goAlbum?: (artist: string, album: string, collectionId?: number) => void;
 }) {
   const t = useT();
   const previewing = usePreviewing();
@@ -152,7 +152,7 @@ export default function ArtistView({
             <button
               className="brw__kick brw__qsection brw__albumlink"
               title={album}
-              onClick={() => goAlbum?.(arName, album)}
+              onClick={() => goAlbum?.(songs[0]?.collectionArtist || arName, album, songs[0]?.collectionId)}
             >
               {album}
             </button>

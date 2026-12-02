@@ -71,6 +71,41 @@ test.describe("Noctbeat stage", () => {
   });
 });
 
+test.describe("Free and premium tier boundaries", () => {
+  test("free users keep Browse and are locked out of Stage, HUD and desktop lyrics", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("noctbeat.tierPreview", "free"));
+
+    await page.goto(`${APP}/#/`);
+    await expect(page.locator(".premlock")).toBeVisible();
+    await expect(page.locator(".fs__lyric")).toHaveCount(0);
+    await expect(page.locator(".fs__video")).toHaveCount(0);
+
+    await page.goto(`${APP}/#/browse`);
+    await expect(page.locator(".brw")).toBeVisible();
+    await expect(page.locator(".premlock")).toHaveCount(0);
+    await page.getByRole("button", { name: "Lyrics", exact: true }).click();
+    await expect(page.locator(".brw__lyrics")).toBeVisible();
+    await expect(page.locator(".brw__lyricslist p").first()).toContainText("Lights out");
+
+    await page.goto(`${APP}/#/hud`);
+    await expect(page.locator(".hud--locked .premlock")).toBeVisible();
+    await expect(page.locator(".hud .kbg__video")).toHaveCount(0);
+
+    await page.goto(`${APP}/#/desklyrics`);
+    await expect(page.locator(".dlyrics--locked .premlock")).toBeVisible();
+  });
+
+  test("premium users see Stage video and synchronized lyrics", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("noctbeat.tierPreview", "premium"));
+    await page.goto(`${APP}/#/`);
+
+    await expect(page.locator(".fs__lyric").first()).toBeVisible();
+    await expect(page.locator(".fs__lyrics")).toBeVisible();
+    await expect(page.locator(".premlock")).toHaveCount(0);
+    await expect(page.locator(".fs__video")).toHaveCount(1);
+  });
+});
+
 test.describe("Covers carousel", () => {
   test("scrolling moves the highlight without changing the track", async ({ page }) => {
     await page.goto(`${APP}/#/`);

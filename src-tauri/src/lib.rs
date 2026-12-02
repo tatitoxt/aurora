@@ -299,6 +299,7 @@ struct CatalogSong {
     collection_artist: Option<String>,
     disc_number: Option<u64>,
     track_number: Option<u64>,
+    collection_id: Option<u64>,
 }
 
 /// Song metadata for the Spotify-style search results (Apple's public
@@ -311,7 +312,7 @@ async fn catalog_search(query: String) -> Result<Vec<CatalogSong>, String> {
             .query("term", &query)
             .query("media", "music")
             .query("entity", "song")
-            .query("limit", "30")
+            .query("limit", "200")
             .timeout(std::time::Duration::from_secs(8))
             .call()
             .map_err(|e| e.to_string())?
@@ -334,6 +335,46 @@ async fn catalog_search(query: String) -> Result<Vec<CatalogSong>, String> {
                 collection_artist: r["collectionArtistName"].as_str().map(|u| u.to_string()),
                 disc_number: r["discNumber"].as_u64(),
                 track_number: r["trackNumber"].as_u64(),
+                collection_id: r["collectionId"].as_u64(),
+            })
+            .filter(|c| !c.title.is_empty())
+            .collect())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn catalog_collection(collection_id: u64) -> Result<Vec<CatalogSong>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let v: serde_json::Value = ureq::get("https://itunes.apple.com/lookup")
+            .query("id", &collection_id.to_string())
+            .query("entity", "song")
+            .query("limit", "200")
+            .timeout(std::time::Duration::from_secs(8))
+            .call()
+            .map_err(|e| e.to_string())?
+            .into_string()
+            .map_err(|e| e.to_string())
+            .and_then(|b| serde_json::from_str(&b).map_err(|e| e.to_string()))?;
+        let s = |r: &serde_json::Value, k: &str| r[k].as_str().unwrap_or_default().to_string();
+        Ok(v["results"]
+            .as_array()
+            .map(|a| a.as_slice())
+            .unwrap_or_default()
+            .iter()
+            .filter(|r| r["wrapperType"].as_str() == Some("track"))
+            .map(|r| CatalogSong {
+                title: s(r, "trackName"),
+                artist: s(r, "artistName"),
+                album: s(r, "collectionName"),
+                duration_ms: r["trackTimeMillis"].as_u64().unwrap_or(0),
+                artwork_url: s(r, "artworkUrl100").replace("100x100bb", "300x300bb"),
+                preview_url: r["previewUrl"].as_str().map(|u| u.to_string()),
+                collection_artist: r["collectionArtistName"].as_str().map(|u| u.to_string()),
+                disc_number: r["discNumber"].as_u64(),
+                track_number: r["trackNumber"].as_u64(),
+                collection_id: r["collectionId"].as_u64(),
             })
             .filter(|c| !c.title.is_empty())
             .collect())
@@ -2273,6 +2314,7 @@ pub fn run() {
             ext_video,
             yt_video,
             catalog_search,
+            catalog_collection,
             media_control,
             get_palette,
             get_lyrics,

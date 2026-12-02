@@ -2,6 +2,10 @@ import { useEffect, useState } from "react";
 import { bridge, subscribe, type LicenseState } from "./bridge";
 import { branding } from "./branding";
 
+export function premiumEnforcedFor(isDesktop: boolean, productId: number) {
+  return isDesktop || productId > 0;
+}
+
 const PREVIEW_TIER_KEY = "noctbeat.tierPreview";
 
 let current: LicenseState | null = null;
@@ -76,12 +80,13 @@ export function licenseIsPremium(state: LicenseState | null) {
   return state?.state === "offline" && state.grace_until_ms > Date.now();
 }
 
-/** Whether checkout/license enforcement is configured for this build. While
- * the Lemon Squeezy product id is still zero the app behaves as premium for
- * everyone — we cannot sell or validate a key yet, so locking users out
- * would be wrong. Setting the real product id turns enforcement on. */
+/** Browser preview remains switchable until checkout is configured. Every
+ * packaged desktop build enforces the license gate, including when the
+ * product configuration is missing, so misconfigured releases fail closed. */
 export function premiumEnforced() {
-  return branding.licenseProductId > 0;
+  // Browser preview remains freely switchable for mockups/E2E; packaged
+  // desktop builds must fail closed if licensing was not configured.
+  return premiumEnforcedFor(bridge.isTauri(), branding.licenseProductId);
 }
 
 export type PremiumStatus = "loading" | "free" | "premium";
