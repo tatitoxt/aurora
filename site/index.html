@@ -3,236 +3,154 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Noctbeat — your music, everywhere you look</title>
-    <meta
-      name="description"
-      content="Noctbeat floats your music over everything: a glass HUD, synced karaoke lyrics and a fullscreen stage."
-    />
+    <meta name="theme-color" content="#08090b" />
+    <meta name="description" content="Browse, play and organize music for free. Unlock Noctbeat’s immersive music-video stage, synced lyrics and floating desktop controls with a one-time license." />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Noctbeat — music, with a place to go" />
+    <meta property="og:description" content="A free desktop player for the music you already love. Go deeper with the immersive stage, synced lyrics and floating controls." />
+    <meta property="og:image" content="./screens/stage.webp" />
+    <title>Noctbeat — music, with a place to go</title>
+    <link rel="icon" href="../brand/noctbeat-mark.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
-    <div class="edge-demo" aria-hidden="true"><div class="edge-demo__pill"></div></div>
-
-    <nav class="nav">
-      <span class="nav__mark" data-i18n="brand">Noctbeat</span>
-      <button class="lang" id="lang-toggle" aria-label="Switch language">ES</button>
-    </nav>
-
-    <header class="hero">
-      <h1 data-i18n="heroTitle">Your music floats over everything.</h1>
-      <p class="hero__sub" data-i18n="heroSub">
-        A glass HUD pinned above every app, synced karaoke lyrics and a
-        fullscreen stage with nine looks.
-      </p>
-      <div class="hero__cta">
-        <a class="btn btn--primary" id="buy-link" href="#" data-i18n="buy">Buy once</a>
-        <a class="btn" href="#download" data-i18n="dlNav">Download</a>
-      </div>
-      <p class="hero__note" data-i18n="heroNote">macOS · Windows — one-time license, yours forever.</p>
+    <a class="skip-link" href="#main" data-i18n="skip">Skip to content</a>
+    <header class="site-header">
+      <a class="brand" href="#top" aria-label="Noctbeat home"><img src="../public/noctbeat-logo.png" alt="" width="30" height="30" /><span data-i18n="brand">Noctbeat</span></a>
+      <nav class="nav" aria-label="Main navigation">
+        <a href="#experience" data-i18n="navExperience">Experience</a>
+        <a href="#how" data-i18n="navHow">How it works</a>
+        <a href="#pricing" data-i18n="navPricing">Pricing</a>
+        <button class="lang" id="lang-toggle" type="button" aria-label="Switch language">ES</button>
+        <a class="nav-cta" id="nav-download" href="https://github.com/tatitoxt/aurora/releases" target="_blank" rel="noreferrer" data-i18n="download">See release status</a>
+      </nav>
+      <button class="menu-toggle" id="menu-toggle" type="button" aria-expanded="false" aria-controls="mobile-nav" aria-label="Open menu"><span></span><span></span></button>
+      <nav class="mobile-nav" id="mobile-nav" aria-label="Mobile navigation" hidden>
+        <a href="#experience" data-i18n="navExperience">Experience</a><a href="#how" data-i18n="navHow">How it works</a><a href="#pricing" data-i18n="navPricing">Pricing</a><a href="https://github.com/tatitoxt/aurora/releases" target="_blank" rel="noreferrer" data-i18n="download">See release status</a>
+      </nav>
     </header>
 
-    <section id="features" class="grid">
-      <article class="card">
-        <h2 data-i18n="f1t">Floating HUD, always on top</h2>
-        <p data-i18n="f1b">A draggable, resizable glass panel above every window: your queue, transport and artwork — one click from a big now-playing view.</p>
-      </article>
-      <article class="card">
-        <h2 data-i18n="f2t">Fullscreen stage</h2>
-        <p data-i18n="f2b">Nine full-screen looks — wall of covers, arc cover-flow, halo dial, artist spotlight — with a giant clock, a clickable cover carousel and a glass transport pill.</p>
-      </article>
-      <article class="card">
-        <h2 data-i18n="f3t">Karaoke lyrics + video</h2>
-        <p data-i18n="f3b">Scrolling lines or word-by-word karaoke, with the music video playing sharp behind the lyrics.</p>
-      </article>
-      <article class="card">
-        <h2 data-i18n="f4t">Your library, all sources</h2>
-        <p data-i18n="f4b">Local files, plus Spotify-style search that plays in your own YouTube, Spotify or SoundCloud tab through a tiny extension.</p>
-      </article>
-      <article class="card">
-        <h2 data-i18n="f5t">Artists, albums, likes</h2>
-        <p data-i18n="f5b">A hero page per artist with popular tracks and albums, a full album grid, and a persistent Liked list for your hearts.</p>
-      </article>
-      <article class="card">
-        <h2 data-i18n="f6t">Playlists &amp; queue</h2>
-        <p data-i18n="f6b">Save the queue as .m3u8, rename and delete playlists, reorder or drop tracks mid-play.</p>
-      </article>
-      <article class="card">
-        <h2 data-i18n="f7t">Keys, tray, desktop</h2>
-        <p data-i18n="f7b">Global media keys on Windows/macOS and MPRIS on Linux, tray transport controls with a live cover icon, now-playing notifications.</p>
-      </article>
-      <article class="card">
-        <h2 data-i18n="f8t">Sound shaping</h2>
-        <p data-i18n="f8b">A live 5-band equalizer with presets, and an output picker that routes audio to any device — including Bluetooth speakers.</p>
-      </article>
-      <article class="card">
-        <h2 data-i18n="f9t">Listening stats + Wrapped</h2>
-        <p data-i18n="f9b">Total time, plays, top tracks and artists, a daily activity strip and a monthly recap page — stored locally, yours alone.</p>
-      </article>
-      <article class="card">
-        <h2 data-i18n="f10t">Sleep &amp; resume</h2>
-        <p data-i18n="f10b">A sleep timer that pauses at a set time, and relaunch picks your queue up exactly where it stopped.</p>
-      </article>
-      <article class="card">
-        <h2 data-i18n="f11t">List ⇄ focus, one click</h2>
-        <p data-i18n="f11b">The HUD flips between your whole queue and a large now-playing card — pin it, move it, resize it, and it never leaves your screen.</p>
-      </article>
-      <article class="card">
-        <h2 data-i18n="f12t">Native and light</h2>
-        <p data-i18n="f12b">Built on Tauri with a small Rust core — low CPU, low memory, no Electron weight.</p>
-      </article>
-    </section>
+    <main id="main" tabindex="-1">
+      <section class="hero" id="top">
+        <div class="hero-copy">
+          <p class="eyebrow"><span class="status-dot"></span><span data-i18n="eyebrow">A desktop music companion</span></p>
+          <h1 data-i18n="heroTitle">Your music.<br /><em>In its own light.</em></h1>
+          <p class="hero-sub" data-i18n="heroSub">Browse, play and organize for free. When you want to get lost in it, turn your screen into a music video with lyrics in time.</p>
+          <div class="hero-actions"><a class="button button-light" id="hero-download" href="https://github.com/tatitoxt/aurora/releases" target="_blank" rel="noreferrer"><span data-i18n="downloadFree">See release status</span><span aria-hidden="true">↗</span></a><a class="text-link" href="#experience"><span data-i18n="seeExperience">See the experience</span><span aria-hidden="true">↓</span></a></div>
+          <p class="hero-fine" data-i18n="heroFine">For macOS, Windows and Linux · No subscription</p>
+          <div class="hero-proof"><div class="proof-avatars" aria-hidden="true"><span>♫</span><span>♪</span><span>◖</span></div><p><strong data-i18n="proofTitle">Your accounts stay yours.</strong><br /><span data-i18n="proofBody">Noctbeat plays through the music services you already use.</span></p></div>
+        </div>
+        <div class="hero-art" aria-label="Noctbeat’s immersive music stage">
+          <div class="hero-art__grain"></div><div class="orbit orbit--one"></div><div class="orbit orbit--two"></div>
+          <div class="stage-frame"><img src="./screens/stage.webp" alt="Noctbeat stage with a music video and synchronized lyrics" loading="eager" /><div class="stage-fallback" aria-hidden="true"><div class="stage-fallback__moon"></div><div class="stage-fallback__lyrics"><span>Let the evening</span><strong>carry us home</strong><span>where the quiet lights still glow</span></div></div><div class="stage-topline"><span><i></i><span data-i18n="stageLive">LIVE IN YOUR MUSIC</span></span><span>01 — 09</span></div><div class="stage-caption"><span class="stage-caption__art"></span><span><strong>Afterglow</strong><small>Night Drive · 3:42</small></span><span class="stage-caption__play" aria-hidden="true">Ⅱ</span></div></div>
+          <div class="hud-card"><div class="hud-card__top"><span class="hud-art"></span><span class="hud-wave"><i></i><i></i><i></i><i></i><i></i></span><span class="hud-more">···</span></div><p>Afterglow<small>Night Drive</small></p><div class="hud-progress"><i></i></div><div class="hud-transport"><span>‹</span><b>Ⅱ</b><span>›</span></div></div>
+          <div class="art-note"><span class="art-note__dot"></span><span data-i18n="artNote">A little more feeling, between the songs.</span></div>
+        </div>
+        <div class="hero-bottom"><span data-i18n="heroBottom">MADE FOR THE MOMENT YOU PRESS PLAY</span><span class="scroll-cue" aria-hidden="true">↓</span><span>macOS&nbsp;&nbsp; · &nbsp;&nbsp;Windows&nbsp;&nbsp; · &nbsp;&nbsp;Linux</span></div>
+      </section>
 
-    <section id="download" class="ext dl">
-      <h2 data-i18n="dlTitle">Download</h2>
-      <div class="hero__cta">
-        <a class="btn btn--primary" id="dl-win" href="#" data-i18n="dlWin">Download for Windows</a>
-        <a class="btn btn--primary" id="dl-mac" href="#" data-i18n="dlMac">Download for Mac</a>
-      </div>
-      <p data-i18n="dlWhy">Noctbeat isn't signed with an Apple or Microsoft developer certificate yet, so your system may warn that the app is from an unidentified developer. The app is the same; only the certificate is missing.</p>
-      <ol class="ext__steps">
-        <li data-i18n="dlMacS">Mac: open the .dmg, drag Noctbeat to Applications, then right-click the app → Open → Open.</li>
-        <li data-i18n="dlWinS">Windows: run the installer; if SmartScreen appears, click More info → Run anyway.</li>
-      </ol>
-    </section>
-    <section id="extension" class="ext">
-      <h2 data-i18n="extTitle">One extension, every service</h2>
-      <p data-i18n="extBody">
-        Your account, your service: install the tiny browser extension once and Noctbeat follows and controls whatever plays in a tab — YouTube Music, Spotify, SoundCloud, Apple Music, Tidal, Amazon Music.
-      </p>
-      <ol class="ext__steps">
-        <li data-i18n="extS1">Open chrome://extensions and enable Developer mode.</li>
-        <li data-i18n="extS2">Load unpacked → choose the extension/ folder.</li>
-        <li data-i18n="extS3">Play music in any tab — it appears in Noctbeat instantly.</li>
-      </ol>
-    </section>
+      <section class="ticker" aria-label="Noctbeat features"><div class="ticker-track"><span>Browse freely</span><b>✳</b><span>Find your next song</span><b>✳</b><span>Let the lyrics rise</span><b>✳</b><span>Stay in the moment</span><b>✳</b><span>Browse freely</span><b>✳</b><span>Find your next song</span><b>✳</b><span>Let the lyrics rise</span><b>✳</b><span>Stay in the moment</span><b>✳</b></div></section>
 
-    <footer class="foot">
-      <span data-i18n="openSource">Open core — the engine is MIT-licensed.</span>
-      <span class="foot__mark" data-i18n="brand">Noctbeat</span>
-    </footer>
+      <section class="story section-wrap" id="experience">
+        <div class="section-heading"><p class="eyebrow" data-i18n="storyEyebrow">TWO WAYS TO LISTEN</p><h2 data-i18n="storyTitle">A good player.<br /><em>Then the whole room.</em></h2><p data-i18n="storyBody">Noctbeat starts as the music player you need every day. The immersive view is there when the song asks for more.</p></div>
+        <div class="experience-grid">
+          <article class="experience experience--free"><div class="experience-visual browse-visual"><div class="browse-window"><div class="browse-sidebar"><div class="browse-logo">◒ <b>NOCTBEAT</b></div><span class="browse-search">⌕ &nbsp; Search</span><div class="browse-nav">⌂ &nbsp; Home<br />⌕ &nbsp; Search<br />♡ &nbsp; Liked songs<br />≋ &nbsp; Queue</div><small>YOUR LIBRARY</small><div class="browse-playlist"><i>◩</i> Late night drive</div><div class="browse-playlist"><i>◩</i> Soft focus</div><div class="browse-playlist"><i>◩</i> Recently played</div></div><div class="browse-main"><div class="browse-arrows">‹ &nbsp; › <span>Browse</span></div><div class="browse-greeting">Good evening</div><div class="browse-quick"><div><i class="cover cover--one"></i><b>Soft focus</b><span>▶</span></div><div><i class="cover cover--two"></i><b>Night drive</b><span>▶</span></div></div><h3>Made for your night</h3><div class="browse-covers"><div><i class="cover cover--three"></i><b>Blue hour</b><small>Albums to slow down</small></div><div><i class="cover cover--four"></i><b>After the rain</b><small>Quiet songs, close by</small></div><div><i class="cover cover--five"></i><b>New light</b><small>Fresh from your artists</small></div></div><div class="browse-player"><span class="cover cover--three"></span><b>Afterglow<small>Night Drive</small></b><span>♡</span><span class="browse-play">Ⅱ</span><span>›</span></div></div></div></div><div class="experience-copy"><p class="tier-label"><span>01</span><span data-i18n="freeTier">FREE, ALWAYS</span></p><h3 data-i18n="freeTitle">Everything you need to press play.</h3><p data-i18n="freeBody">Browse music, search artists and albums, play local files, build a queue, keep your playlists and follow lyrics while you listen.</p><ul><li data-i18n="freeFeature1">Your library, playlists and queue</li><li data-i18n="freeFeature2">Music search through your services</li><li data-i18n="freeFeature3">Lyrics in the Browse player</li></ul></div></article>
+          <article class="experience experience--paid"><div class="experience-visual immersive-visual"><div class="immersive-sun"></div><div class="immersive-stars"></div><div class="immersive-lyrics"><small>AFTERGLOW · NIGHT DRIVE</small><span>Let the evening</span><strong>carry us home</strong><span>where the quiet lights still glow</span></div><div class="immersive-controls"><span>‹</span><b>Ⅱ</b><span>›</span><i><em></em></i><small>1:18&nbsp; / &nbsp;3:42</small></div><div class="immersive-label"><span data-i18n="stageTag">THE NOCTBEAT STAGE</span><span>✦</span></div></div><div class="experience-copy"><p class="tier-label tier-label--paid"><span>02</span><span data-i18n="premiumTier">THE IMMERSIVE SIDE</span></p><h3 data-i18n="premiumTitle">When listening becomes a place.</h3><p data-i18n="premiumBody">Bring the music video behind your lyrics. Let each line arrive with the song, then keep the music close in a floating HUD or desktop lyrics.</p><ul><li data-i18n="premiumFeature1">Fullscreen music-video stage</li><li data-i18n="premiumFeature2">Synced and karaoke-style lyrics</li><li data-i18n="premiumFeature3">Floating HUD and desktop lyrics</li></ul><a class="text-link text-link--light" href="#pricing"><span data-i18n="premiumCta">Explore the one-time license</span><span aria-hidden="true">↗</span></a></div></article>
+        </div>
+      </section>
 
+      <section class="quote-band"><div class="quote-mark">“</div><blockquote data-i18n="quote">Some songs deserve more than a little bar at the bottom of your screen.</blockquote><p data-i18n="quoteBy">NOCTBEAT, WHEN YOU WANT TO BE THERE</p></section>
+
+      <section class="how section-wrap" id="how"><div class="section-heading section-heading--row"><div><p class="eyebrow" data-i18n="howEyebrow">YOUR MUSIC, YOUR WAY</p><h2 data-i18n="howTitle">Your services.<br /><em>Your space to listen.</em></h2></div><p data-i18n="howBody">Noctbeat is a companion for the music you already play. Your account stays with your service; Noctbeat brings playback, library and visuals together.</p></div><div class="steps"><article><span>01</span><div class="step-icon">◖</div><h3 data-i18n="step1Title">Install the player</h3><p data-i18n="step1Body">Get Noctbeat for your desktop. Add the small browser extension to connect supported music tabs.</p></article><article><span>02</span><div class="step-icon">⌕</div><h3 data-i18n="step2Title">Play like you always do</h3><p data-i18n="step2Body">Browse your collection, play local audio or choose a song to open in its music service.</p></article><article><span>03</span><div class="step-icon">✧</div><h3 data-i18n="step3Title">Step into the song</h3><p data-i18n="step3Body">Use Browse for free, or unlock the Stage, floating controls and desktop lyrics with a one-time license.</p></article></div><div class="service-strip"><p data-i18n="servicesEyebrow">WORKS WITH YOUR MUSIC</p><div><span>Spotify</span><span>YouTube Music</span><span>SoundCloud</span><span>Apple Music</span><span>Tidal</span><span data-i18n="localFiles">Local files</span></div><small data-i18n="servicesNote">Availability and controls vary by service. Audio continues to play through the service you choose.</small></div></section>
+
+      <section class="pricing section-wrap" id="pricing"><div class="pricing-intro"><p class="eyebrow" data-i18n="pricingEyebrow">SIMPLE BY DESIGN</p><h2 data-i18n="pricingTitle">Start listening.<br /><em>Choose your light.</em></h2><p data-i18n="pricingBody">The everyday music player is free. The immersive experience is a one-time purchase when you’re ready for it.</p></div><div class="price-card"><div class="price-card__top"><span data-i18n="freePlan">THE PLAYER</span><span data-i18n="freePlanPrice">FREE</span></div><h3 data-i18n="freePlanTitle">A better place to browse.</h3><p data-i18n="freePlanBody">A complete music player for the songs and services you already love.</p><ul><li data-i18n="planFree1">Browse, library and search</li><li data-i18n="planFree2">Playlists, queue and local music</li><li data-i18n="planFree3">Lyrics while you browse</li></ul><a class="button button-outline" href="#download" data-i18n="downloadFree">Download free</a></div><div class="price-card price-card--premium"><div class="price-card__top"><span data-i18n="premiumPlan">NOCTBEAT IMMERSIVE</span><span class="premium-spark">✦</span></div><h3 data-i18n="premiumPlanTitle">Make the song your world.</h3><p data-i18n="premiumPlanBody">Unlock the Stage and let your music fill the screen.</p><ul><li data-i18n="planPremium1">Fullscreen video and synced lyrics</li><li data-i18n="planPremium2">Floating always-on-top HUD</li><li data-i18n="planPremium3">Lyrics on your desktop</li><li data-i18n="planPremium4">One-time license, no subscription</li></ul><a class="button button-light" id="buy-link" href="#" data-i18n="buyLicense">Get the one-time license</a><small data-i18n="pricePlaceholder">Price and secure checkout will appear here when sales open.</small></div></section>
+
+      <section class="faq section-wrap"><div><p class="eyebrow" data-i18n="faqEyebrow">GOOD TO KNOW</p><h2 data-i18n="faqTitle">A few things,<br /><em>before you press play.</em></h2></div><div class="faq-list"><details><summary data-i18n="faq1q">Where does Noctbeat get the music?</summary><p data-i18n="faq1a">Noctbeat doesn’t host a music catalog. It plays local files and works with supported music services in your own browser tab. Search and playback availability depend on the service.</p></details><details><summary data-i18n="faq2q">What stays free?</summary><p data-i18n="faq2a">Browse, search, library, playback, queue, playlists, local files and lyrics in the Browse player are free. The Stage, floating HUD and desktop lyrics are premium.</p></details><details><summary data-i18n="faq3q">Do I need an account for Noctbeat?</summary><p data-i18n="faq3a">No Noctbeat account is needed to browse and play. You sign in to a music service only if that service requires it. A license will be needed for the premium features.</p></details><details><summary data-i18n="faq4q">Which computers are supported?</summary><p data-i18n="faq4a">Noctbeat is built for macOS, Windows and Linux. Download availability and the supported music controls may differ by operating system. Platform requirements will be listed with each release.</p></details><details><summary data-i18n="faq5q">Is Noctbeat available to buy now?</summary><p data-i18n="faq5a">The one-time license and public installers are not live yet. Browse this page for product updates, and check back when sales open.</p></details></div></section>
+
+      <section class="closing" id="download"><div class="closing-glow"></div><p class="eyebrow" data-i18n="closingEyebrow">THE FIRST SONG IS ON US</p><h2 data-i18n="closingTitle">Find a song.<br /><em>Let it take you somewhere.</em></h2><p data-i18n="closingBody">Start with Browse, your library and the music you already love. Step into the Stage when you’re ready.</p><a class="button button-light" id="closing-download" href="https://github.com/tatitoxt/aurora/releases" target="_blank" rel="noreferrer"><span data-i18n="downloadSoon">See release status</span><span aria-hidden="true">↗</span></a><small data-i18n="closingFine">Public installers will be linked here when the first release is ready.</small></section>
+    </main>
+    <footer class="footer"><a class="brand" href="#top"><img src="../public/noctbeat-logo.png" alt="" width="28" height="28" /><span data-i18n="brand">Noctbeat</span></a><p data-i18n="footerDesc">Your music, a little closer.</p><div class="footer-links"><a href="#experience" data-i18n="navExperience">Experience</a><a href="#pricing" data-i18n="navPricing">Pricing</a><a href="https://github.com/tatitoxt/aurora" target="_blank" rel="noreferrer" data-i18n="source">Open source</a></div><small>© <span id="year"></span> Noctbeat</small></footer>
     <script src="./branding.js"></script>
     <script>
-      const I18N = {
+      const copy = {
         en: {
-          brand: BRANDING.productName,
-          heroTitle: "Your music floats over everything.",
-          heroSub:
-            "A glass HUD pinned above every app, synced karaoke lyrics and a fullscreen stage with nine looks.",
-          buy: "Buy once",
-          features: "See what it does",
-          dlNav: "Download",
-          dlTitle: "Download",
-          dlWin: "Download for Windows",
-          dlMac: "Download for Mac",
-          dlWhy:
-            "Noctbeat isn't signed with an Apple or Microsoft developer certificate yet, so your system may warn that the app is from an unidentified developer. The app is the same; only the certificate is missing.",
-          dlMacS: "Mac: open the .dmg, drag Noctbeat to Applications, then right-click the app → Open → Open.",
-          dlWinS: "Windows: run the installer; if SmartScreen appears, click More info → Run anyway.",
-          heroNote: "macOS · Windows — one-time license, yours forever.",
-          f1t: "Floating HUD, always on top",
-          f1b: "A draggable, resizable glass panel above every window: your queue, transport and artwork — one click from a big now-playing view.",
-          f2t: "Fullscreen stage",
-          f2b: "Nine full-screen looks — wall of covers, arc cover-flow, spinning dial, artist spotlight — with a giant clock, an editable queue and a glass transport pill.",
-          f3t: "Karaoke lyrics + video",
-          f3b: "Scrolling lines or word-by-word karaoke, with the music video playing sharp behind the lyrics.",
-          f4t: "Your library, all sources",
-          f4b: "Local files, plus Spotify-style search that plays in your own YouTube, Spotify or SoundCloud tab through a tiny extension.",
-          f5t: "Artists, albums, likes",
-          f5b: "A hero page per artist with popular tracks and albums, a full album grid, and a persistent Liked list for your hearts.",
-          f6t: "Playlists & queue",
-          f6b: "Save the queue as .m3u8, rename and delete playlists, reorder or drop tracks mid-play.",
-          f7t: "Keys, tray, desktop",
-          f7b: "Global media keys on Windows/macOS and MPRIS on Linux, tray transport controls with a live cover icon, now-playing notifications.",
-          f8t: "Sound shaping",
-          f8b: "A live 5-band equalizer with presets, and an output picker that routes audio to any device — including Bluetooth speakers.",
-          f9t: "Listening stats + Wrapped",
-          f9b: "Total time, plays, top tracks and artists, a daily activity strip and a monthly recap page — stored locally, yours alone.",
-          f10t: "Sleep & resume",
-          f10b: "A sleep timer that pauses at a set time, and relaunch picks your queue up exactly where it stopped.",
-          f11t: "List ⇄ focus, one click",
-          f11b: "The HUD flips between your whole queue and a large now-playing card — pin it, move it, resize it, and it never leaves your screen.",
-          f12t: "Native and light",
-          f12b: "Built on Tauri with a small Rust core — low CPU, low memory, no Electron weight.",
-          extTitle: "One extension, every service",
-          extBody:
-            "Your account, your service: install the tiny browser extension once and Noctbeat follows and controls whatever plays in a tab — YouTube Music, Spotify, SoundCloud, Apple Music, Tidal, Amazon Music.",
-          extS1: "Open chrome://extensions and enable Developer mode.",
-          extS2: "Load unpacked → choose the extension/ folder.",
-          extS3: "Play music in any tab — it appears in Noctbeat instantly.",
-          openSource: "Open core — the engine is MIT-licensed.",
+          skip:"Skip to content", brand:BRANDING.productName, navExperience:"Experience", navHow:"How it works", navPricing:"Pricing", download:"See release status", eyebrow:"A desktop music companion", heroTitle:"Your music.<br /><em>In its own light.</em>", heroSub:"Browse, play and organize for free. When you want to get lost in it, turn your screen into a music video with lyrics in time.", downloadFree:"See release status", seeExperience:"See the experience", heroFine:"For macOS, Windows and Linux · No subscription", proofTitle:"Your accounts stay yours.", proofBody:"Noctbeat plays through the music services you already use.", stageLive:"LIVE IN YOUR MUSIC", artNote:"A little more feeling, between the songs.", heroBottom:"MADE FOR THE MOMENT YOU PRESS PLAY", storyEyebrow:"TWO WAYS TO LISTEN", storyTitle:"A good player.<br /><em>Then the whole room.</em>", storyBody:"Noctbeat starts as the music player you need every day. The immersive view is there when the song asks for more.", freeTier:"FREE, ALWAYS", freeTitle:"Everything you need to press play.", freeBody:"Browse music, search artists and albums, play local files, build a queue, keep your playlists and follow lyrics while you listen.", freeFeature1:"Your library, playlists and queue", freeFeature2:"Music search through your services", freeFeature3:"Lyrics in the Browse player", premiumTier:"THE IMMERSIVE SIDE", premiumTitle:"When listening becomes a place.", premiumBody:"Bring the music video behind your lyrics. Let each line arrive with the song, then keep the music close in a floating HUD or desktop lyrics.", premiumFeature1:"Fullscreen music-video stage", premiumFeature2:"Synced and karaoke-style lyrics", premiumFeature3:"Floating HUD and desktop lyrics", premiumCta:"Explore the one-time license", stageTag:"THE NOCTBEAT STAGE", quote:"Some songs deserve more than a little bar at the bottom of your screen.", quoteBy:"NOCTBEAT, WHEN YOU WANT TO BE THERE", howEyebrow:"YOUR MUSIC, YOUR WAY", howTitle:"Your services.<br /><em>Your space to listen.</em>", howBody:"Noctbeat is a companion for the music you already play. Your account stays with your service; Noctbeat brings playback, library and visuals together.", step1Title:"Install the player", step1Body:"Get Noctbeat for your desktop. Add the small browser extension to connect supported music tabs.", step2Title:"Play like you always do", step2Body:"Browse your collection, play local audio or choose a song to open in its music service.", step3Title:"Step into the song", step3Body:"Use Browse for free, or unlock the Stage, floating controls and desktop lyrics with a one-time license.", servicesEyebrow:"WORKS WITH YOUR MUSIC", localFiles:"Local files", servicesNote:"Availability and controls vary by service. Audio continues to play through the service you choose.", pricingEyebrow:"SIMPLE BY DESIGN", pricingTitle:"Start listening.<br /><em>Choose your light.</em>", pricingBody:"The everyday music player is free. The immersive experience is a one-time purchase when you’re ready for it.", freePlan:"THE PLAYER", freePlanPrice:"FREE", freePlanTitle:"A better place to browse.", freePlanBody:"A complete music player for the songs and services you already love.", planFree1:"Browse, library and search", planFree2:"Playlists, queue and local music", planFree3:"Lyrics while you browse", premiumPlan:"NOCTBEAT IMMERSIVE", premiumPlanTitle:"Make the song your world.", premiumPlanBody:"Unlock the Stage and let your music fill the screen.", planPremium1:"Fullscreen video and synced lyrics", planPremium2:"Floating always-on-top HUD", planPremium3:"Lyrics on your desktop", planPremium4:"One-time license, no subscription", buyLicense:"Get the one-time license", pricePlaceholder:"Price and secure checkout will appear here when sales open.", faqEyebrow:"GOOD TO KNOW", faqTitle:"A few things,<br /><em>before you press play.</em>", faq1q:"Where does Noctbeat get the music?", faq1a:"Noctbeat doesn’t host a music catalog. It plays local files and works with supported music services in your own browser tab. Search and playback availability depend on the service.", faq2q:"What stays free?", faq2a:"Browse, search, library, playback, queue, playlists, local files and lyrics in the Browse player are free. The Stage, floating HUD and desktop lyrics are premium.", faq3q:"Do I need an account for Noctbeat?", faq3a:"No Noctbeat account is needed to browse and play. You sign in to a music service only if that service requires it. A license will be needed for the premium features.", faq4q:"Which computers are supported?", faq4a:"Noctbeat is built for macOS, Windows and Linux. Download availability and the supported music controls may differ by operating system. Platform requirements will be listed with each release.", faq5q:"Is Noctbeat available to buy now?", faq5a:"The one-time license and public installers are not live yet. Browse this page for product updates, and check back when sales open.", closingEyebrow:"THE FIRST SONG IS ON US", closingTitle:"Find a song.<br /><em>Let it take you somewhere.</em>", closingBody:"Start with Browse, your library and the music you already love. Step into the Stage when you’re ready.", downloadSoon:"View release status", closingFine:"Public installers will be linked here when the first release is ready.", footerDesc:"Your music, a little closer.", source:"Open source"
         },
         es: {
-          brand: BRANDING.productName,
-          heroTitle: "Tu música flota sobre todo.",
-          heroSub:
-            "Un HUD de vidrio anclado sobre cada app, letras karaoke sincronizadas y un escenario a pantalla completa con nueve looks.",
-          buy: "Comprá una vez",
-          features: "Mirá qué hace",
-          dlNav: "Descargar",
-          dlTitle: "Descargar",
-          dlWin: "Descargar para Windows",
-          dlMac: "Descargar para Mac",
-          dlWhy:
-            "Noctbeat todavía no está firmada con un certificado de desarrollador de Apple o Microsoft, así que tu sistema puede avisar que la app es de un desarrollador no identificado. La app es la misma; solo falta el certificado.",
-          dlMacS: "Mac: abrí el .dmg, arrastrá Noctbeat a Aplicaciones y después hacé clic derecho en la app → Abrir → Abrir.",
-          dlWinS: "Windows: ejecutá el instalador; si aparece SmartScreen, tocá Más información → Ejecutar de todas formas.",
-          heroNote: "macOS · Windows — licencia única, tuya para siempre.",
-          f1t: "HUD flotante, siempre arriba",
-          f1b: "Un panel de vidrio movible y redimensionable sobre cada ventana: tu cola, transporte y carátula — a un clic de la vista grande de reproducción.",
-          f2t: "Escenario fullscreen",
-          f2b: "Nueve estilos a pantalla completa — pared de carátulas, cover-flow en arco, dial giratorio, spotlight de artista — con reloj gigante, cola editable y píldora de vidrio.",
-          f3t: "Letras karaoke + video",
-          f3b: "Líneas que se desplazan o karaoke palabra por palabra, con el videoclip nítido de fondo.",
-          f4t: "Tu biblioteca, todas las fuentes",
-          f4b: "Archivos locales, más un buscador estilo Spotify que reproduce en tu propia pestaña de YouTube, Spotify o SoundCloud con una extensión mínima.",
-          f5t: "Artistas, álbumes, likes",
-          f5b: "Una página por artista con temas populares y álbumes, una grilla completa de álbumes y tu lista de Likes persistente.",
-          f6t: "Playlists y cola",
-          f6b: "Guardá la cola como .m3u8, renombrá y borrá playlists, reordená o sacá temas en vivo.",
-          f7t: "Teclas, tray, escritorio",
-          f7b: "Teclas multimedia globales en Windows/macOS y MPRIS en Linux, controles en el tray con ícono vivo de la carátula, notificaciones.",
-          f8t: "Moldeá el sonido",
-          f8b: "Un ecualizador de 5 bandas en vivo con presets, y un selector de salida para cualquier dispositivo — incluidos parlantes Bluetooth.",
-          f9t: "Estadísticas + Wrapped",
-          f9b: "Tiempo total, reproducciones, temas y artistas top, una tira de actividad diaria y un resumen mensual — guardado local, solo tuyo.",
-          f10t: "Sleep y resume",
-          f10b: "Un sleep timer que pausa a la hora que elijas, y al reabrir la cola retoma exactamente donde quedó.",
-          f11t: "Lista ⇄ foco, un clic",
-          f11b: "El HUD alterna entre toda tu cola y una tarjeta grande de reproducción — anclalo, movelo, redimensionalo: nunca sale de tu pantalla.",
-          f12t: "Nativo y liviano",
-          f12b: "Hecho con Tauri y un núcleo Rust pequeño — bajo CPU, baja memoria, sin peso de Electron.",
-          extTitle: "Una extensión, todos los servicios",
-          extBody:
-            "Tu cuenta, tu servicio: instalás la extensión una vez y Noctbeat sigue y controla lo que suene en cualquier pestaña — YouTube Music, Spotify, SoundCloud, Apple Music, Tidal, Amazon Music.",
-          extS1: "Abrí chrome://extensions y activá el modo Desarrollador.",
-          extS2: "Load unpacked → elegí la carpeta extension/.",
-          extS3: "Reproducí música en cualquier pestaña — aparece al instante en Noctbeat.",
-          openSource: "Núcleo abierto — el motor está bajo licencia MIT.",
-        },
+          skip:"Saltar al contenido", brand:BRANDING.productName, navExperience:"La experiencia", navHow:"Cómo funciona", navPricing:"Precio", download:"Ver estado del release", eyebrow:"Tu compañero de música para escritorio", heroTitle:"Tu música.<br /><em>En su propia luz.</em>", heroSub:"Explorá, reproducí y organizá gratis. Cuando quieras sumergirte en una canción, convertí tu pantalla en un videoclip con letras al ritmo de la música.", downloadFree:"Ver estado del release", seeExperience:"Ver la experiencia", heroFine:"Para macOS, Windows y Linux · Sin suscripción", proofTitle:"Tus cuentas siguen siendo tuyas.", proofBody:"Noctbeat reproduce desde los servicios de música que ya usás.", stageLive:"SIGUE TU MÚSICA EN VIVO", artNote:"Un poco más de emoción entre canción y canción.", heroBottom:"HECHO PARA ESE MOMENTO EN QUE TOCÁS PLAY", storyEyebrow:"DOS FORMAS DE ESCUCHAR", storyTitle:"Un buen reproductor.<br /><em>Y después, todo el ambiente.</em>", storyBody:"Noctbeat empieza como el reproductor que necesitás todos los días. La vista inmersiva está ahí cuando una canción pide algo más.", freeTier:"GRATIS, SIEMPRE", freeTitle:"Todo lo que necesitás para poner play.", freeBody:"Explorá música, buscá artistas y álbumes, reproducí archivos locales, armá una cola, guardá playlists y seguí las letras mientras escuchás.", freeFeature1:"Tu biblioteca, playlists y cola", freeFeature2:"Búsqueda musical en tus servicios", freeFeature3:"Letras en el reproductor Browse", premiumTier:"EL LADO INMERSIVO", premiumTitle:"Cuando escuchar se vuelve un lugar.", premiumBody:"Poné el videoclip detrás de las letras. Seguí cada línea al ritmo de la canción y llevá la música con vos en un HUD flotante o con letras sobre el escritorio.", premiumFeature1:"Escenario fullscreen con videoclips", premiumFeature2:"Letras sincronizadas y modo karaoke", premiumFeature3:"HUD flotante y letras de escritorio", premiumCta:"Conocé la licencia de pago único", stageTag:"EL ESCENARIO NOCTBEAT", quote:"Hay canciones que merecen más que una barrita al pie de la pantalla.", quoteBy:"NOCTBEAT, CUANDO QUERÉS ESTAR AHÍ", howEyebrow:"TU MÚSICA, A TU MANERA", howTitle:"Tus servicios.<br /><em>Tu espacio para escuchar.</em>", howBody:"Noctbeat acompaña la música que ya reproducís. Tu cuenta sigue en cada servicio; Noctbeat reúne la reproducción, la biblioteca y las visuales.", step1Title:"Instalá el reproductor", step1Body:"Instalá Noctbeat en tu compu. Agregá la pequeña extensión del navegador para conectar las pestañas de música compatibles.", step2Title:"Reproducí como siempre", step2Body:"Explorá tu colección, escuchá archivos locales o elegí una canción para abrirla en su servicio de música.", step3Title:"Entrá en la canción", step3Body:"Usá Browse gratis o desbloqueá el Stage, los controles flotantes y las letras de escritorio con una licencia de pago único.", servicesEyebrow:"FUNCIONA CON TU MÚSICA", localFiles:"Archivos locales", servicesNote:"La disponibilidad y los controles varían según el servicio. El audio sigue reproduciéndose en el servicio que elijas.", pricingEyebrow:"SIMPLE, A PROPÓSITO", pricingTitle:"Empezá a escuchar.<br /><em>Elegí tu luz.</em>", pricingBody:"El reproductor para todos los días es gratis. La experiencia inmersiva se compra una sola vez, cuando estés listo.", freePlan:"EL REPRODUCTOR", freePlanPrice:"GRATIS", freePlanTitle:"Un mejor lugar para explorar.", freePlanBody:"Un reproductor completo para las canciones y servicios que ya te gustan.", planFree1:"Browse, biblioteca y búsqueda", planFree2:"Playlists, cola y música local", planFree3:"Letras mientras explorás", premiumPlan:"NOCTBEAT INMERSIVO", premiumPlanTitle:"Hacé de la canción tu mundo.", premiumPlanBody:"Desbloqueá el Stage y dejá que tu música llene la pantalla.", planPremium1:"Videoclip fullscreen y letras sincronizadas", planPremium2:"HUD flotante siempre visible", planPremium3:"Letras sobre el escritorio", planPremium4:"Licencia de pago único, sin suscripción", buyLicense:"Comprar licencia de pago único", pricePlaceholder:"El precio y el checkout seguro aparecerán cuando habilitemos las ventas.", faqEyebrow:"PARA SABER ANTES", faqTitle:"Unas cosas,<br /><em>antes de tocar play.</em>", faq1q:"¿De dónde obtiene la música Noctbeat?", faq1a:"Noctbeat no tiene un catálogo musical propio. Reproduce archivos locales y se conecta con servicios compatibles en tus propias pestañas del navegador. La búsqueda y la reproducción dependen de cada servicio.", faq2q:"¿Qué sigue siendo gratis?", faq2a:"Browse, búsqueda, biblioteca, reproducción, cola, playlists, archivos locales y letras en el reproductor Browse son gratis. El Stage, el HUD flotante y las letras de escritorio son premium.", faq3q:"¿Necesito una cuenta de Noctbeat?", faq3a:"No necesitás una cuenta de Noctbeat para explorar y reproducir. Iniciás sesión en un servicio musical solo si ese servicio lo requiere. Para las funciones premium vas a necesitar una licencia.", faq4q:"¿Qué computadoras son compatibles?", faq4a:"Noctbeat está hecho para macOS, Windows y Linux. Las descargas y los controles musicales compatibles pueden variar según el sistema. Cada release va a indicar los requisitos de plataforma.", faq5q:"¿Ya se puede comprar Noctbeat?", faq5a:"La licencia de pago único y los instaladores públicos todavía no están disponibles. Volvé a esta página para ver novedades cuando abramos las ventas.", closingEyebrow:"LA PRIMERA CANCIÓN VA POR CUENTA NUESTRA", closingTitle:"Encontrá una canción.<br /><em>Dejá que te lleve.</em>", closingBody:"Empezá con Browse, tu biblioteca y la música que ya te gusta. Entrá al Stage cuando tengas ganas.", downloadSoon:"Ver releases", closingFine:"Los instaladores públicos van a estar enlazados acá cuando esté listo el primer release.", footerDesc:"Tu música, un poco más cerca.", source:"Código abierto"
+        }
       };
-
-      let lang = localStorage.getItem("lang") || "en";
-      const apply = () => {
-        document.documentElement.lang = lang;
-        document
-          .querySelectorAll("[data-i18n]")
-          .forEach((el) => (el.textContent = I18N[lang][el.dataset.i18n] ?? el.textContent));
-        document.getElementById("lang-toggle").textContent = lang === "en" ? "ES" : "EN";
-        document.getElementById("buy-link").href = BRANDING.checkoutUrl;
-        document.getElementById("dl-win").href = `${BRANDING.downloadBase}/Noctbeat-Windows-Setup.exe`;
-        document.getElementById("dl-mac").href = `${BRANDING.downloadBase}/Noctbeat-macOS.dmg`;
-        document.title =
-          lang === "en"
-            ? `${BRANDING.productName} — your music, everywhere you look`
-            : `${BRANDING.productName} — tu música, en el borde de tu pantalla`;
+      let language = localStorage.getItem("noctbeat.language");
+      if (language !== "en" && language !== "es") {
+        const previousLanguage = localStorage.getItem("lang");
+        language = previousLanguage === "en" || previousLanguage === "es"
+          ? previousLanguage
+          : navigator.language?.toLowerCase().startsWith("es") ? "es" : "en";
+        if (previousLanguage === language) localStorage.setItem("noctbeat.language", language);
+      }
+      const applyLanguage = () => {
+        const strings = copy[language] || copy.en;
+        document.documentElement.lang = language;
+        document.querySelectorAll("[data-i18n]").forEach((node) => {
+          const value = strings[node.dataset.i18n];
+          if (value) node.innerHTML = value;
+        });
+        document.getElementById("lang-toggle").textContent = language === "en" ? "ES" : "EN";
+        document.title = language === "en" ? `${BRANDING.productName} — music, with a place to go` : `${BRANDING.productName} — tu música, en su propia luz`;
       };
       document.getElementById("lang-toggle").addEventListener("click", () => {
-        lang = lang === "en" ? "es" : "en";
-        localStorage.setItem("lang", lang);
-        apply();
+        language = language === "en" ? "es" : "en";
+        localStorage.setItem("noctbeat.language", language);
+        applyLanguage();
       });
-      apply();
+      const menu = document.getElementById("mobile-nav");
+      const menuButton = document.getElementById("menu-toggle");
+      menuButton.addEventListener("click", () => {
+        const isOpen = menuButton.getAttribute("aria-expanded") === "true";
+        menuButton.setAttribute("aria-expanded", String(!isOpen));
+        menu.hidden = isOpen;
+      });
+      menu.querySelectorAll("a").forEach((link) => link.addEventListener("click", () => {
+        menu.hidden = true;
+        menuButton.setAttribute("aria-expanded", "false");
+      }));
+      document.getElementById("year").textContent = new Date().getFullYear();
+      const checkout = BRANDING.checkoutUrl || "";
+      const buyLink = document.getElementById("buy-link");
+      const configuredCheckoutUrl = (() => {
+        try {
+          const url = new URL(checkout);
+          return url.protocol === "https:" &&
+            url.hostname === "noctbeat.lemonsqueezy.com" &&
+            /^\/checkout\/buy\/[A-Za-z0-9_-]+$/.test(url.pathname) &&
+            !url.pathname.includes("REPLACE_WITH_PRODUCT_ID");
+        } catch {
+          return false;
+        }
+      })();
+      const checkoutReady = configuredCheckoutUrl && Number(BRANDING.licenseProductId) > 0;
+      if (checkoutReady) {
+        buyLink.href = checkout;
+        buyLink.target = "_blank";
+        buyLink.rel = "noreferrer";
+        document.querySelectorAll("[data-i18n='pricePlaceholder']").forEach((node) => node.remove());
+      } else {
+        buyLink.removeAttribute("href");
+        buyLink.setAttribute("aria-disabled", "true");
+        buyLink.setAttribute("tabindex", "-1");
+        buyLink.title = "Checkout is not available yet";
+      }
+      document.querySelectorAll("a[href^='#']").forEach((anchor) => anchor.addEventListener("click", (event) => {
+        const hash = anchor.getAttribute("href");
+        const target = hash && document.querySelector(hash);
+        if (target) {
+          event.preventDefault();
+          history.pushState(null, "", hash);
+          if (target.id === "main") target.focus({ preventScroll: true });
+          target.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+        }
+      }));
+      applyLanguage();
     </script>
   </body>
 </html>

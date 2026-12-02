@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "branding": "node scripts/sync-branding.mjs",
+    "release:validate": "node scripts/validate-release-config.mjs",
     "predev": "node scripts/sync-branding.mjs",
     "prebuild": "node scripts/sync-branding.mjs",
     "dev": "vite",
