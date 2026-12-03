@@ -3123,9 +3123,10 @@ select { color-scheme: dark; }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .brw__albumlink {
-  display: block; width: fit-content; border: 0; padding: 0;
+  display: block; width: 100%; border: 0; padding: 0;
   background: none; color: var(--muted); font: inherit; cursor: pointer;
-  text-transform: inherit; letter-spacing: inherit;
+  text-transform: inherit; letter-spacing: inherit; text-align: left;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .brw__albumlink:hover, .brw__albumlink:focus-visible { color: var(--text); text-decoration: underline; outline: none; }
 .brw__alhead img, .brw__alhead .brw__art, .brw__alhead .brw__art--gen { border-radius: 12px; }
