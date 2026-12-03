@@ -68,7 +68,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDY0NzJBQzA3QjZCNTQyQ0YKUldUUFFyVzJCNnh5WlA0R3QwOU9Mdmk5bVZZVUgxL1pTbVp4a2lUQ0kzVjE5YWlMSkdGdlBCVWgK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDNEQjE2Qjc3N0I4NjJCQTYKUldTbUs0WjdkMnV4UFJ0VC9DNmZaWnRENmc3YktyZ1lkRGEvcTVrL0E2VFdkY2FSNWY0MEV6c1YK",
       "endpoints": [
         "https://github.com/tatitoxt/aurora/releases/latest/download/latest.json"
       ],
