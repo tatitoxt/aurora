@@ -214,6 +214,7 @@ export default function Browse() {
   const [future, setFuture] = useState<View[]>([]);
   const go = (v: View) => {
     if (v === view) return;
+    setErr("");
     setPast((p) => [...p, view].slice(-50));
     setFuture([]);
     setView(v);
@@ -510,6 +511,13 @@ export default function Browse() {
     }, 5200);
   };
   const fail = (e: unknown) => setErr(String(e));
+  /* Errors are transient too: 'open a provider tab' stops being useful
+     after a few seconds, and a pinned red banner reads as broken UI. */
+  useEffect(() => {
+    if (!err) return;
+    const id = setTimeout(() => setErr(""), 6500);
+    return () => clearTimeout(id);
+  }, [err]);
 
   /** Play through the first connected provider tab (extension bridge). */
   const playExternal = (query: string) => {
