@@ -743,7 +743,7 @@ export const bridge = {
               u ??
               /* the song plays elsewhere (Spotify/SoundCloud/local): find its
                  official videoclip on YouTube and embed it muted anyway */
-              invokeCmd<string | null>("yt_video", { artist, title }).catch(
+              invokeCmd<string | null>("catalog_video", { artist, title }).catch(
                 () => null,
               ),
           )
