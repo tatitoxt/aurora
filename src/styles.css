@@ -2406,7 +2406,8 @@ select { color-scheme: dark; }
   padding: 0 0 0 4px;
 }
 .brw__logo {
-  width: 34px; height: auto; flex: none;
+  width: 40px; height: auto; flex: none;
+  filter: drop-shadow(0 0 10px rgba(255,255,255,0.16));
 }
 /* Same shape as the nav buttons next to it — the rail reads as one
    control family instead of a boxed field floating above the list. */
@@ -2546,8 +2547,15 @@ select { color-scheme: dark; }
   margin: 0;
 }
 .brw__homehead {
-  display: flex; flex-direction: column; gap: 3px;
+  display: flex; flex-direction: column; gap: 4px;
   margin: 0 0 16px;
+}
+.brw__brandline {
+  display: flex; align-items: center; gap: 10px; min-width: 0;
+}
+.brw__homeLogo {
+  width: clamp(42px, 4vw, 54px); height: auto; flex: none;
+  filter: drop-shadow(0 0 14px rgba(255,255,255,0.2));
 }
 .brw__greetlabel {
   font-size: var(--fs-xs); font-weight: 650; color: var(--muted);
@@ -2844,8 +2852,7 @@ select { color-scheme: dark; }
 .brw__icon--play { background: #fff; color: var(--ink); }
 .brw__icon--play:hover { background: #fff; color: var(--ink); }
 .brw__icon--live {
-  width: auto; padding: 0 12px; border-radius: var(--r-md);
-  border: 1px solid var(--hair-strong);
+  width: auto; padding: 0 8px; border-radius: 50%;
   display: flex; align-items: center; gap: 6px;
   font-size: var(--fs-xs); font-weight: 600; height: 30px;
 }
@@ -3176,7 +3183,7 @@ select { color-scheme: dark; }
     padding: 0;
     justify-content: center;
   }
-  .brw__logo { width: 27px; }
+  .brw__logo { width: 31px; }
   .brw__railsearch {
     width: 34px;
     height: 34px;
