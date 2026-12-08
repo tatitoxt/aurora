@@ -18,6 +18,7 @@ test("first-run onboarding guides Bridge setup and stays dismissed", async ({ br
   await expect(page.locator(".onb__card")).toBeVisible();
   await expect(page.locator(".onb__browserhelp")).toContainText("Chrome");
   await expect(page.locator(".onb__browserhelp")).toContainText("Firefox");
+  await expect(page.locator(".onb__status")).toContainText("Bridge connected");
   await page.getByRole("button", { name: "Got it" }).click();
   await expect(page.locator(".onb__card")).toHaveCount(0);
   await page.reload();

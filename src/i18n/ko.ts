@@ -281,6 +281,8 @@ const ko: Record<keyof typeof en, string> = {
   "onb.openFolder": "확장 프로그램 폴더 열기",
   "onb.download": "Bridge 다운로드",
   "onb.openMusic": "YouTube Music 열기",
+  "onb.connected": "Bridge 연결됨",
+  "onb.waiting": "Bridge를 기다리는 중…",
   "onb.done": "확인",
   "onb.chromiumHelp": "Chrome, Brave 또는 Edge: 확장 프로그램 → 개발자 모드 → 압축 해제된 확장 로드.",
   "onb.firefoxHelp": "Firefox: 서명된 패키지 또는 개발 중 about:debugging.",

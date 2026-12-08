@@ -281,6 +281,8 @@ const zh: Record<keyof typeof en, string> = {
   "onb.openFolder": "打开扩展文件夹",
   "onb.download": "下载 Bridge",
   "onb.openMusic": "打开 YouTube Music",
+  "onb.connected": "Bridge 已连接",
+  "onb.waiting": "正在等待 Bridge…",
   "onb.done": "知道了",
   "onb.chromiumHelp": "Chrome、Brave 或 Edge：扩展 → 开发者模式 → 加载未打包扩展。",
   "onb.firefoxHelp": "Firefox：使用签名包，开发时用 about:debugging。",

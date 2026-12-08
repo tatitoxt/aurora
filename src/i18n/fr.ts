@@ -281,6 +281,8 @@ const fr: Record<keyof typeof en, string> = {
   "onb.openFolder": "Ouvrir le dossier de l’extension",
   "onb.download": "Télécharger Bridge",
   "onb.openMusic": "Ouvrir YouTube Music",
+  "onb.connected": "Bridge connecté",
+  "onb.waiting": "En attente du Bridge…",
   "onb.done": "Compris",
   "onb.chromiumHelp": "Chrome, Brave ou Edge : Extensions → Mode développeur → Charger non empaqueté.",
   "onb.firefoxHelp": "Firefox : utilisez le paquet signé ou about:debugging en développement.",

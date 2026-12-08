@@ -310,6 +310,8 @@ const en = {
   "onb.openFolder": "Open extension folder",
   "onb.download": "Download Bridge",
   "onb.openMusic": "Open YouTube Music",
+  "onb.connected": "Bridge connected",
+  "onb.waiting": "Waiting for the Bridge…",
   "onb.done": "Got it",
   "onb.chromiumHelp": "Chrome, Brave or Edge: Extensions → Developer mode → Load unpacked.",
   "onb.firefoxHelp": "Firefox: use the signed package, or about:debugging in development.",

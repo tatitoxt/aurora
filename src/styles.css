@@ -3353,6 +3353,35 @@ select { color-scheme: dark; }
 .onb__steps li::marker { color: var(--muted); font-size: var(--fs-xs); }
 .onb__steps strong { display: block; font-size: var(--fs-sm); }
 .onb__steps p { margin: 2px 0 0; color: var(--muted); font-size: var(--fs-sm); line-height: 1.4; }
+.onb__status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+.onb__statusdot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #f0a24c;
+  box-shadow: 0 0 0 3px rgb(240 162 76 / 12%);
+  animation: brw-pulse 1.4s ease-in-out infinite;
+}
+.onb__status.is-connected { color: var(--text); }
+.onb__status.is-connected .onb__statusdot {
+  background: #36c26e;
+  box-shadow: 0 0 0 3px rgb(54 194 110 / 14%);
+  animation: none;
+}
+.onb__status code {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-family: inherit;
+}
+
 .onb__browserhelp {
   display: flex; flex-direction: column; gap: 7px; margin: 16px 0 18px;
   padding: 12px; border: 1px solid var(--hair); border-radius: var(--r-md);
