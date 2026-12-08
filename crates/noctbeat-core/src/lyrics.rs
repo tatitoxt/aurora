@@ -259,8 +259,12 @@ impl LrclibClient {
         if let Some(f) = &self.get {
             return f(url).map_err(LyricsError::Network);
         }
+        let ua = lrclib_user_agent();
         let body = ureq::get(url)
             .timeout(self.timeout)
+            .set("User-Agent", &ua)
+            .set("X-User-Agent", &ua)
+            .set("Lrclib-Client", &ua)
             .call()
             .map_err(|e| LyricsError::Network(e.to_string()))?
             .into_string()
@@ -341,6 +345,13 @@ fn write_lrc(lines: &[LrcLine]) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// LRCLIB requires an identifiable client: app name, version and a project
+/// URL/contact. Use the repository until the public homepage is live.
+fn lrclib_user_agent() -> String {
+    let b = crate::branding::branding();
+    format!("{} v{} ({})", b.product_name, b.version, b.repository)
 }
 
 fn urlencode(s: &str) -> String {
@@ -539,6 +550,13 @@ mod tests {
             Ok(r#"{"syncedLyrics":null,"plainLyrics":"x"}"#.into())
         }));
         assert!(c.fetch(&track()).unwrap().is_none());
+    }
+
+    #[test]
+    fn lrclib_user_agent_identifies_client() {
+        let ua = lrclib_user_agent();
+        assert!(ua.starts_with("Noctbeat v"));
+        assert!(ua.contains("https://github.com/tatitoxt/aurora"));
     }
 
     #[test]
