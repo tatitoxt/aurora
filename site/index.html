@@ -43,7 +43,7 @@
         </div>
         <div class="hero-art" aria-label="Noctbeat’s immersive music stage">
           <div class="hero-art__grain"></div><div class="orbit orbit--one"></div><div class="orbit orbit--two"></div>
-          <div class="stage-frame has-image"><img src="./screens/stage.webp" alt="Noctbeat stage with a music video and synchronized lyrics" loading="eager" /><div class="stage-fallback" aria-hidden="true"><div class="stage-fallback__moon"></div><div class="stage-fallback__lyrics"><span>Let the evening</span><strong>carry us home</strong><span>where the quiet lights still glow</span></div></div><div class="stage-topline"><span><i></i><span data-i18n="stageLive">LIVE IN YOUR MUSIC</span></span><span>01 — 09</span></div><div class="stage-caption"><span class="stage-caption__art"></span><span><strong>Afterglow</strong><small>Night Drive · 3:42</small></span><span class="stage-caption__play" aria-hidden="true">Ⅱ</span></div></div>
+          <div class="stage-frame has-image has-video"><img src="./screens/stage.webp" alt="Noctbeat stage with a music video and synchronized lyrics" loading="eager" /><video src="./screens/noctbeat-demo.webm" poster="./screens/stage.webp" autoplay muted loop playsinline preload="metadata" aria-label="Noctbeat demo: Browse, synced lyrics and immersive stage"></video><div class="stage-fallback" aria-hidden="true"><div class="stage-fallback__moon"></div><div class="stage-fallback__lyrics"><span>Let the evening</span><strong>carry us home</strong><span>where the quiet lights still glow</span></div></div><div class="stage-topline"><span><i></i><span data-i18n="stageLive">LIVE IN YOUR MUSIC</span></span><span>01 — 09</span></div><div class="stage-caption"><span class="stage-caption__art"></span><span><strong>Afterglow</strong><small>Night Drive · 3:42</small></span><span class="stage-caption__play" aria-hidden="true">Ⅱ</span></div></div>
           <div class="hud-card"><div class="hud-card__top"><span class="hud-art"></span><span class="hud-wave"><i></i><i></i><i></i><i></i><i></i></span><span class="hud-more">···</span></div><p>Afterglow<small>Night Drive</small></p><div class="hud-progress"><i></i></div><div class="hud-transport"><span>‹</span><b>Ⅱ</b><span>›</span></div></div>
           <div class="art-note"><span class="art-note__dot"></span><span data-i18n="artNote">A little more feeling, between the songs.</span></div>
         </div>
@@ -115,6 +115,8 @@
         menu.hidden = true;
         menuButton.setAttribute("aria-expanded", "false");
       }));
+      const heroVideo = document.querySelector(".stage-frame video");
+      if (heroVideo && matchMedia("(prefers-reduced-motion: reduce)").matches) heroVideo.pause();
       document.getElementById("year").textContent = new Date().getFullYear();
       const checkout = BRANDING.checkoutUrl || "";
       const buyLink = document.getElementById("buy-link");
