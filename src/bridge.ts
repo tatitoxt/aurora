@@ -754,7 +754,7 @@ export const bridge = {
           (() => {
             const hit = DEMO_PLAYLIST.find(([t, a]) => t === title && a === artist);
             return hit
-              ? `https://www.youtube.com/embed/${hit[5]}?enablejsapi=1&rel=0&modestbranding=1&playsinline=1&controls=0&iv_load_policy=3`
+              ? `https://www.youtube.com/embed/${hit[5]}?enablejsapi=1&rel=0&playsinline=1&controls=0&iv_load_policy=3`
               : null;
           })(),
         ),

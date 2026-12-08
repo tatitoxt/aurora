@@ -20,6 +20,7 @@ export default function OnboardingGate() {
       return false;
     }
   });
+  const [ext, setExt] = useState<Awaited<ReturnType<typeof bridge.getExtStatus>>>(null);
   const hiddenRoute = loc.pathname === "/hud" || loc.pathname === "/desklyrics";
   const close = () => {
     try {
@@ -36,6 +37,26 @@ export default function OnboardingGate() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    const poll = () => {
+      void bridge
+        .getExtStatus()
+        .then((status) => {
+          if (live) setExt(status);
+        })
+        .catch(() => {
+          if (live) setExt(null);
+        });
+    };
+    poll();
+    const id = window.setInterval(poll, 2000);
+    return () => {
+      live = false;
+      window.clearInterval(id);
+    };
   }, [open]);
   if (!open || hiddenRoute) return null;
   return (
@@ -60,6 +81,11 @@ export default function OnboardingGate() {
             <p>{t("onb.step3Body")}</p>
           </li>
         </ol>
+        <div className={`onb__status${ext?.tabs ? " is-connected" : ""}`} aria-live="polite">
+          <span className="onb__statusdot" />
+          <span>{ext?.tabs ? t("onb.connected") : t("onb.waiting")}</span>
+          {ext?.provider && <code>{ext.provider}</code>}
+        </div>
         <div className="onb__browserhelp">
           <span><Browser size={15} />{t("onb.chromiumHelp")}</span>
           <span><Browser size={15} />{t("onb.firefoxHelp")}</span>

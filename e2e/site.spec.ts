@@ -11,6 +11,25 @@ test.describe("Noctbeat landing", () => {
     await expect(page.locator(".site-header")).toContainText("Noctbeat");
   });
 
+  test("plays the real product demo in the hero and respects reduced motion", async ({ page }) => {
+    await page.goto("/");
+    const video = page.locator(".stage-frame video");
+    await expect(video).toBeVisible();
+    await expect(video).toHaveAttribute("muted", "");
+    await expect(video).toHaveAttribute("loop", "");
+    await expect.poll(() => video.evaluate((el) => (el as HTMLVideoElement).readyState)).toBeGreaterThanOrEqual(2);
+    await page.waitForTimeout(500);
+    expect(await video.evaluate((el) => (el as HTMLVideoElement).currentTime)).toBeGreaterThan(0);
+  });
+
+  test("pauses the hero product demo when reduced motion is preferred", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/");
+    const video = page.locator(".stage-frame video");
+    await expect(video).toBeVisible();
+    await expect.poll(() => video.evaluate((el) => (el as HTMLVideoElement).paused)).toBe(true);
+  });
+
   test("shows honest checkout status and links to the release page", async ({ page }) => {
     await page.goto("/");
     await expect(page.locator("#buy-link")).toHaveAttribute("aria-disabled", "true");

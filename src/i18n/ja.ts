@@ -281,8 +281,10 @@ const ja: Record<keyof typeof en, string> = {
   "onb.openFolder": "拡張機能フォルダーを開く",
   "onb.download": "Bridgeをダウンロード",
   "onb.openMusic": "YouTube Musicを開く",
+  "onb.connected": "Bridge が接続されました",
+  "onb.waiting": "Bridge を待っています…",
   "onb.done": "了解",
-  "onb.chromiumHelp": "Chrome、Brave、Edge: 拡張機能 → デベロッパーモード → パッケージ化されていない拡張機能を読み込む。",
+  "onb.chromiumHelp": "Chrome/Brave/Edge: 拡張機能 → デベロッパーモード → パッケージ化されていない拡張機能を読み込む（先にZIPを展開）。",
   "onb.firefoxHelp": "Firefox: 署名済みパッケージ、または開発時はabout:debugging。",
 };
 
