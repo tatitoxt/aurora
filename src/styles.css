@@ -3395,3 +3395,24 @@ select { color-scheme: dark; }
   .onb__actions button, .onb__actions a { flex: 1 1 auto; justify-content: center; }
   .onb__done { margin-left: 0; }
 }
+
+.updatenote {
+  position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%);
+  width: min(520px, calc(100vw - 32px)); z-index: 95;
+  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  padding: 12px 14px; border-radius: var(--r-lg);
+  background: rgba(18, 19, 23, 0.92); border: 1px solid var(--hair-strong);
+  box-shadow: 0 16px 46px rgba(0,0,0,0.42); backdrop-filter: blur(18px);
+  animation: fs-rise 0.25s ease both;
+}
+.updatenote__copy { min-width: 0; display: grid; gap: 3px; }
+.updatenote__copy strong { font-size: var(--fs-sm); }
+.updatenote__copy span {
+  color: var(--muted); font-size: var(--fs-xs); line-height: 1.35;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.updatenote__actions { flex: none; display: flex; gap: 4px; }
+@media (max-width: 520px) {
+  .updatenote { align-items: stretch; flex-direction: column; bottom: 12px; }
+  .updatenote__actions { justify-content: flex-end; }
+}
