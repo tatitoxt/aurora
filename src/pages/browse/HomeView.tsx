@@ -60,10 +60,10 @@ export default function HomeView({
   const covers = usePlaylistCovers();
   return (
 <>
-  <h2 className="brw__greet">
-    {greet}
-    <em className="brw__wordmark">{bridge.productName}</em>
-  </h2>
+  <div className="brw__homehead">
+    <span className="brw__greetlabel">{greet}</span>
+    <h2 className="brw__greet">{bridge.productName}</h2>
+  </div>
   {jumpTiles.length > 0 && (
     <div className="brw__jump">
       {jumpTiles.map((j) => (
