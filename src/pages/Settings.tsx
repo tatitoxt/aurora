@@ -30,10 +30,12 @@ import ArtBackdrop from "../ArtBackdrop";
 import BrowserSources from "../BrowserSources";
 import { ShortcutsTable } from "../ShortcutsHelp";
 import { setLicenseState, usePremiumStatus } from "../premium";
+import { premiumCheckoutUrl } from "../PremiumLock";
 
 export default function Settings() {
   const t = useT();
   const premium = usePremiumStatus();
+  const checkout = premiumCheckoutUrl(branding);
   const [s, setS] = useState<Settings>(DEFAULT_SETTINGS);
   const [outputs, setOutputs] = useState<string[]>([]);
   const [license, setLicense] = useState<LicenseState>({ state: "unlicensed" });
@@ -718,7 +720,11 @@ export default function Settings() {
                 <button disabled={!key.trim() || activating} onClick={activate}>
                   {activating ? t("set.activating") : t("set.activate")}
                 </button>
-                <button onClick={() => bridge.openUrl(branding.checkoutUrl)}>
+                <button
+                  disabled={!checkout}
+                  title={checkout ? undefined : t("prem.salesUnavailable")}
+                  onClick={() => checkout && void bridge.openUrl(checkout)}
+                >
                   {t("set.buyLicense")}
                 </button>
               </div>
