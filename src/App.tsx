@@ -10,9 +10,11 @@ import {
 } from "./bridge";
 import { favEntryFor, loadFavs, toggleFav } from "./favs";
 import { useT } from "./i18n";
+import type { Update } from "@tauri-apps/plugin-updater";
 import { applyDynAccent, applyGlassOpacity, applyTheme } from "./themes";
 import { useRadioAutoplay } from "./autoplay";
 import OnboardingGate from "./OnboardingGate";
+import ShortcutsHelpGate from "./ShortcutsHelp";
 
 // Each window (Stage, HUD, desk lyrics) loads only its own page chunk.
 const Stage = lazy(() => import("./pages/Stage"));
@@ -150,6 +152,7 @@ export default function App() {
         </Routes>
       </Suspense>
       <OnboardingGate />
+      <ShortcutsHelpGate />
       <PaletteGate />
       <DropGate />
       <ShortcutsGate />
@@ -159,11 +162,14 @@ export default function App() {
   );
 }
 
-/** Silent auto-update: check once on launch in the player window,
- * download+install in the background, relaunch when done. Offline,
- * dev builds and unsigned builds just ignore the failure. */
+/** User-consented updates: check once on launch, explain the available
+ * release, and only download/install/relaunch after the user asks. Offline,
+ * dev builds and unsigned builds just ignore the check failure. */
 function UpdateGate() {
+  const t = useT();
   const loc = useLocation();
+  const [pending, setPending] = useState<Update | null>(null);
+  const [installing, setInstalling] = useState(false);
   useEffect(() => {
     if (loc.pathname !== "/") return;
     if (!("__TAURI_INTERNALS__" in window)) return;
@@ -171,12 +177,25 @@ function UpdateGate() {
     void (async () => {
       try {
         const { check } = await import("@tauri-apps/plugin-updater");
-        const { relaunch } = await import("@tauri-apps/plugin-process");
         const update = await check();
-        if (update && !cancelled) {
-          await update.downloadAndInstall();
-          if (!cancelled) await relaunch();
+        if (!update || cancelled) return;
+        let dismissed = false;
+        try {
+          dismissed = localStorage.getItem("noctbeat.update.dismissed") === update.version;
+        } catch {
+          dismissed = false;
         }
+        if (dismissed) {
+          void update.close();
+          return;
+        }
+        setPending((current) => {
+          if (current) {
+            void update.close();
+            return current;
+          }
+          return update;
+        });
       } catch {
         // no release endpoint yet, offline, or dev build
       }
@@ -185,7 +204,44 @@ function UpdateGate() {
       cancelled = true;
     };
   }, [loc.pathname]);
-  return null;
+
+  if (!pending) return null;
+  const dismiss = () => {
+    try {
+      localStorage.setItem("noctbeat.update.dismissed", pending.version);
+    } catch {
+      /* private mode: dismiss only for this run */
+    }
+    void pending.close();
+    setPending(null);
+  };
+  const install = () => {
+    if (installing) return;
+    setInstalling(true);
+    void (async () => {
+      try {
+        const { relaunch } = await import("@tauri-apps/plugin-process");
+        await pending.downloadAndInstall();
+        await relaunch();
+      } catch {
+        setInstalling(false);
+      }
+    })();
+  };
+  return (
+    <div className="updatenote" role="dialog" aria-live="polite" aria-label={t("upd.title", { version: pending.version })}>
+      <div className="updatenote__copy">
+        <strong>{t("upd.title", { version: pending.version })}</strong>
+        <span>{pending.body?.trim() || t("upd.body")}</span>
+      </div>
+      <div className="updatenote__actions seg">
+        <button className="on" disabled={installing} onClick={install}>
+          {installing ? t("upd.installing") : t("upd.install")}
+        </button>
+        <button disabled={installing} onClick={dismiss}>{t("upd.later")}</button>
+      </div>
+    </div>
+  );
 }
 
 /** Ctrl+K palette lives in the player window only — never on the
