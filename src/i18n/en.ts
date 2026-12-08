@@ -313,7 +313,7 @@ const en = {
   "onb.connected": "Bridge connected",
   "onb.waiting": "Waiting for the Bridge…",
   "onb.done": "Got it",
-  "onb.chromiumHelp": "Chrome, Brave or Edge: Extensions → Developer mode → Load unpacked.",
+  "onb.chromiumHelp": "Chrome/Brave/Edge: Extensions → Developer mode → Load unpacked (unzip the download first).",
   "onb.firefoxHelp": "Firefox: use the signed package, or about:debugging in development.",
 } as const;
 

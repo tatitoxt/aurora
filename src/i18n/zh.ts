@@ -284,7 +284,7 @@ const zh: Record<keyof typeof en, string> = {
   "onb.connected": "Bridge 已连接",
   "onb.waiting": "正在等待 Bridge…",
   "onb.done": "知道了",
-  "onb.chromiumHelp": "Chrome、Brave 或 Edge：扩展 → 开发者模式 → 加载未打包扩展。",
+  "onb.chromiumHelp": "Chrome/Brave/Edge：扩展程序 → 开发者模式 → 加载已解压的扩展程序（请先解压 ZIP）。",
   "onb.firefoxHelp": "Firefox：使用签名包，开发时用 about:debugging。",
 };
 

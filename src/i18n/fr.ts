@@ -284,7 +284,7 @@ const fr: Record<keyof typeof en, string> = {
   "onb.connected": "Bridge connecté",
   "onb.waiting": "En attente du Bridge…",
   "onb.done": "Compris",
-  "onb.chromiumHelp": "Chrome, Brave ou Edge : Extensions → Mode développeur → Charger non empaqueté.",
+  "onb.chromiumHelp": "Chrome/Brave/Edge : Extensions → Mode développeur → Charger non empaquetée (décompressez d’abord le ZIP).",
   "onb.firefoxHelp": "Firefox : utilisez le paquet signé ou about:debugging en développement.",
 };
 

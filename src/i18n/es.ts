@@ -303,7 +303,7 @@ const es: Record<keyof typeof en, string> = {
   "onb.connected": "Bridge conectado",
   "onb.waiting": "Esperando el Bridge…",
   "onb.done": "Entendido",
-  "onb.chromiumHelp": "Chrome, Brave o Edge: Extensiones → Modo desarrollador → Cargar sin empaquetar.",
+  "onb.chromiumHelp": "Chrome/Brave/Edge: Extensiones → Modo desarrollador → Cargar sin empaquetar (descomprime la descarga antes).",
   "onb.firefoxHelp": "Firefox: usa el paquete firmado o about:debugging en desarrollo.",
 };
 
