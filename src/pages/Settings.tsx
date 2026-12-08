@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode, type CSSProperties } from 
 import { Link } from "react-router-dom";
 import {
   AppWindow,
+  Info,
   Key,
   Palette,
   PlayCircle,
@@ -132,6 +133,7 @@ export default function Settings() {
     { id: "sources", label: t("set.grp.sources"), icon: <PlugsConnected /> },
     { id: "windows", label: t("set.grp.windows"), icon: <AppWindow /> },
     { id: "license", label: t("set.grp.license"), icon: <Key /> },
+    { id: "about", label: t("set.grp.about"), icon: <Info /> },
   ];
   const jump = (id: string) =>
     document
@@ -725,6 +727,23 @@ export default function Settings() {
               </button>
             </div>
           )}
+        </div>
+        </div>
+        </section>
+
+        <section className="setblock" data-setgrp="about">
+          <span className="setghead">
+            <Info />
+            {t("set.grp.about")}
+          </span>
+        <div className="setgroup">
+        <div className="field">
+          <span>{t("set.aboutTitle")}</span>
+          <span className="license-note">{t("set.aboutBody")}</span>
+          <div className="seg">
+            <button onClick={() => bridge.openUrl("https://github.com/tatitoxt/aurora")}>GitHub</button>
+            <button onClick={() => bridge.openUrl("https://github.com/tatitoxt/aurora/issues")}>Support</button>
+          </div>
         </div>
         </div>
         </section>

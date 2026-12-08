@@ -24,6 +24,12 @@ A floating, always-on-top glass HUD with your queue and transport — synced lyr
 - **Listening stats** — play history, top tracks/artists, a daily activity strip and a monthly Wrapped page; stored locally.
 - **Search** — Spotify-style catalog search (top result, artists, songs); the pick plays in the user's own provider tab through the Noctbeat Bridge extension. No stream extraction.
 
+## Content and third-party services
+
+Noctbeat is a player, library and visual experience. It does not host or own music, lyrics, artwork or videos. Catalog metadata and artwork come from public services such as Apple/iTunes Search, lyrics from LRCLIB, browser playback stays in the user's own provider tab, and the immersive video backdrop uses the exact YouTube/YouTube Music video when that provider supplies it or a public music-video preview asset exposed by Apple's catalog when available. All third-party content belongs to its respective rights holders and remains subject to the provider's terms.
+
+Commercial/legal pages live in `site/privacy.html`, `site/terms.html`, `site/refunds.html` and `site/support.html`.
+
 ## Browser extension
 
 Noctbeat can follow whatever plays in a browser tab — no OAuth, no app registration:

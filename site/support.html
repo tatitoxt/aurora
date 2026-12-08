@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#08090b">
+<title>Support — Noctbeat</title>
+<meta name="description" content="Install help, browser Bridge setup, unsigned-app warnings and troubleshooting for Noctbeat.">
+<link rel="icon" href="./assets/noctbeat-mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="./legal.css">
+</head>
+<body>
+<header class="site-header"><a class="brand" href="./index.html"><img src="./assets/noctbeat-logo.png" alt="">Noctbeat</a><nav><a href="./index.html#experience">Experience</a><a href="./index.html#pricing">Pricing</a><a href="./support.html">Support</a></nav></header>
+<main>
+
+<p class="eyebrow">Support</p><h1>Get Noctbeat playing.</h1>
+<p class="lead">Start here for installation, browser Bridge setup, provider connection problems and early-release limitations.</p>
+<h2>Install the browser Bridge</h2>
+<div class="card"><p>Noctbeat Bridge connects supported music tabs to the desktop app. Browsers intentionally require a user confirmation; no installer can add an extension silently.</p><ul><li><strong>Chrome, Brave or Edge:</strong> open the extensions page, enable Developer mode, choose “Load unpacked”, then select the bundled Bridge extension folder.</li><li><strong>Firefox:</strong> use the signed Firefox package when available. During development, load it temporarily from <code>about:debugging</code>.</li><li>After installing, open YouTube Music, Spotify, SoundCloud, Apple Music, Tidal or Amazon Music in a browser tab and play a song.</li></ul></div>
+<h2>“Unknown publisher” or operating-system warning</h2>
+<p>Early Noctbeat builds may show an “unknown publisher” or similar warning because paid Apple Developer and Windows code-signing certificates are not configured yet. This does not mean the app is malware; it means the operating system cannot verify a paid publisher identity. Download only from the official GitHub release page or official website, and verify the release source before installing.</p>
+<h2>Music or controls not detected</h2>
+<ul><li>Confirm Bridge is enabled in the same browser profile where the music tab is open.</li><li>Refresh the music tab after installing or updating Bridge.</li><li>Check that the desktop app is running; Bridge talks to the local app on your computer.</li><li>Some providers change their web layout often. If one provider breaks, try another supported provider while the integration is updated.</li></ul>
+<h2>Lyrics, artwork or video missing</h2>
+<p>Noctbeat relies on public and third-party sources. Metadata may be missing, incorrectly matched, blocked, region-limited or temporarily unavailable. Add exact artist/title metadata to local files when possible.</p>
+<h2>Report a bug</h2>
+<p>Open an issue on GitHub: <a href="https://github.com/tatitoxt/aurora/issues" target="_blank" rel="noreferrer">github.com/tatitoxt/aurora/issues</a>. Include your operating system, browser, provider, app version, what you expected and what happened.</p>
+<p class="muted">Support is currently community/GitHub based while the project prepares its first commercial release.</p>
+
+</main>
+<footer><span>© <span id="year"></span> Noctbeat</span><span><a href="./privacy.html">Privacy</a><a href="./terms.html">Terms</a><a href="./refunds.html">Refunds</a><a href="./support.html">Support</a></span></footer>
+<script>document.getElementById('year').textContent=new Date().getFullYear()</script>
+</body>
+</html>

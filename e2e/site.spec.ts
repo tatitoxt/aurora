@@ -83,6 +83,21 @@ test.describe("Noctbeat landing", () => {
     await expect(page.locator("#mobile-nav")).toBeHidden();
   });
 
+
+
+  test("legal and support pages disclose third-party content and setup limits", async ({ page }) => {
+    await page.goto("/terms.html");
+    await expect(page.locator("main")).toContainText("does not own, host or license the songs");
+    await expect(page.locator("main")).toContainText("not affiliated with or endorsed by Spotify, YouTube");
+    await page.goto("/privacy.html");
+    await expect(page.locator("main")).toContainText("sends it only to the Noctbeat app running on your computer");
+    await page.goto("/refunds.html");
+    await expect(page.locator("main")).toContainText("14 days");
+    await page.goto("/support.html");
+    await expect(page.locator("main")).toContainText("Chrome, Brave or Edge");
+    await expect(page.locator("main")).toContainText("unknown publisher");
+  });
+
   test("answers product and availability questions", async ({ page }) => {
     await page.goto("/");
     await expect(page.locator(".faq-list")).toContainText("Noctbeat doesn’t host a music catalog");

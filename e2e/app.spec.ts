@@ -5,6 +5,26 @@ import { expect, test } from "@playwright/test";
 // the interactions users hit in the real window.
 const APP = "http://localhost:4812";
 
+// Most specs exercise the post-onboarding app; the first-run modal is
+// covered separately by manual/browser smoke checks.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("noctbeat.onboarded.v1", "1"));
+});
+
+
+test("first-run onboarding guides Bridge setup and stays dismissed", async ({ browser }) => {
+  const page = await browser.newPage();
+  await page.goto(`${APP}/#/browse`);
+  await expect(page.locator(".onb__card")).toBeVisible();
+  await expect(page.locator(".onb__browserhelp")).toContainText("Chrome");
+  await expect(page.locator(".onb__browserhelp")).toContainText("Firefox");
+  await page.getByRole("button", { name: "Got it" }).click();
+  await expect(page.locator(".onb__card")).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator(".onb__card")).toHaveCount(0);
+  await page.close();
+});
+
 test.describe("Noctbeat stage", () => {
   test("one layout: topbar, lyric center, covers strip, transport pill", async ({ page }) => {
     await page.goto(`${APP}/#/`);

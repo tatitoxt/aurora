@@ -403,22 +403,70 @@ fn ext_video(
     }))
 }
 
-/// The muted YouTube backdrop for a track whose audio does NOT come from a
-/// YouTube tab (Spotify/SoundCloud/local): a search-list embed that plays
-/// YouTube's top clip for "{artist} {title}". No API key, no quota — YouTube
-/// itself resolves which video to show; when it has none the embed stays
-/// dark and Stage keeps its artwork/mesh fallback underneath.
-#[tauri::command]
-fn yt_video(artist: String, title: String) -> Option<String> {
-    let q = format!("{artist} {title}");
-    let q: String = q
-        .chars()
-        .map(|c| if c.is_alphanumeric() { c } else { '+' })
-        .collect();
-    if q.trim_matches('+').is_empty() {
-        return None;
+fn catalog_video_score(candidate: &str, want: &str) -> i32 {
+    let norm = |x: &str| {
+        x.to_lowercase()
+            .chars()
+            .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+            .collect::<String>()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let (candidate, want) = (norm(candidate), norm(want));
+    if candidate == want {
+        3
+    } else if candidate.starts_with(&want) || want.starts_with(&candidate) {
+        2
+    } else if candidate.contains(&want) {
+        1
+    } else {
+        0
     }
-    Some(format!("https://www.youtube.com/embed/?listType=search&list={q}&rel=0&modestbranding=1&playsinline=1&controls=0&iv_load_policy=3&mute=1&autoplay=1"))
+}
+
+/// Public catalog music-video preview for a track whose audio does not come
+/// from a YouTube tab (Spotify/SoundCloud/local files). Apple's keyless
+/// iTunes Search API exposes music-video preview assets; the stage
+/// loops the preview behind the immersive visuals. This intentionally
+/// replaces YouTube's deprecated search-list embed with a catalog source we
+/// can identify and attribute.
+#[tauri::command]
+async fn catalog_video(artist: String, title: String) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let query = format!("{artist} {title}");
+        let v: serde_json::Value = ureq::get("https://itunes.apple.com/search")
+            .query("term", &query)
+            .query("media", "musicVideo")
+            .query("limit", "12")
+            .query("country", "US")
+            .timeout(std::time::Duration::from_secs(8))
+            .call()
+            .map_err(|e| e.to_string())?
+            .into_string()
+            .map_err(|e| e.to_string())
+            .and_then(|b| serde_json::from_str(&b).map_err(|e| e.to_string()))?;
+        let want_title = title.as_str();
+        let want_artist = artist.as_str();
+        Ok(v["results"]
+            .as_array()
+            .map(|a| a.as_slice())
+            .unwrap_or_default()
+            .iter()
+            .filter(|r| r["kind"].as_str() == Some("music-video"))
+            .filter_map(|r| {
+                let preview = r["previewUrl"].as_str()?.to_string();
+                let candidate_title = r["trackName"].as_str().unwrap_or_default();
+                let candidate_artist = r["artistName"].as_str().unwrap_or_default();
+                let score = catalog_video_score(candidate_title, want_title) * 4
+                    + catalog_video_score(candidate_artist, want_artist);
+                (score >= 4).then_some((score, preview))
+            })
+            .max_by_key(|(score, _)| *score)
+            .map(|(_, preview)| preview))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -2312,7 +2360,7 @@ pub fn run() {
             system_accent,
             ext_play,
             ext_video,
-            yt_video,
+            catalog_video,
             catalog_search,
             catalog_collection,
             media_control,
@@ -2602,8 +2650,9 @@ fn build_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
 mod yt_search_tests {
     use super::*;
     #[test]
-    fn picks_official_clip() {
-        let u = yt_video("Juice WRLD".into(), "Lucid Dreams".into());
-        assert!(u.unwrap_or_default().contains("listType=search"));
+    fn catalog_video_matching_prefers_exact_titles() {
+        assert_eq!(catalog_video_score("Get Lucky", "Get Lucky"), 3);
+        assert!(catalog_video_score("Get Lucky (Radio Edit)", "Get Lucky") >= 2);
+        assert_eq!(catalog_video_score("One More Time", "Get Lucky"), 0);
     }
 }
