@@ -60,10 +60,7 @@ export default function HomeView({
 <>
   <div className="brw__homehead">
     <span className="brw__greetlabel">{t("brw.welcomeTo")}</span>
-    <div className="brw__brandline">
-      <img className="brw__homeLogo" src="/noctbeat-mark.svg" alt="" />
-      <h2 className="brw__greet">{bridge.productName}</h2>
-    </div>
+    <h2 className="brw__greet">{bridge.productName}</h2>
   </div>
   {jumpTiles.length > 0 && (
     <div className="brw__jump">

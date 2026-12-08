@@ -2550,13 +2550,6 @@ select { color-scheme: dark; }
   display: flex; flex-direction: column; gap: 4px;
   margin: 0 0 16px;
 }
-.brw__brandline {
-  display: flex; align-items: center; gap: 10px; min-width: 0;
-}
-.brw__homeLogo {
-  width: clamp(42px, 4vw, 54px); height: auto; flex: none;
-  filter: drop-shadow(0 0 14px rgba(255,255,255,0.2));
-}
 .brw__greetlabel {
   font-size: var(--fs-xs); font-weight: 650; color: var(--muted);
   letter-spacing: 0.12em; text-transform: uppercase;
