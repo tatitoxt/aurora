@@ -238,6 +238,20 @@ const fr: Record<keyof typeof en, string> = {
   "brw.autoplay": "Lecture automatique de titres similaires",
   "brw.lyrics": "Paroles",
   "brw.noLyrics": "Pas de paroles synchronisées pour ce titre",
+  "onb.kicker": "Bienvenue sur Noctbeat",
+  "onb.title": "Configurez votre musique en deux minutes",
+  "onb.step1": "Installez Noctbeat Bridge",
+  "onb.step1Body": "Choisissez votre navigateur. Il demandera confirmation — rien ne s’installe silencieusement.",
+  "onb.step2": "Ouvrez votre service de musique",
+  "onb.step2Body": "Lisez un titre dans YouTube Music, Spotify, SoundCloud, Apple Music, Tidal ou Amazon Music.",
+  "onb.step3": "Revenez ici",
+  "onb.step3Body": "Noctbeat suit la chanson et ajoute paroles synchronisées, contrôles et effets visuels.",
+  "onb.openFolder": "Ouvrir le dossier de l’extension",
+  "onb.download": "Télécharger Bridge",
+  "onb.openMusic": "Ouvrir YouTube Music",
+  "onb.done": "Compris",
+  "onb.chromiumHelp": "Chrome, Brave ou Edge : Extensions → Mode développeur → Charger non empaqueté.",
+  "onb.firefoxHelp": "Firefox : utilisez le paquet signé ou about:debugging en développement.",
 };
 
 export default fr;

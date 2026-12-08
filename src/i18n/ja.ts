@@ -238,6 +238,20 @@ const ja: Record<keyof typeof en, string> = {
   "brw.autoplay": "",
   "brw.lyrics": "",
   "brw.noLyrics": "",
+  "onb.kicker": "Noctbeatへようこそ",
+  "onb.title": "2分で音楽をセットアップ",
+  "onb.step1": "Noctbeat Bridgeをインストール",
+  "onb.step1Body": "ブラウザを選んでください。確認が求められ、サイレントインストールはされません。",
+  "onb.step2": "音楽サービスを開く",
+  "onb.step2Body": "YouTube Music、Spotify、SoundCloud、Apple Music、Tidal、Amazon Musicで再生します。",
+  "onb.step3": "ここに戻る",
+  "onb.step3Body": "Noctbeatが曲に追随し、同期歌詞、操作、ビジュアルエフェクトを追加します。",
+  "onb.openFolder": "拡張機能フォルダーを開く",
+  "onb.download": "Bridgeをダウンロード",
+  "onb.openMusic": "YouTube Musicを開く",
+  "onb.done": "了解",
+  "onb.chromiumHelp": "Chrome、Brave、Edge: 拡張機能 → デベロッパーモード → パッケージ化されていない拡張機能を読み込む。",
+  "onb.firefoxHelp": "Firefox: 署名済みパッケージ、または開発時はabout:debugging。",
 };
 
 export default ja;

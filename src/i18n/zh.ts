@@ -238,6 +238,20 @@ const zh: Record<keyof typeof en, string> = {
   "brw.autoplay": "",
   "brw.lyrics": "",
   "brw.noLyrics": "",
+  "onb.kicker": "欢迎使用 Noctbeat",
+  "onb.title": "两分钟设置好你的音乐",
+  "onb.step1": "安装 Noctbeat Bridge",
+  "onb.step1Body": "选择你的浏览器。浏览器会要求确认，不会静默安装。",
+  "onb.step2": "打开你的音乐服务",
+  "onb.step2Body": "在 YouTube Music、Spotify、SoundCloud、Apple Music、Tidal 或 Amazon Music 中播放。",
+  "onb.step3": "回到这里",
+  "onb.step3Body": "Noctbeat 会跟随歌曲，并加入同步歌词、控制和视觉效果。",
+  "onb.openFolder": "打开扩展文件夹",
+  "onb.download": "下载 Bridge",
+  "onb.openMusic": "打开 YouTube Music",
+  "onb.done": "知道了",
+  "onb.chromiumHelp": "Chrome、Brave 或 Edge：扩展 → 开发者模式 → 加载未打包扩展。",
+  "onb.firefoxHelp": "Firefox：使用签名包，开发时用 about:debugging。",
 };
 
 export default zh;

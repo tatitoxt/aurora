@@ -257,6 +257,20 @@ const es: Record<keyof typeof en, string> = {
   "brw.welcomeTo": "Bienvenido a",
   "brw.showAll": "Ver todo","brw.nextInQueue": "Siguiente en la cola","brw.browseAll": "Explorar todo","brw.cat.charts": "Listas","brw.cat.newReleases": "Novedades","brw.cat.latin": "Latina","brw.cat.mood": "Estados de ánimo","brw.cat.workout": "Entrenamiento","brw.cat.party": "Fiesta","brw.goToArtist": "Ir al artista","brw.today": "Hoy","brw.yesterday": "Ayer",
   "fs.lyricsBtn": "Letras",
+  "onb.kicker": "Bienvenido a Noctbeat",
+  "onb.title": "Configura tu música en dos minutos",
+  "onb.step1": "Instala Noctbeat Bridge",
+  "onb.step1Body": "Elige tu navegador. Te pedirá confirmación; nada se instala en silencio.",
+  "onb.step2": "Abre tu servicio de música",
+  "onb.step2Body": "Reproduce algo en YouTube Music, Spotify, SoundCloud, Apple Music, Tidal o Amazon Music.",
+  "onb.step3": "Vuelve aquí",
+  "onb.step3Body": "Noctbeat sigue la canción y suma letras sincronizadas, controles y efectos visuales.",
+  "onb.openFolder": "Abrir carpeta de la extensión",
+  "onb.download": "Descargar Bridge",
+  "onb.openMusic": "Abrir YouTube Music",
+  "onb.done": "Entendido",
+  "onb.chromiumHelp": "Chrome, Brave o Edge: Extensiones → Modo desarrollador → Cargar sin empaquetar.",
+  "onb.firefoxHelp": "Firefox: usa el paquete firmado o about:debugging en desarrollo.",
 };
 
 export default es;

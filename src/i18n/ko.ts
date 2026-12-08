@@ -238,6 +238,20 @@ const ko: Record<keyof typeof en, string> = {
   "brw.autoplay": "비슷한 곡 자동재생",
   "brw.lyrics": "가사",
   "brw.noLyrics": "이 트랙의 싱크 가사가 없습니다",
+  "onb.kicker": "Noctbeat에 오신 것을 환영합니다",
+  "onb.title": "2분 안에 음악 설정하기",
+  "onb.step1": "Noctbeat Bridge 설치",
+  "onb.step1Body": "브라우저를 선택하세요. 확인을 요청하며 조용히 설치되지 않습니다.",
+  "onb.step2": "음악 서비스 열기",
+  "onb.step2Body": "YouTube Music, Spotify, SoundCloud, Apple Music, Tidal 또는 Amazon Music에서 재생하세요.",
+  "onb.step3": "여기로 돌아오기",
+  "onb.step3Body": "Noctbeat가 곡을 따라가며 싱크 가사, 컨트롤, 시각 효과를 추가합니다.",
+  "onb.openFolder": "확장 프로그램 폴더 열기",
+  "onb.download": "Bridge 다운로드",
+  "onb.openMusic": "YouTube Music 열기",
+  "onb.done": "확인",
+  "onb.chromiumHelp": "Chrome, Brave 또는 Edge: 확장 프로그램 → 개발자 모드 → 압축 해제된 확장 로드.",
+  "onb.firefoxHelp": "Firefox: 서명된 패키지 또는 개발 중 about:debugging.",
 };
 
 export default ko;

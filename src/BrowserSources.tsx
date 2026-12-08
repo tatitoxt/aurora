@@ -65,8 +65,8 @@ export default function BrowserSources({ compact = false }: { compact?: boolean 
       <details className="sources__setup">
         <summary>{t("sources.setup")}</summary>
         <p>{t("fs.extHint")}</p>
-        <p>{t("fs.extStep1")}</p>
-        <p>{t("fs.extStep2")}</p>
+        <p>{t("onb.chromiumHelp")}</p>
+        <p>{t("onb.firefoxHelp")}</p>
         {native ? (
           <button className="pagehead__link" onClick={() => {
             setError("");

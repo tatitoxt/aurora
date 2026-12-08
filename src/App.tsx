@@ -12,6 +12,7 @@ import { favEntryFor, loadFavs, toggleFav } from "./favs";
 import { useT } from "./i18n";
 import { applyDynAccent, applyGlassOpacity, applyTheme } from "./themes";
 import { useRadioAutoplay } from "./autoplay";
+import OnboardingGate from "./OnboardingGate";
 
 // Each window (Stage, HUD, desk lyrics) loads only its own page chunk.
 const Stage = lazy(() => import("./pages/Stage"));
@@ -148,6 +149,7 @@ export default function App() {
           <Route path="/fullscreen" element={<Stage />} />
         </Routes>
       </Suspense>
+      <OnboardingGate />
       <PaletteGate />
       <DropGate />
       <ShortcutsGate />

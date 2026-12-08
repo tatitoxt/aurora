@@ -267,6 +267,20 @@ const en = {
   "brw.welcomeTo": "Welcome to",
   "brw.showAll": "Show all","brw.nextInQueue": "Next in queue","brw.browseAll": "Browse all","brw.cat.charts": "Charts","brw.cat.newReleases": "New releases","brw.cat.latin": "Latin","brw.cat.mood": "Mood","brw.cat.workout": "Workout","brw.cat.party": "Party","brw.goToArtist": "Go to artist","brw.today": "Today","brw.yesterday": "Yesterday",
   "fs.lyricsBtn": "Lyrics",
+  "onb.kicker": "Welcome to Noctbeat",
+  "onb.title": "Set up your music in two minutes",
+  "onb.step1": "Install Noctbeat Bridge",
+  "onb.step1Body": "Pick your browser. It will ask you to confirm — nothing installs silently.",
+  "onb.step2": "Open your music service",
+  "onb.step2Body": "Play something in YouTube Music, Spotify, SoundCloud, Apple Music, Tidal or Amazon Music.",
+  "onb.step3": "Come back here",
+  "onb.step3Body": "Noctbeat follows the song and adds synced lyrics, controls and visual effects.",
+  "onb.openFolder": "Open extension folder",
+  "onb.download": "Download Bridge",
+  "onb.openMusic": "Open YouTube Music",
+  "onb.done": "Got it",
+  "onb.chromiumHelp": "Chrome, Brave or Edge: Extensions → Developer mode → Load unpacked.",
+  "onb.firefoxHelp": "Firefox: use the signed package, or about:debugging in development.",
 } as const;
 
 export default en;
