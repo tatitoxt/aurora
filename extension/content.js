@@ -6,6 +6,7 @@
 
 const SEND_MS = 1500;
 const TAB_ID = crypto.randomUUID();
+const browserRuntime = globalThis.browser?.runtime ?? globalThis.chrome?.runtime;
 const host = location.hostname.replace(/^www\./, "");
 
 const BUTTONS = {
@@ -225,9 +226,20 @@ if (pendingQ && searchCfg) {
   void clickFirst(searchCfg);
 }
 
-function tick() {
-  chrome.runtime.sendMessage({ type: "now-playing", payload: collect() }, (resp) => {
+function sendNowPlaying(payload, done) {
+  const msg = { type: "now-playing", payload };
+  if (globalThis.browser?.runtime?.sendMessage) {
+    browserRuntime.sendMessage(msg).then(done).catch(() => done(null));
+    return;
+  }
+  browserRuntime.sendMessage(msg, (resp) => {
     void chrome.runtime.lastError;
+    done(resp);
+  });
+}
+
+function tick() {
+  sendNowPlaying(collect(), (resp) => {
     (resp?.commands || []).forEach(run);
     if (resp?.play?.query) void playQuery(resp.play.query);
   });

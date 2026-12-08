@@ -3,7 +3,9 @@
 // send their snapshot here and we POST it to the running Noctbeat app.
 const ENDPOINT = "http://127.0.0.1:17893/now-playing";
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+const runtime = globalThis.browser?.runtime ?? chrome.runtime;
+
+runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.type !== "now-playing") return false;
   fetch(ENDPOINT, {
     method: "POST",
