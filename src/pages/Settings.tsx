@@ -28,6 +28,7 @@ import {
 } from "../bridge";
 import ArtBackdrop from "../ArtBackdrop";
 import BrowserSources from "../BrowserSources";
+import { ShortcutsTable } from "../ShortcutsHelp";
 import { setLicenseState, usePremiumStatus } from "../premium";
 
 export default function Settings() {
@@ -531,6 +532,12 @@ export default function Settings() {
             />
           </div>
         )}
+
+        <div className="field">
+          <span>{t("sc.title")}</span>
+          <span className="license-note">{t("sc.hint")}</span>
+          <ShortcutsTable />
+        </div>
 
         </div>
         </section>

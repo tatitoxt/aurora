@@ -14,6 +14,7 @@ import type { Update } from "@tauri-apps/plugin-updater";
 import { applyDynAccent, applyGlassOpacity, applyTheme } from "./themes";
 import { useRadioAutoplay } from "./autoplay";
 import OnboardingGate from "./OnboardingGate";
+import ShortcutsHelpGate from "./ShortcutsHelp";
 
 // Each window (Stage, HUD, desk lyrics) loads only its own page chunk.
 const Stage = lazy(() => import("./pages/Stage"));
@@ -151,6 +152,7 @@ export default function App() {
         </Routes>
       </Suspense>
       <OnboardingGate />
+      <ShortcutsHelpGate />
       <PaletteGate />
       <DropGate />
       <ShortcutsGate />

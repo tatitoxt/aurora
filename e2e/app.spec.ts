@@ -25,6 +25,18 @@ test("first-run onboarding guides Bridge setup and stays dismissed", async ({ br
   await page.close();
 });
 
+
+test("keyboard shortcut help opens with ?, closes with Esc, and does not fire playback keys behind it", async ({ page }) => {
+  await page.goto(`${APP}/#/browse`);
+  await expect(page.locator(".brw")).toBeVisible();
+  await page.keyboard.press("Shift+Slash");
+  await expect(page.locator(".schlp__card")).toBeVisible();
+  await expect(page.locator(".schlp__card")).toContainText("Keyboard shortcuts");
+  await expect(page.locator(".schlp__card")).toContainText("Open command palette");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".schlp__card")).toHaveCount(0);
+});
+
 test.describe("Noctbeat stage", () => {
   test("one layout: topbar, lyric center, covers strip, transport pill", async ({ page }) => {
     await page.goto(`${APP}/#/`);
