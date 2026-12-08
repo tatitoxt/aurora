@@ -1217,15 +1217,6 @@ export default function Browse() {
     setDlg(null);
   };
 
-  /* Spotify-style greeting follows the clock, not a fixed string. */
-  const hour = new Date().getHours();
-  const greet =
-    hour < 12
-      ? t("brw.greetMorning")
-      : hour < 19
-        ? t("brw.greetAfternoon")
-        : t("brw.greetEvening");
-
   /** Jump-back tiles: the shortcuts Spotify puts under the greeting. */
   const jumpTiles = [
     liked.length > 0 && {
@@ -1439,7 +1430,6 @@ export default function Browse() {
         )}
         {view === "home" && (
           <HomeView
-            greet={greet}
             jumpTiles={jumpTiles}
             recent={recent}
             playRecent={playRecent}

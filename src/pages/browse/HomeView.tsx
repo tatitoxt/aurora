@@ -20,11 +20,10 @@ export type JumpTile = {
   onClick: () => void;
 };
 
-/** Home: greeting + jump-back tiles, then Recently played, Up next,
+/** Home: brand lockup + jump-back tiles, then Recently played, Up next,
     Liked, Top tracks, Top artists and Playlists sections — Spotify's
     home layout. */
 export default function HomeView({
-  greet,
   jumpTiles,
   recent,
   playRecent,
@@ -40,7 +39,6 @@ export default function HomeView({
   playPlaylist,
   go,
 }: {
-  greet: string;
   jumpTiles: JumpTile[];
   recent: PlayRecord[];
   playRecent: (r: PlayRecord) => void;
@@ -61,8 +59,11 @@ export default function HomeView({
   return (
 <>
   <div className="brw__homehead">
-    <span className="brw__greetlabel">{greet}</span>
-    <h2 className="brw__greet">{bridge.productName}</h2>
+    <span className="brw__greetlabel">{t("brw.welcomeTo")}</span>
+    <div className="brw__brandline">
+      <img className="brw__homeLogo" src="/noctbeat-mark.svg" alt="" />
+      <h2 className="brw__greet">{bridge.productName}</h2>
+    </div>
   </div>
   {jumpTiles.length > 0 && (
     <div className="brw__jump">

@@ -254,9 +254,7 @@ const es: Record<keyof typeof en, string> = {
   "brw.playAll": "Reproducir todo",
   "brw.liveView": "Vista en vivo",
   "brw.forward": "Adelante","brw.recentlyPlayed": "Escuchado recientemente","brw.settings": "Configuración","brw.account": "Cuenta","brw.appSettings": "Ajustes de la app","brw.noTracks": "Todavía no hay canciones","brw.seek": "Posición","brw.trackMissing": "Falta el archivo de ese tema",
-  "brw.greetMorning": "Buenos días",
-  "brw.greetAfternoon": "Buenas tardes",
-  "brw.greetEvening": "Buenas noches",
+  "brw.welcomeTo": "Bienvenido a",
   "brw.showAll": "Ver todo","brw.nextInQueue": "Siguiente en la cola","brw.browseAll": "Explorar todo","brw.cat.charts": "Listas","brw.cat.newReleases": "Novedades","brw.cat.latin": "Latina","brw.cat.mood": "Estados de ánimo","brw.cat.workout": "Entrenamiento","brw.cat.party": "Fiesta","brw.goToArtist": "Ir al artista","brw.today": "Hoy","brw.yesterday": "Ayer",
   "fs.lyricsBtn": "Letras",
 };

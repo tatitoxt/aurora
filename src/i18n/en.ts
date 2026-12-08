@@ -264,9 +264,7 @@ const en = {
   "brw.playAll": "Play all",
   "brw.liveView": "Live view",
   "brw.forward": "Forward","brw.recentlyPlayed": "Recently played","brw.settings": "Settings","brw.account": "Account","brw.appSettings": "App settings","brw.noTracks": "No tracks yet","brw.seek": "Seek","brw.trackMissing": "That track's file is missing",
-  "brw.greetMorning": "Good morning",
-  "brw.greetAfternoon": "Good afternoon",
-  "brw.greetEvening": "Good evening",
+  "brw.welcomeTo": "Welcome to",
   "brw.showAll": "Show all","brw.nextInQueue": "Next in queue","brw.browseAll": "Browse all","brw.cat.charts": "Charts","brw.cat.newReleases": "New releases","brw.cat.latin": "Latin","brw.cat.mood": "Mood","brw.cat.workout": "Workout","brw.cat.party": "Party","brw.goToArtist": "Go to artist","brw.today": "Today","brw.yesterday": "Yesterday",
   "fs.lyricsBtn": "Lyrics",
 } as const;
