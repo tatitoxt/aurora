@@ -17,6 +17,20 @@ const write = (rel, content) => {
   console.log(`wrote ${rel}`);
 };
 
+const productionCsp = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob: https: asset: http://asset.localhost",
+  "media-src 'self' blob: https: asset: http://asset.localhost",
+  "connect-src 'self' ipc: http://ipc.localhost https://itunes.apple.com",
+  "font-src 'self' data:",
+  "frame-src https://www.youtube.com https://www.youtube-nocookie.com",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "frame-ancestors 'none'",
+].join("; ");
+
 // --- src-tauri/tauri.conf.json -------------------------------------------
 // The updater pubkey lives in tauri.conf.json only; carry it forward so a
 // branding sync never silently disables auto-update.
@@ -61,8 +75,11 @@ const conf = {
       },
     ],
     security: {
-      csp: null,
+      csp: productionCsp,
       assetProtocol: { enable: true, scope: ["$APPDATA/**"] },
+      // Vite dev needs its own websocket/refresh behavior; production builds
+      // get the strict policy above.
+      devCsp: null,
     },
   },
   bundle: {
