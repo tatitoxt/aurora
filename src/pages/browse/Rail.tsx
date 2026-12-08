@@ -65,6 +65,7 @@ export default function Rail({
     </span>
     <label
       className={`brw__railsearch ${view === "search" ? "on" : ""}`}
+      title={t("brw.search")}
       /* Click or typing switches to Search — plain keyboard
          focus must not, or tabbing past the rail would jump
          the user into SearchPanel's autofocused input. The
@@ -76,7 +77,7 @@ export default function Rail({
       <input
         ref={railSearchRef}
         value={q}
-        placeholder={t("fs.searchSongs")}
+        placeholder={t("brw.search")}
         aria-label={t("brw.search")}
         onKeyDown={(e) => {
           if (e.key === "Escape" && q) {
@@ -103,6 +104,7 @@ export default function Rail({
   </span>
   <button
     className={`brw__nav ${view === "home" ? "on" : ""}`}
+    title={t("brw.home")}
     onClick={() => go("home")}
   >
     <House weight={view === "home" ? "fill" : "regular"} />
@@ -110,6 +112,7 @@ export default function Rail({
   </button>
   <button
     className={`brw__nav ${view === "liked" ? "on" : ""}`}
+    title={t("lib.liked")}
     onClick={() => go("liked")}
   >
     <Heart weight={view === "liked" ? "fill" : "regular"} />
@@ -118,6 +121,7 @@ export default function Rail({
   </button>
   <button
     className={`brw__nav ${view === "queue" ? "on" : ""}`}
+    title={t("fs.upNext")}
     onClick={() => go("queue")}
   >
     <ListBullets weight={view === "queue" ? "fill" : "regular"} />
@@ -126,6 +130,7 @@ export default function Rail({
   </button>
   <button
     className={`brw__nav ${view === "services" ? "on" : ""}`}
+    title={t("sources.heading")}
     onClick={() => go("services")}
   >
     <Broadcast weight={view === "services" ? "fill" : "regular"} />
@@ -151,6 +156,7 @@ export default function Rail({
       <button
         key={p.path}
         className={`brw__nav brw__nav--pl ${view === `pl:${p.path}` ? "on" : ""} ${plDrop === p.path ? "brw__nav--drop" : ""}`}
+        title={p.name}
         onClick={() => openPlaylist(p)}
         onContextMenu={(e) => {
           e.preventDefault();
