@@ -1,6 +1,6 @@
 # Releasing
 
-`build.yml` builds Linux/macOS/Windows bundles on every `v*` tag and opens a **draft GitHub Release** with the installers and updater artifacts (`latest.json` + signatures) via `tauri-action`.
+`build.yml` builds Linux/macOS/Windows bundles on every `v*` tag and opens a **draft GitHub Release** with the installers and updater artifacts (`latest.json` + signatures) via `tauri-action`. It then uploads stable user-facing asset names: `Noctbeat-Windows-Setup.exe`, `Noctbeat-macOS.dmg`, `Noctbeat-Linux.AppImage`, `Noctbeat-Linux.deb`, `Noctbeat-Bridge-Chromium.zip` and `Noctbeat-Bridge-Firefox.zip`.
 
 ## Launch readiness checklist
 
@@ -28,16 +28,16 @@ The updater plugin is wired end-to-end:
 - `bundle.createUpdaterArtifacts: true` makes the bundler emit `.sig` updater packages.
 - The app checks on launch (player window only), shows the available version/release notes, and downloads + installs + relaunches only after the user chooses Install and restart. Dismissing a version does not prompt for that same version again.
 
-One manual step before the first release — add the private key as a repo secret:
+The updater private key and password are already configured as GitHub Actions secrets for this repository. Keep the private key backed up outside the repo; losing it means updates stop working. If the key is ever rotated, update the secrets with:
 
 ```
 gh secret set TAURI_SIGNING_PRIVATE_KEY < noctbeat-updater.key
 gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD -b "<password or empty>"
 ```
 
-(The keypair was generated with `pnpm tauri signer generate`; the private key lives outside the repo — keep it safe, losing it means updates stop working. The matching public key is already committed in `tauri.conf.json`.)
+(The keypair was generated with `pnpm tauri signer generate`; the matching public key is committed in `tauri.conf.json`.)
 
-Until the private key exists, tag builds stop before creating a public release. Workflow-dispatch builds remain available for internal packaging and do not publish a release.
+Tag builds stop before creating a public release if the private key secret is missing. Workflow-dispatch builds remain available for internal packaging and do not publish a release.
 
 ## OS signing (store-quality)
 

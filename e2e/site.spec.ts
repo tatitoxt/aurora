@@ -117,6 +117,8 @@ test.describe("Noctbeat landing", () => {
     await expect(page.locator("main")).toContainText("unknown publisher");
     await expect(page.locator("main")).toContainText("Amazon Music is currently partial/experimental");
     await expect(page.locator('a[href*="docs/PROVIDERS.md"]')).toBeVisible();
+    await expect(page.locator('a[href$="Noctbeat-Bridge-Chromium.zip"]')).toBeVisible();
+    await expect(page.locator('a[href$="Noctbeat-Bridge-Firefox.zip"]')).toBeVisible();
   });
 
   test("answers product and availability questions", async ({ page }) => {

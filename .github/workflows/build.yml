@@ -66,19 +66,36 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       # Stable asset names so the landing page can link
       # releases/latest/download/<name> directly.
-      - name: Upload stable-named installers
-        if: github.ref_type == 'tag' && matrix.target != 'linux'
+      - name: Upload stable-named installers and Bridge packages
+        if: github.ref_type == 'tag'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if [ "${{ matrix.target }}" = windows ]; then
-            src=$(find . -path '*/bundle/nsis/*-setup.exe' | head -1); dst=Noctbeat-Windows-Setup.exe
-          else
-            src=$(find . -path '*/bundle/dmg/*.dmg' | head -1); dst=Noctbeat-macOS.dmg
-          fi
-          cp "$src" "$dst"
-          gh release upload "${{ github.ref_name }}" "$dst" --clobber
+          set -euo pipefail
+          upload_bundle() {
+            pattern="$1"
+            dst="$2"
+            src=$(find . -path "$pattern" | head -1)
+            test -n "$src" || { echo "Missing bundle for $dst"; exit 1; }
+            cp "$src" "$dst"
+            gh release upload "${{ github.ref_name }}" "$dst" --clobber
+          }
+          case "${{ matrix.target }}" in
+            windows)
+              upload_bundle '*/bundle/nsis/*-setup.exe' Noctbeat-Windows-Setup.exe
+              ;;
+            macos)
+              upload_bundle '*/bundle/dmg/*.dmg' Noctbeat-macOS.dmg
+              ;;
+            linux)
+              upload_bundle '*/bundle/appimage/*.AppImage' Noctbeat-Linux.AppImage
+              upload_bundle '*/bundle/deb/*.deb' Noctbeat-Linux.deb
+              cp dist/noctbeat-bridge-chromium.zip Noctbeat-Bridge-Chromium.zip
+              cp dist/noctbeat-bridge-firefox.zip Noctbeat-Bridge-Firefox.zip
+              gh release upload "${{ github.ref_name }}" Noctbeat-Bridge-Chromium.zip Noctbeat-Bridge-Firefox.zip --clobber
+              ;;
+          esac
       # Non-tag builds (workflow_dispatch, PRs): keep the raw bundles as
       # workflow artifacts since no release is created for them.
       - uses: actions/upload-artifact@v4
@@ -110,7 +127,15 @@ jobs:
           const raw = execFileSync("gh", ["release", "view", tag, "--repo", repo, "--json", "assets"], { encoding: "utf8" });
           const release = JSON.parse(raw);
           const names = new Set(release.assets.map((asset) => asset.name));
-          const required = ["latest.json", "Noctbeat-Windows-Setup.exe", "Noctbeat-macOS.dmg"];
+          const required = [
+            "latest.json",
+            "Noctbeat-Windows-Setup.exe",
+            "Noctbeat-macOS.dmg",
+            "Noctbeat-Linux.AppImage",
+            "Noctbeat-Linux.deb",
+            "Noctbeat-Bridge-Chromium.zip",
+            "Noctbeat-Bridge-Firefox.zip",
+          ];
           const missing = required.filter((name) => !names.has(name));
           if (missing.length) throw new Error(`Release is missing required assets: ${missing.join(", ")}`);
           NODE
