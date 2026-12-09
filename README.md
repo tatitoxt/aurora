@@ -28,6 +28,8 @@ A floating, always-on-top glass HUD with your queue and transport — synced lyr
 
 Noctbeat is a player, library and visual experience. It does not host or own music, lyrics, artwork or videos. Catalog metadata and artwork come from public services such as Apple/iTunes Search, lyrics from LRCLIB, browser playback stays in the user's own provider tab, and the immersive video backdrop uses the exact YouTube/YouTube Music video when that provider supplies it or a public music-video preview asset exposed by Apple's catalog when available. All third-party content belongs to its respective rights holders and remains subject to the provider's terms.
 
+The embedded-YouTube presentation is a documented platform risk, not a compliance claim; see [docs/PRODUCT-RISKS.md](docs/PRODUCT-RISKS.md).
+
 Commercial/legal pages live in `site/privacy.html`, `site/terms.html`, `site/refunds.html` and `site/support.html`.
 
 ## Browser extension
