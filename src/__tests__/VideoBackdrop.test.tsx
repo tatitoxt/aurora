@@ -1,6 +1,6 @@
 import { act, fireEvent, render } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { EMBED_OVERLAY_SETTLE_MS, VideoBackdrop } from "../VideoBackdrop";
+import { EMBED_OVERLAY_SETTLE_MS, embedCoverScale, VideoBackdrop } from "../VideoBackdrop";
 
 const embedOrigin = "https://www.youtube-nocookie.com";
 
@@ -20,6 +20,16 @@ function sendPlayerMessage(
     );
   });
 }
+
+describe("embedCoverScale", () => {
+  it("covers portrait, landscape and ultrawide containers like object-fit", () => {
+    expect(embedCoverScale(340, 560)).toBeCloseTo(2.93, 2);
+    expect(embedCoverScale(600, 520)).toBeCloseTo(1.54, 2);
+    expect(embedCoverScale(1280, 720)).toBeCloseTo(1, 3);
+    expect(embedCoverScale(2560, 1080)).toBe(1);
+    expect(embedCoverScale(0, 560)).toBe(1);
+  });
+});
 
 describe("VideoBackdrop YouTube embed readiness", () => {
   it("stops startup seeks after the trusted player starts", () => {

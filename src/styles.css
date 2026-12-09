@@ -115,8 +115,7 @@ body {
 .kbg__video--ready { opacity: 1; }
 /* YouTube embed (browser preview): letterboxed 16:9 inside — scale it up so
  * it covers the window like object-fit: cover would. */
-.kbg__embed { transform: scale(1.6); transform-origin: center; }
-.hud__focusart .kbg__embed { transform: scale(1.9); }
+.kbg__embed { transform: scale(var(--embed-cover-scale, 1.6)); transform-origin: center; }
 .karaoke { text-align: center; padding: 0 6px; }
 .karaoke__line {
   font-family: var(--serif);
@@ -2306,6 +2305,11 @@ button, input, select, textarea { font-family: var(--ui); }
   text-shadow: 0 1px 1px rgba(0, 0, 0, 0.18), 0 6px 30px rgba(0, 0, 0, 0.35);
 }
 .fs__date { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter Variable", "Inter", system-ui, sans-serif; font-weight: 600; letter-spacing: 0.02em; text-transform: none; font-variant-caps: normal; margin-bottom: 2px; }
+/* At the minimum player width the proportional clock padding otherwise
+   starts the date underneath the centered top-icon glyphs. */
+@media (max-width: 560px) {
+  .fs__clockwrap { padding-top: 48px; }
+}
 /* Spotify-style search: the bar is the bubble — flat input inside it,
    results scroll below. Height reserves the seek row + pill zone. */
 .srch { display: flex; flex-direction: column; gap: 4px; min-height: 0; flex: 1; padding: 6px; }
