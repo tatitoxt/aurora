@@ -307,14 +307,14 @@ const en = {
   "onb.step2Body": "Play something in YouTube Music, Spotify, SoundCloud, Apple Music, Tidal or Amazon Music.",
   "onb.step3": "Come back here",
   "onb.step3Body": "Noctbeat follows the song and adds synced lyrics, controls and visual effects.",
-  "onb.openFolder": "Open extension folder",
-  "onb.download": "Download Bridge",
+  "onb.chromiumAction": "Chrome / Brave / Edge",
+  "onb.firefoxAction": "Firefox",
   "onb.openMusic": "Open YouTube Music",
   "onb.connected": "Bridge connected",
   "onb.waiting": "Waiting for the Bridge…",
   "onb.done": "Got it",
-  "onb.chromiumHelp": "Chrome/Brave/Edge: Extensions → Developer mode → Load unpacked (unzip the download first).",
-  "onb.firefoxHelp": "Firefox: use the signed package, or about:debugging in development.",
+  "onb.chromiumHelp": "Chrome/Brave/Edge: Extensions → Developer mode → Load unpacked (unzip first if you downloaded a ZIP).",
+  "onb.firefoxHelp": "Firefox: about:debugging → This Firefox → Load Temporary Add-on → choose manifest.json.",
 } as const;
 
 export default en;

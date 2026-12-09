@@ -86,24 +86,46 @@ export default function OnboardingGate() {
           <span>{ext?.tabs ? t("onb.connected") : t("onb.waiting")}</span>
           {ext?.provider && <code>{ext.provider}</code>}
         </div>
+        <div className="onb__actions">
+          {native ? (
+            <>
+              <button
+                className="onb__primary"
+                title={t("onb.chromiumHelp")}
+                onClick={() => void bridge.openExtensionFolder("chromium").catch(() => {})}
+              >
+                <FolderOpen size={15} />{t("onb.chromiumAction")}
+              </button>
+              <button
+                className="onb__secondary"
+                title={t("onb.firefoxHelp")}
+                onClick={() => void bridge.openExtensionFolder("firefox").catch(() => {})}
+              >
+                <FolderOpen size={15} />{t("onb.firefoxAction")}
+              </button>
+            </>
+          ) : (
+            <>
+              <a className="onb__primary" href="noctbeat-bridge-chromium.zip" download title={t("onb.chromiumHelp")}>
+                <DownloadSimple size={15} />{t("onb.chromiumAction")}
+              </a>
+              <a className="onb__secondary" href="noctbeat-bridge-firefox.zip" download title={t("onb.firefoxHelp")}>
+                <DownloadSimple size={15} />{t("onb.firefoxAction")}
+              </a>
+            </>
+          )}
+          <button
+            className="onb__secondary"
+            title={t("onb.step2Body")}
+            onClick={() => void bridge.openUrl("https://music.youtube.com")}
+          >
+            <ArrowUpRight size={15} />{t("onb.openMusic")}
+          </button>
+          <button className="onb__done" title={t("onb.done")} onClick={close}>{t("onb.done")}</button>
+        </div>
         <div className="onb__browserhelp">
           <span><Browser size={15} />{t("onb.chromiumHelp")}</span>
           <span><Browser size={15} />{t("onb.firefoxHelp")}</span>
-        </div>
-        <div className="onb__actions">
-          {native ? (
-            <button className="onb__primary" onClick={() => void bridge.openExtensionFolder().catch(() => {})}>
-              <FolderOpen size={15} />{t("onb.openFolder")}
-            </button>
-          ) : (
-            <a className="onb__primary" href="noctbeat-bridge.zip" download>
-              <DownloadSimple size={15} />{t("onb.download")}
-            </a>
-          )}
-          <button className="onb__secondary" onClick={() => void bridge.openUrl("https://music.youtube.com")}>
-            <ArrowUpRight size={15} />{t("onb.openMusic")}
-          </button>
-          <button className="onb__done" onClick={close}>{t("onb.done")}</button>
         </div>
       </div>
     </div>
