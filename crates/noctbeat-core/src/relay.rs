@@ -114,6 +114,10 @@ fn serve(mut stream: TcpStream, ip: String, rooms: &Arc<Mutex<HashMap<String, Ro
                     // Reject oversized declarations up front — otherwise
                     // `end + 4 + len` can wrap usize and panic on the slice.
                     if len > MAX_BODY {
+                        // Reject explicitly instead of closing mid-request:
+                        // otherwise the edge reports a confusing 502 for a
+                        // predictable client error.
+                        let _ = reply(&mut stream, 400, b"{}");
                         return;
                     }
                     if buf.len() >= end + 4 + len {
@@ -240,4 +244,28 @@ fn reply_with_headers(
 
 fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    #[test]
+    fn oversized_post_is_rejected_with_http_400() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let relay = Relay::on(listener).unwrap();
+        let mut stream = TcpStream::connect(&relay.addr).unwrap();
+        let declared = MAX_BODY + 1;
+        write!(
+            stream,
+            "POST /too-big HTTP/1.1\r\nHost: relay\r\nContent-Length: {declared}\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
+        stream.write_all(&[b'x'; 1024]).unwrap();
+
+        let mut out = String::new();
+        stream.read_to_string(&mut out).unwrap();
+        assert!(out.starts_with("HTTP/1.1 400 Bad Request"), "{out}");
+    }
 }
