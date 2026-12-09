@@ -70,6 +70,12 @@ describe("browser mock bridge", () => {
     expect(res.state).toBe("invalid");
   });
 
+  it("normalizes typed listen-along codes to the relay room", async () => {
+    const st = await bridge.listenJoin("k7m4-q2xa");
+    expect(st.following).toBe("https://noctbeat-relay.onrender.com/K7M4Q2XA");
+    await bridge.listenLeave();
+  });
+
   it("uses privacy-enhanced YouTube embeds without deprecated parameters", async () => {
     const np = await bridge.getNowPlaying();
     const url = await bridge.resolveVideo(np.track!.artist, np.track!.title);

@@ -39,6 +39,24 @@ test("services setup offers browser-specific Bridge packages", async ({ page }) 
   await expect(page.locator(".sources")).toContainText("manifest.json");
 });
 
+test("listen-along web sessions expose a typeable code and accept typed codes", async ({ page }) => {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: APP });
+  await page.goto(`${APP}/#/settings`);
+  await page.getByRole("button", { name: "Sources" }).click();
+  await page.getByRole("button", { name: "Host on web" }).click();
+  await expect(page.locator(".listen__codebox")).toContainText("K7M4-Q2XA");
+  await expect(page.getByRole("button", { name: "Copy code" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Copy link" })).toBeVisible();
+  await page.getByRole("button", { name: "Copy code" }).click();
+  await expect(page.getByRole("button", { name: "Copied" }).first()).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("K7M4-Q2XA");
+
+  await page.getByRole("button", { name: "Stop hosting" }).click();
+  await page.getByPlaceholder("Friend's code or link").fill("k7m4-q2xa");
+  await page.getByRole("button", { name: "Join" }).click();
+  await expect(page.locator('[data-setgrp="sources"]')).toContainText("noctbeat-relay.onrender.com/K7M4Q2XA");
+});
+
 test("keyboard shortcut help opens with ?, closes with Esc, and does not fire playback keys behind it", async ({ page }) => {
   await page.goto(`${APP}/#/browse`);
   await expect(page.locator(".brw")).toBeVisible();

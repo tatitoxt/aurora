@@ -32,6 +32,31 @@ import { ShortcutsTable } from "../ShortcutsHelp";
 import { setLicenseState, usePremiumStatus } from "../premium";
 import { premiumCheckoutUrl } from "../PremiumLock";
 
+function formatListenCode(code: string) {
+  return code.length > 4 ? `${code.slice(0, 4)}-${code.slice(4)}` : code;
+}
+
+async function copyText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    try {
+      const el = document.createElement("textarea");
+      el.value = text;
+      el.setAttribute("readonly", "");
+      el.style.cssText = "position:fixed;left:-999px;top:0;opacity:0";
+      document.body.appendChild(el);
+      el.select();
+      const ok = document.execCommand("copy");
+      el.remove();
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+}
+
 export default function Settings() {
   const t = useT();
   const premium = usePremiumStatus();
@@ -58,6 +83,22 @@ export default function Settings() {
   const [lst, setLst] = useState<ListenStatus | null>(null);
   const [joinAddr, setJoinAddr] = useState("");
   const [joinErr, setJoinErr] = useState("");
+  const [copiedListen, setCopiedListen] = useState<"code" | "link" | null>(null);
+  const listenCopyTimer = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (listenCopyTimer.current !== null) window.clearTimeout(listenCopyTimer.current);
+  }, []);
+
+  const copyListen = (kind: "code" | "link", text: string | null) => {
+    if (!text) return;
+    void copyText(text).then((ok) => {
+      if (!ok) return;
+      setCopiedListen(kind);
+      if (listenCopyTimer.current !== null) window.clearTimeout(listenCopyTimer.current);
+      listenCopyTimer.current = window.setTimeout(() => setCopiedListen(null), 1600);
+    });
+  };
 
   useEffect(() => {
     void bridge.getNowPlaying().then(setNp).catch(() => {});
@@ -585,9 +626,34 @@ export default function Settings() {
             <>
               <span className="share__note">
                 <span className="srcdot" /> {t("set.listenHosting")}
-                {lst.hostAddr ? ` · ${lst.hostAddr}` : ` · ${t("set.listenNoAddr")}`}
                 {lst.peers > 0 ? ` · ${lst.peers} ${t("set.listenPeers")}` : ""}
               </span>
+              {lst.hostTransport === "web" && lst.hostKey ? (
+                <div className="listen__share">
+                  <div className="listen__codebox">
+                    <span>{t("set.listenCode")}</span>
+                    <strong>{formatListenCode(lst.hostKey)}</strong>
+                  </div>
+                  <div className="seg listen__copyrow">
+                    <button
+                      title={t("set.listenCopyCode")}
+                      onClick={() => copyListen("code", lst.hostKey ? formatListenCode(lst.hostKey) : null)}
+                    >
+                      {copiedListen === "code" ? t("set.listenCopied") : t("set.listenCopyCode")}
+                    </button>
+                    <button
+                      title={lst.hostAddr ?? undefined}
+                      onClick={() => copyListen("link", lst.hostAddr)}
+                    >
+                      {copiedListen === "link" ? t("set.listenCopied") : t("set.listenCopyLink")}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <span className="share__note">
+                  {lst.hostAddr ? lst.hostAddr : t("set.listenNoAddr")}
+                </span>
+              )}
               {lst.lastError && <span className="share__note">{lst.lastError}</span>}
               <div className="seg">
                 <button onClick={() => bridge.listenHostStop().then(setLst)}>
@@ -635,6 +701,7 @@ export default function Settings() {
                   </button>
                 </div>
               </div>
+              <span className="share__note">{t("set.listenJoinHint")}</span>
               {joinErr && (
                 <span className="share__note">
                   {t("set.listenErr")} — {joinErr}

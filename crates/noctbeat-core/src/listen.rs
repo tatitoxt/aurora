@@ -20,7 +20,7 @@ use crate::media::{now_ms, NowPlaying, PlaybackStatus};
 pub const LISTEN_PORT: u16 = 17894;
 /// Default public relay for "Host web" — override with `NOCTBEAT_RELAY`.
 pub const DEFAULT_RELAY: &str = "https://noctbeat-relay.onrender.com";
-const MAX_BODY: usize = 256 * 1024;
+const MAX_BODY: usize = 32 * 1024;
 /// A peer that fetched /state within this window counts as listening.
 const PEER_FRESH: Duration = Duration::from_secs(15);
 /// Position error above which the follower hard-seeks to the host.
@@ -65,6 +65,11 @@ pub struct ListenStatus {
     pub hosting: bool,
     /// Address followers should join, e.g. `http://192.168.1.20:17894`.
     pub host_addr: Option<String>,
+    /// Session bearer token embedded in `host_addr`. WAN sessions use a
+    /// short typeable code; LAN sessions keep a longer local token.
+    pub host_key: Option<String>,
+    /// `lan` or `web` while hosting — the UI presents web keys as codes.
+    pub host_transport: Option<String>,
     pub host_name: Option<String>,
     /// Peers seen fetching state recently (host side).
     pub peers: usize,
@@ -99,6 +104,41 @@ fn session_key() -> String {
         return b.iter().map(|x| format!("{x:02x}")).collect();
     }
     format!("{:016x}", now_ms() ^ ((std::process::id() as u64) << 32))
+}
+
+/// Unambiguous alphabet for codes people read aloud or type on a phone:
+/// no I/O and no 0/1. 8 chars × 32 symbols is 40 bits — enough for a
+/// temporary room while staying practical to read aloud or type.
+const CODE_ALPHABET: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+pub const SESSION_CODE_LEN: usize = 8;
+
+fn session_code() -> String {
+    let mut b = [0u8; SESSION_CODE_LEN];
+    if getrandom::getrandom(&mut b).is_err() {
+        // Last-resort fallback when OS randomness is unavailable: still
+        // emit a valid alphabet-only room code rather than panicking.
+        let seed = now_ms() ^ ((std::process::id() as u64) << 32);
+        return (0..SESSION_CODE_LEN)
+            .map(|i| CODE_ALPHABET[((seed >> (i * 5)) & 31) as usize] as char)
+            .collect();
+    }
+    b.iter()
+        .map(|x| CODE_ALPHABET[(x % 32) as usize] as char)
+        .collect()
+}
+
+/// Normalize a typed/pasted listen code. Accepts lowercase and optional
+/// spaces/hyphens so `abcd-efgh` and `ABCD EF GH` all join the same room.
+pub fn normalize_session_code(input: &str) -> Option<String> {
+    let compact: String = input
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .map(|c| c.to_ascii_uppercase())
+        .collect();
+    if compact.len() != SESSION_CODE_LEN || !compact.bytes().all(|b| CODE_ALPHABET.contains(&b)) {
+        return None;
+    }
+    Some(compact)
 }
 
 pub struct Host {
@@ -294,6 +334,8 @@ impl Endpoint {
         let raw = addr.trim().trim_end_matches('/');
         if raw.starts_with("http://") || raw.starts_with("https://") {
             Self::Url(raw.to_string())
+        } else if let Some(code) = normalize_session_code(raw) {
+            Self::Url(format!("{DEFAULT_RELAY}/{code}"))
         } else {
             let (a, k) = normalize_addr(raw);
             Self::Tcp { addr: a, key: k }
@@ -439,7 +481,7 @@ impl RelayHost {
         if !(base.starts_with("http://") || base.starts_with("https://")) {
             return None;
         }
-        let key = session_key();
+        let key = session_code();
         // Second token, never in the share URL — the relay binds it to the
         // room on first POST so link-holders can't overwrite broadcasts.
         let host_secret = session_key();
@@ -852,6 +894,36 @@ mod tests {
                 Some("abcdef0123456789".to_string())
             )
         );
+    }
+
+    #[test]
+    fn typed_session_codes_join_the_default_relay() {
+        assert_eq!(
+            normalize_session_code("k7m4-q2xa"),
+            Some("K7M4Q2XA".to_string())
+        );
+        assert_eq!(
+            normalize_session_code(" K7M4 Q2XA "),
+            Some("K7M4Q2XA".to_string())
+        );
+        assert!(normalize_session_code("K7M4Q2X").is_none());
+        assert!(normalize_session_code("K7M4Q2XI").is_none());
+        assert!(normalize_session_code("K7M4Q2X0").is_none());
+        match Endpoint::parse("k7m4-q2xa") {
+            Endpoint::Url(url) => assert_eq!(url, format!("{DEFAULT_RELAY}/K7M4Q2XA")),
+            Endpoint::Tcp { .. } => panic!("session code must join through the relay"),
+        }
+    }
+
+    #[test]
+    fn web_sessions_use_short_unambiguous_codes() {
+        let host = RelayHost::start("http://127.0.0.1:9", "wan host").unwrap();
+        assert_eq!(host.key.len(), SESSION_CODE_LEN);
+        assert_eq!(
+            normalize_session_code(&host.key).as_deref(),
+            Some(host.key.as_str())
+        );
+        assert!(host.url.ends_with(&host.key));
     }
 
     #[test]

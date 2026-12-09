@@ -15,6 +15,7 @@ A floating, always-on-top glass HUD with your queue and transport — synced lyr
 - **Karaoke mode** — full-screen synced lyrics over the sharp music video, plus a floating desk-lyrics overlay window.
 - **Library views** — artist pages (hero + popular + albums), an albums grid and detail pages, and a persistent Liked list driven by the heart on every surface.
 - **Queue + playlists** — shuffle, repeat (off/all/one), reorder and remove mid-play, save as .m3u8, import .m3u/.pls/.xspf (files or URLs), rename and delete, drag & drop of files and folders.
+- **Listen Along** — host a LAN or web session and friends join with a short code; followers mirror track, position and play/pause when the song exists in their queue or local library. No accounts.
 - **Remote tracks** — YouTube/SoundCloud results enqueue as lazy `remote:` items that download only when they play; playback stays a one-click experience without wiping the queue.
 - **Desktop integration** — global media keys (Windows/macOS), MPRIS2 server (Linux), tray transport controls with a live cover icon, now-playing notifications, resume-on-launch.
 - **Settings** — thickness, glow, brightness, artwork/custom color, per-display toggles, battery-saver, hide-in-fullscreen. Persisted to the OS config dir.
