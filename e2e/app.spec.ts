@@ -42,7 +42,6 @@ test("services setup offers browser-specific Bridge packages", async ({ page }) 
 test("listen-along web sessions expose a typeable code and accept typed codes", async ({ page }) => {
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: APP });
   await page.goto(`${APP}/#/settings`);
-  await page.getByRole("button", { name: "Sources" }).click();
   await page.getByRole("button", { name: "Host on web" }).click();
   await expect(page.locator(".listen__codebox")).toContainText("K7M4-Q2XA");
   await expect(page.getByRole("button", { name: "Copy code" })).toBeVisible();
@@ -54,7 +53,7 @@ test("listen-along web sessions expose a typeable code and accept typed codes", 
   await page.getByRole("button", { name: "Stop hosting" }).click();
   await page.getByPlaceholder("Friend's code or link").fill("k7m4-q2xa");
   await page.getByRole("button", { name: "Join" }).click();
-  await expect(page.locator('[data-setgrp="sources"]')).toContainText("noctbeat-relay.onrender.com/K7M4Q2XA");
+  await expect(page.locator('[data-setgrp="listen"]')).toContainText("noctbeat-relay.onrender.com/K7M4Q2XA");
 });
 
 test("settings uses the neutral responsive shell instead of the muddy artwork wash", async ({ browser }) => {
@@ -70,19 +69,20 @@ test("settings uses the neutral responsive shell instead of the muddy artwork wa
     await expect(page.locator(".settings-shell")).toBeVisible();
     await expect(page.locator(".settings-shell .artbg")).toHaveCount(0);
     const m = await page.evaluate(() => {
-      const nav = document.querySelector(".setnav")?.getBoundingClientRect();
       const content = document.querySelector(".settings__content")?.getBoundingClientRect();
       return {
-        navH: nav?.height ?? 0,
-        navW: nav?.width ?? 0,
+        navCount: document.querySelectorAll(".setnav").length,
+        themeCount: document.querySelectorAll(".themechip").length,
         contentW: content?.width ?? 0,
         overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
       };
     });
     expect(m.overflow).toBe(false);
-    expect(m.navH).toBeGreaterThan(28);
-    expect(m.navW).toBeLessThanOrEqual(viewport.width);
-    if (viewport.width >= 820) expect(m.contentW).toBeLessThanOrEqual(681);
+    expect(m.navCount).toBe(0);
+    expect(m.themeCount).toBe(0);
+    await expect(page.locator('[data-setgrp="connections"]')).toBeVisible();
+    await expect(page.locator('[data-setgrp="listen"]')).toBeVisible();
+    if (viewport.width >= 820) expect(m.contentW).toBeLessThanOrEqual(621);
     await context.close();
   }
 });
@@ -158,9 +158,9 @@ test.describe("Noctbeat stage", () => {
     await page.locator(".libtabs button").last().click();
     await expect(page.locator(".sources__service")).toHaveCount(6);
     await expect(page.locator(".sources__setup")).toBeVisible();
-    // Settings → Sources embeds the same services panel
+    // Settings → Connections embeds the same services panel
     await page.goto(`${APP}/#/settings`);
-    await expect(page.locator('[data-setgrp="sources"] .sources__service').first()).toBeVisible();
+    await expect(page.locator('[data-setgrp="connections"] .sources__service').first()).toBeVisible();
   });
 });
 
