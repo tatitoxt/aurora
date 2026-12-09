@@ -40,7 +40,6 @@ const firefoxManifest = {
 };
 
 const variants = [
-  { file: "noctbeat-bridge.zip", manifest: baseManifest },
   { file: "noctbeat-bridge-chromium.zip", manifest: baseManifest },
   { file: "noctbeat-bridge-firefox.zip", manifest: firefoxManifest },
 ];
