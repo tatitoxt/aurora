@@ -115,6 +115,8 @@ test.describe("Noctbeat landing", () => {
     await page.goto("/support.html");
     await expect(page.locator("main")).toContainText("Chrome, Brave or Edge");
     await expect(page.locator("main")).toContainText("unknown publisher");
+    await expect(page.locator("main")).toContainText("Amazon Music is currently partial/experimental");
+    await expect(page.locator('a[href*="docs/PROVIDERS.md"]')).toBeVisible();
   });
 
   test("answers product and availability questions", async ({ page }) => {
