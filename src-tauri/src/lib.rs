@@ -1883,6 +1883,18 @@ impl AnyHost {
             Self::Wan(h) => h.share_url(),
         }
     }
+    fn key(&self) -> String {
+        match self {
+            Self::Lan(h) => h.key.clone(),
+            Self::Wan(h) => h.key.clone(),
+        }
+    }
+    fn transport(&self) -> &'static str {
+        match self {
+            Self::Lan(_) => "lan",
+            Self::Wan(_) => "web",
+        }
+    }
     fn name(&self) -> String {
         match self {
             Self::Lan(h) => h.name(),
@@ -1909,6 +1921,8 @@ fn listen_status_of(state: &AppState) -> listen::ListenStatus {
         if let Some(h) = h.as_ref() {
             st.hosting = true;
             st.host_addr = h.share_url();
+            st.host_key = Some(h.key());
+            st.host_transport = Some(h.transport().to_string());
             st.host_name = Some(h.name());
             st.peers = h.peers();
             st.last_error = h.last_error();
@@ -1979,14 +1993,26 @@ fn listen_host_stop(state: State<AppState>) -> listen::ListenStatus {
     listen_status_of(&state)
 }
 
-/// Join a host session by address (`ip`, `ip:port` or the `http://…/<key>`
-/// share URL). Fails fast when the host is unreachable or the key is wrong.
+/// Join a host session by code, address (`ip`, `ip:port`) or the
+/// `http(s)://…/<key>` share URL. Fails fast when unreachable or the key is wrong.
 /// Async so the connect probe never blocks the IPC thread.
 #[tauri::command]
 async fn listen_join(
     state: State<'_, AppState>,
     addr: String,
 ) -> Result<listen::ListenStatus, String> {
+    // Bare typeable codes belong to the same relay a custom host uses;
+    // full URLs pass through unchanged.
+    let addr = match listen::normalize_session_code(&addr) {
+        Some(code) => {
+            let relay = std::env::var("NOCTBEAT_RELAY")
+                .ok()
+                .filter(|r| !r.trim().is_empty())
+                .unwrap_or_else(|| listen::DEFAULT_RELAY.to_string());
+            format!("{}/{}", relay.trim_end_matches('/'), code)
+        }
+        None => addr,
+    };
     let f = listen::Follower::join(&addr)?;
     *state.listen_follower.lock().map_err(|e| e.to_string())? = Some(f);
     *state.listen_host.lock().map_err(|e| e.to_string())? = None;

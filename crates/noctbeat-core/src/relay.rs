@@ -16,7 +16,9 @@ use std::time::{Duration, Instant};
 /// Rooms idle longer than this are dropped — the host pushes ~1Hz, so a
 /// minute and a half of silence means the session ended.
 const ROOM_TTL: Duration = Duration::from_secs(90);
-const MAX_BODY: usize = 256 * 1024;
+/// Broadcasts are small metadata JSON. Keeping the body cap tight bounds
+/// memory abuse of the unauthenticated public relay (1024 rooms × 32 KiB).
+const MAX_BODY: usize = 32 * 1024;
 /// Hard cap on live rooms — the relay is unauthenticated, so without a
 /// bound an uploader could allocate memory until the process dies.
 const MAX_ROOMS: usize = 1024;

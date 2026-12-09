@@ -212,6 +212,10 @@ export interface Wrapped {
 export interface ListenStatus {
   hosting: boolean;
   hostAddr: string | null;
+  /** Session token embedded in the share link; web sessions use a short typeable code. */
+  hostKey: string | null;
+  /** `lan` or `web` while hosting. */
+  hostTransport: "lan" | "web" | null;
   hostName: string | null;
   peers: number;
   following: string | null;
@@ -440,12 +444,21 @@ function emitMock(event: string, payload: unknown) {
 let mockListen: ListenStatus = {
   hosting: false,
   hostAddr: null,
+  hostKey: null,
+  hostTransport: null,
   hostName: null,
   peers: 0,
   following: null,
   missingTrack: null,
   lastError: null,
 };
+
+function normalizeListenCode(input: string): string | null {
+  const compact = input.replace(/[\s-]/g, "").toUpperCase();
+  return compact.length === 8 && /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{8}$/.test(compact)
+    ? compact
+    : null;
+}
 
 let mockTimer: ReturnType<typeof setInterval> | null = null;
 function ensureMockLoop() {
@@ -1090,8 +1103,10 @@ export const bridge = {
       ...mockListen,
       hosting: true,
       hostAddr: web
-        ? "https://noctbeat-relay.onrender.com/a1b2c3d4e5f67890"
-        : "http://192.168.1.42:17894",
+        ? "https://noctbeat-relay.onrender.com/K7M4Q2XA"
+        : "http://192.168.1.42:17894/abcdef0123456789",
+      hostKey: web ? "K7M4Q2XA" : "abcdef0123456789",
+      hostTransport: web ? "web" : "lan",
       hostName: name || "Fausto",
       following: null,
     };
@@ -1100,7 +1115,7 @@ export const bridge = {
   },
   listenHostStop: (): Promise<ListenStatus> => {
     if (isTauri()) return invokeCmd<ListenStatus>("listen_host_stop");
-    mockListen = { ...mockListen, hosting: false, hostAddr: null, peers: 0 };
+    mockListen = { ...mockListen, hosting: false, hostAddr: null, hostKey: null, hostTransport: null, peers: 0 };
     emitMock("listen", mockListen);
     return Promise.resolve(mockListen);
   },
@@ -1108,11 +1123,18 @@ export const bridge = {
   listenJoin: (addr: string): Promise<ListenStatus> => {
     if (isTauri()) return invokeCmd<ListenStatus>("listen_join", { addr });
     if (!addr.trim()) return Promise.reject(new Error("empty address"));
+    const code = normalizeListenCode(addr);
     mockListen = {
       ...mockListen,
-      following: addr.startsWith("http") ? addr : `http://${addr}`,
+      following: code
+        ? `https://noctbeat-relay.onrender.com/${code}`
+        : addr.startsWith("http")
+          ? addr
+          : `http://${addr}`,
       hosting: false,
       hostAddr: null,
+      hostKey: null,
+      hostTransport: null,
       hostName: "Friend's session",
       lastError: null,
     };
