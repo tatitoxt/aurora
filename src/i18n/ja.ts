@@ -278,14 +278,14 @@ const ja: Record<keyof typeof en, string> = {
   "onb.step2Body": "YouTube Music、Spotify、SoundCloud、Apple Music、Tidal、Amazon Musicで再生します。",
   "onb.step3": "ここに戻る",
   "onb.step3Body": "Noctbeatが曲に追随し、同期歌詞、操作、ビジュアルエフェクトを追加します。",
-  "onb.openFolder": "拡張機能フォルダーを開く",
-  "onb.download": "Bridgeをダウンロード",
+  "onb.chromiumAction": "Chrome / Brave / Edge",
+  "onb.firefoxAction": "Firefox",
   "onb.openMusic": "YouTube Musicを開く",
   "onb.connected": "Bridge が接続されました",
   "onb.waiting": "Bridge を待っています…",
   "onb.done": "了解",
-  "onb.chromiumHelp": "Chrome/Brave/Edge: 拡張機能 → デベロッパーモード → パッケージ化されていない拡張機能を読み込む（先にZIPを展開）。",
-  "onb.firefoxHelp": "Firefox: 署名済みパッケージ、または開発時はabout:debugging。",
+  "onb.chromiumHelp": "Chrome/Brave/Edge: 拡張機能 → デベロッパーモード → パッケージ化されていない拡張機能を読み込む（ZIPをダウンロードした場合は先に展開）。",
+  "onb.firefoxHelp": "Firefox: about:debugging → このFirefox → 一時的なアドオンを読み込む → manifest.jsonを選択。",
 };
 
 export default ja;

@@ -278,14 +278,14 @@ const de: Record<keyof typeof en, string> = {
   "onb.step2Body": "Spiele etwas in YouTube Music, Spotify, SoundCloud, Apple Music, Tidal oder Amazon Music.",
   "onb.step3": "Komm hierher zurück",
   "onb.step3Body": "Noctbeat folgt dem Song und ergänzt synchronisierte Lyrics, Steuerung und visuelle Effekte.",
-  "onb.openFolder": "Erweiterungsordner öffnen",
-  "onb.download": "Bridge herunterladen",
+  "onb.chromiumAction": "Chrome / Brave / Edge",
+  "onb.firefoxAction": "Firefox",
   "onb.openMusic": "YouTube Music öffnen",
   "onb.connected": "Bridge verbunden",
   "onb.waiting": "Warte auf die Bridge…",
   "onb.done": "Verstanden",
-  "onb.chromiumHelp": "Chrome/Brave/Edge: Erweiterungen → Entwicklermodus → Entpackte Erweiterung laden (ZIP vorher entpacken).",
-  "onb.firefoxHelp": "Firefox: signiertes Paket verwenden oder about:debugging in der Entwicklung.",
+  "onb.chromiumHelp": "Chrome/Brave/Edge: Erweiterungen → Entwicklermodus → Entpackte Erweiterung laden (ZIP vorher entpacken, falls heruntergeladen).",
+  "onb.firefoxHelp": "Firefox: about:debugging → Dieser Firefox → Temporäres Add-on laden → manifest.json wählen.",
 };
 
 export default de;

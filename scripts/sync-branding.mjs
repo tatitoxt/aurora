@@ -85,7 +85,7 @@ const conf = {
   bundle: {
     active: true,
     targets: "all",
-    resources: ["../extension"],
+    resources: ["../extension", "../dist/bridge-chromium", "../dist/bridge-firefox"],
     icon: [
       "icons/32x32.png",
       "icons/64x64.png",

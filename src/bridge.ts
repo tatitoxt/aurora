@@ -634,8 +634,9 @@ export const bridge = {
   /** Open an external https:// URL in the system browser. */
   openUrl: (url: string): Promise<null> =>
     isTauri() ? invokeCmd<null>("open_url", { url }) : (window.open(url, "_blank"), Promise.resolve(null)),
-  /** Open the bundled bridge extension folder (dev: extension/, packaged: _up_/extension). */
-  openExtensionFolder: (): Promise<void> => invokeCmd<void>("open_extension_folder"),
+  /** Open the bundled bridge extension folder for a browser family. */
+  openExtensionFolder: (browser: "chromium" | "firefox" = "chromium"): Promise<void> =>
+    invokeCmd<void>("open_extension_folder", { browser }),
   seek: (positionMs: number) => {
     window.dispatchEvent(new Event("noctbeat-manual-seek"));
     if (isTauri()) return invokeCmd<null>("seek", { positionMs });

@@ -7,7 +7,7 @@
   "scripts": {
     "branding": "node scripts/sync-branding.mjs",
     "release:validate": "node scripts/validate-release-config.mjs",
-    "predev": "node scripts/sync-branding.mjs",
+    "predev": "node scripts/sync-branding.mjs && node scripts/pack-extension.mjs",
     "prebuild": "node scripts/sync-branding.mjs",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

@@ -1,16 +1,16 @@
 // Ships browser bridge extensions next to the web build. Chromium browsers
 // (Chrome, Brave, Edge, Arc, Vivaldi) share one MV3 package; Firefox gets a
 // Gecko-specific manifest with an extension id and data-collection disclosure.
-import { existsSync, mkdirSync, readdirSync, statSync, createWriteStream, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync, createWriteStream, readFileSync, writeFileSync } from "node:fs";
 import { deflateRawSync } from "node:zlib";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const src = join(root, "extension");
 const outDir = join(root, "dist");
 
-if (!existsSync(src) || !existsSync(outDir)) process.exit(0);
+if (!existsSync(src)) process.exit(0);
 
 const files = [];
 (function walk(dir) {
@@ -41,23 +41,31 @@ const firefoxManifest = {
 
 const variants = [
   { file: "noctbeat-bridge.zip", manifest: baseManifest },
-  { file: "noctbeat-bridge-chromium.zip", manifest: baseManifest },
-  { file: "noctbeat-bridge-firefox.zip", manifest: firefoxManifest },
+  { file: "noctbeat-bridge-chromium.zip", dir: "bridge-chromium", manifest: baseManifest },
+  { file: "noctbeat-bridge-firefox.zip", dir: "bridge-firefox", manifest: firefoxManifest },
 ];
 
 mkdirSync(outDir, { recursive: true });
 for (const variant of variants) {
-  await writeZip(
-    join(outDir, variant.file),
-    files.map((file) => ({
-      path: file,
-      name: relative(src, file),
-      data: file.endsWith("manifest.json")
-        ? Buffer.from(JSON.stringify(variant.manifest, null, 2))
-        : readFileSync(file),
-    })),
-  );
+  const entries = files.map((file) => ({
+    path: file,
+    name: relative(src, file),
+    data: file.endsWith("manifest.json")
+      ? Buffer.from(JSON.stringify(variant.manifest, null, 2))
+      : readFileSync(file),
+  }));
+  await writeZip(join(outDir, variant.file), entries);
+  if (variant.dir) writeUnpacked(join(outDir, variant.dir), entries);
   console.log(`pack-extension: dist/${variant.file} (${files.length} files)`);
+}
+
+function writeUnpacked(out, entries) {
+  rmSync(out, { recursive: true, force: true });
+  for (const entry of entries) {
+    const file = join(out, entry.name);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, entry.data);
+  }
 }
 
 async function writeZip(out, entries) {

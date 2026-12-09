@@ -278,14 +278,14 @@ const zh: Record<keyof typeof en, string> = {
   "onb.step2Body": "在 YouTube Music、Spotify、SoundCloud、Apple Music、Tidal 或 Amazon Music 中播放。",
   "onb.step3": "回到这里",
   "onb.step3Body": "Noctbeat 会跟随歌曲，并加入同步歌词、控制和视觉效果。",
-  "onb.openFolder": "打开扩展文件夹",
-  "onb.download": "下载 Bridge",
+  "onb.chromiumAction": "Chrome / Brave / Edge",
+  "onb.firefoxAction": "Firefox",
   "onb.openMusic": "打开 YouTube Music",
   "onb.connected": "Bridge 已连接",
   "onb.waiting": "正在等待 Bridge…",
   "onb.done": "知道了",
-  "onb.chromiumHelp": "Chrome/Brave/Edge：扩展程序 → 开发者模式 → 加载已解压的扩展程序（请先解压 ZIP）。",
-  "onb.firefoxHelp": "Firefox：使用签名包，开发时用 about:debugging。",
+  "onb.chromiumHelp": "Chrome/Brave/Edge：扩展程序 → 开发者模式 → 加载已解压的扩展程序（如果下载的是 ZIP，请先解压）。",
+  "onb.firefoxHelp": "Firefox：about:debugging → 此 Firefox → 临时加载附加组件 → 选择 manifest.json。",
 };
 
 export default zh;

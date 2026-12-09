@@ -18,6 +18,8 @@ test("first-run onboarding guides Bridge setup and stays dismissed", async ({ br
   await expect(page.locator(".onb__card")).toBeVisible();
   await expect(page.locator(".onb__browserhelp")).toContainText("Chrome");
   await expect(page.locator(".onb__browserhelp")).toContainText("Firefox");
+  await expect(page.getByRole("link", { name: "Chrome / Brave / Edge" })).toHaveAttribute("href", "noctbeat-bridge-chromium.zip");
+  await expect(page.getByRole("link", { name: "Firefox" })).toHaveAttribute("href", "noctbeat-bridge-firefox.zip");
   await expect(page.locator(".onb__status")).toContainText("Bridge connected");
   await page.getByRole("button", { name: "Got it" }).click();
   await expect(page.locator(".onb__card")).toHaveCount(0);

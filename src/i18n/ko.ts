@@ -278,14 +278,14 @@ const ko: Record<keyof typeof en, string> = {
   "onb.step2Body": "YouTube Music, Spotify, SoundCloud, Apple Music, Tidal 또는 Amazon Music에서 재생하세요.",
   "onb.step3": "여기로 돌아오기",
   "onb.step3Body": "Noctbeat가 곡을 따라가며 싱크 가사, 컨트롤, 시각 효과를 추가합니다.",
-  "onb.openFolder": "확장 프로그램 폴더 열기",
-  "onb.download": "Bridge 다운로드",
+  "onb.chromiumAction": "Chrome / Brave / Edge",
+  "onb.firefoxAction": "Firefox",
   "onb.openMusic": "YouTube Music 열기",
   "onb.connected": "Bridge 연결됨",
   "onb.waiting": "Bridge를 기다리는 중…",
   "onb.done": "확인",
-  "onb.chromiumHelp": "Chrome/Brave/Edge: 확장 프로그램 → 개발자 모드 → 압축 해제된 확장 프로그램 로드(먼저 ZIP 압축 해제).",
-  "onb.firefoxHelp": "Firefox: 서명된 패키지 또는 개발 중 about:debugging.",
+  "onb.chromiumHelp": "Chrome/Brave/Edge: 확장 프로그램 → 개발자 모드 → 압축 해제된 확장 프로그램 로드(ZIP을 받았다면 먼저 압축 해제).",
+  "onb.firefoxHelp": "Firefox: about:debugging → 이 Firefox → 임시 부가 기능 로드 → manifest.json 선택.",
 };
 
 export default ko;

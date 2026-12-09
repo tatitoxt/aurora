@@ -1343,12 +1343,23 @@ fn open_url(url: String) -> Result<(), String> {
     open_in_system(&url)
 }
 
-/// Opens only the bundled bridge folder, ready for "Load unpacked".
+/// Opens the bundled bridge folder for the requested browser family, ready
+/// for "Load unpacked" / "Load Temporary Add-on". Firefox needs its Gecko
+/// manifest variant; Chromium browsers share the MV3 package.
 #[tauri::command]
-fn open_extension_folder(app: tauri::AppHandle) -> Result<(), String> {
-    // Resources declared as "../extension" bundle under "_up_/extension" in
-    // packaged apps; dev and side-by-side layouts keep plain "extension".
-    let folder = ["extension", "_up_/extension"]
+fn open_extension_folder(app: tauri::AppHandle, browser: Option<String>) -> Result<(), String> {
+    let candidates: &[&str] = match browser.as_deref().unwrap_or("chromium") {
+        "firefox" => &["dist/bridge-firefox", "_up_/dist/bridge-firefox"],
+        "chromium" => &[
+            "dist/bridge-chromium",
+            "_up_/dist/bridge-chromium",
+            // Source-tree fallback for development before the packager has run.
+            "extension",
+            "_up_/extension",
+        ],
+        other => return Err(format!("unsupported browser family: {other}")),
+    };
+    let folder = candidates
         .iter()
         .filter_map(|dir| {
             app.path()

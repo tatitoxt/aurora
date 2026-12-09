@@ -3383,7 +3383,7 @@ select { color-scheme: dark; }
 }
 
 .onb__browserhelp {
-  display: flex; flex-direction: column; gap: 7px; margin: 16px 0 18px;
+  display: flex; flex-direction: column; gap: 7px; margin: 16px 0 0;
   padding: 12px; border: 1px solid var(--hair); border-radius: var(--r-md);
   background: var(--surface-1);
 }
@@ -3393,9 +3393,8 @@ select { color-scheme: dark; }
 }
 .onb__browserhelp svg { flex: none; margin-top: 1px; }
 .onb__actions {
-  position: sticky; bottom: -24px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  margin: 14px -24px -24px; padding: 12px 24px 24px;
-  background: linear-gradient(180deg, transparent, var(--panel-strong) 28%);
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin: 14px 0 0;
 }
 .onb__actions button, .onb__actions a {
   min-height: 34px; display: inline-flex; align-items: center; gap: 7px;
@@ -3417,10 +3416,8 @@ select { color-scheme: dark; }
   .onb__card { padding: 16px; border-radius: var(--r-lg) var(--r-lg) 0 0; }
   .onb__card h2 { margin-bottom: 12px; }
   .onb__steps { gap: 8px; }
-  .onb__browserhelp { margin: 10px 0; padding: 9px; }
-  .onb__actions {
-    position: static; margin: 0; padding: 0; background: none;
-  }
+  .onb__browserhelp { margin: 10px 0 0; padding: 9px; }
+  .onb__actions { margin-top: 10px; }
   .onb__actions button, .onb__actions a { flex: 1 1 auto; justify-content: center; }
   .onb__done { margin-left: 0; }
 }
