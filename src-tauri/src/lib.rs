@@ -396,11 +396,13 @@ fn ext_video(
         .lock()
         .map_err(|e| e.to_string())?
         .ext_video_id(&artist, &title);
-    Ok(id.map(|id| {
-        format!(
-            "https://www.youtube.com/embed/{id}?enablejsapi=1&rel=0&modestbranding=1&playsinline=1&controls=0&iv_load_policy=3&mute=1"
-        )
-    }))
+    Ok(id.map(|id| youtube_embed_url(&id)))
+}
+
+fn youtube_embed_url(id: &str) -> String {
+    format!(
+        "https://www.youtube-nocookie.com/embed/{id}?enablejsapi=1&rel=0&playsinline=1&controls=0&iv_load_policy=3"
+    )
 }
 
 fn catalog_video_score(candidate: &str, want: &str) -> i32 {
@@ -2729,6 +2731,16 @@ mod tests {
         assert_eq!(catalog_video_score("Get Lucky", "Get Lucky"), 3);
         assert!(catalog_video_score("Get Lucky (Radio Edit)", "Get Lucky") >= 2);
         assert_eq!(catalog_video_score("One More Time", "Get Lucky"), 0);
+    }
+
+    #[test]
+    fn youtube_embed_uses_privacy_enhanced_supported_parameters() {
+        let url = youtube_embed_url("abc123");
+        assert!(url.starts_with("https://www.youtube-nocookie.com/embed/abc123?"));
+        assert!(url.contains("enablejsapi=1"));
+        assert!(url.contains("controls=0"));
+        assert!(!url.contains("modestbranding"));
+        assert!(!url.contains("mute=1"));
     }
 
     #[test]

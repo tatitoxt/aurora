@@ -37,7 +37,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for z in dist/noctbeat-bridge.zip dist/noctbeat-bridge-chromium.zip dist/noctbeat-bridge-firefox.zip; do
+          test ! -e dist/noctbeat-bridge.zip
+          for z in dist/noctbeat-bridge-chromium.zip dist/noctbeat-bridge-firefox.zip; do
             unzip -t "$z" >/dev/null
           done
           sha256sum dist/noctbeat-bridge*.zip > /tmp/bridge-zip-sha.before

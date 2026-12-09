@@ -69,4 +69,12 @@ describe("browser mock bridge", () => {
     const res = await bridge.activateLicense("X");
     expect(res.state).toBe("invalid");
   });
+
+  it("uses privacy-enhanced YouTube embeds without deprecated parameters", async () => {
+    const np = await bridge.getNowPlaying();
+    const url = await bridge.resolveVideo(np.track!.artist, np.track!.title);
+    expect(url).toContain("https://www.youtube-nocookie.com/embed/");
+    expect(url).not.toContain("modestbranding");
+    expect(url).not.toContain("mute=1");
+  });
 });
