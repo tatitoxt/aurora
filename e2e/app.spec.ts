@@ -81,7 +81,12 @@ test("settings uses the neutral responsive shell instead of the muddy artwork wa
     expect(m.navCount).toBe(0);
     expect(m.themeCount).toBe(0);
     await expect(page.locator('[data-setgrp="connections"]')).toBeVisible();
-    await expect(page.locator('[data-setgrp="listen"]')).toBeVisible();
+    await expect(page.locator('[data-setgrp="listen"]')).toContainText("Listen with friends");
+    await expect(page.locator('[data-setgrp="license"]')).toContainText("Premium");
+    await expect(page.locator(".settings-shell")).not.toContainText("GitHub");
+    await expect(page.locator(".settings-shell")).not.toContainText("Live tray icon");
+    await expect(page.locator(".settings-shell")).not.toContainText("Floating HUD");
+    await expect(page.locator(".settings-shell")).not.toContainText("Desktop lyrics overlay");
     if (viewport.width >= 820) expect(m.contentW).toBeLessThanOrEqual(621);
     await context.close();
   }

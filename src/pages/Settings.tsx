@@ -559,31 +559,6 @@ export default function Settings() {
           </h2>
         <div className="setgroup">
         <div className="row">
-          <span>{t("set.liveTrayIcon")}</span>
-          <button
-            className={`toggle ${s.trayLiveIcon ? "on" : ""}`}
-            aria-label={t("set.liveTrayIcon")}
-            onClick={() => patch({ trayLiveIcon: !s.trayLiveIcon })}
-          />
-        </div>
-        <div className="row">
-          <span>{t("set.floatingHud")}</span>
-          <button
-            className={`toggle ${s.hudEnabled ? "on" : ""}`}
-            aria-label={t("set.floatingHud")}
-            onClick={premiumOnly(s.hudEnabled, () => patch({ hudEnabled: !s.hudEnabled }))}
-          />
-        </div>
-        <div className="row">
-          <span>{t("set.desktopLyrics")}</span>
-          <button
-            className={`toggle ${s.deskLyricsEnabled ? "on" : ""}`}
-            aria-label={t("set.desktopLyrics")}
-            onClick={premiumOnly(s.deskLyricsEnabled, () => patch({ deskLyricsEnabled: !s.deskLyricsEnabled }))}
-          />
-        </div>
-
-        <div className="row">
           <span>{t("set.language")}</span>
           <select
             value={s.language}
@@ -657,10 +632,6 @@ export default function Settings() {
         <div className="field">
           <span>{t("set.aboutTitle")}</span>
           <span className="license-note">{t("set.aboutBody")}</span>
-          <div className="seg seg--actions">
-            <button onClick={() => bridge.openUrl("https://github.com/tatitoxt/aurora")}>GitHub</button>
-            <button onClick={() => bridge.openUrl("https://github.com/tatitoxt/aurora/issues")}>Support</button>
-          </div>
         </div>
         </div>
         </section>
