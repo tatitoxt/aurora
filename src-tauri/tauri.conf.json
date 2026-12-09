@@ -51,9 +51,7 @@
     "active": true,
     "targets": "all",
     "resources": [
-      "../extension",
-      "../dist/bridge-chromium",
-      "../dist/bridge-firefox"
+      "../extension"
     ],
     "icon": [
       "icons/32x32.png",

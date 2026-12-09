@@ -19,7 +19,7 @@ mod mpris;
 mod playlists_cmds;
 use noctbeat_core::settings::{Profile, Settings};
 use serde::Serialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::{Emitter, Manager, State};
 
@@ -1344,22 +1344,23 @@ fn open_url(url: String) -> Result<(), String> {
 }
 
 /// Opens the bundled bridge folder for the requested browser family, ready
-/// for "Load unpacked" / "Load Temporary Add-on". Firefox needs its Gecko
-/// manifest variant; Chromium browsers share the MV3 package.
+/// for "Load unpacked" / "Load Temporary Add-on". Firefox needs a Gecko
+/// manifest, generated into the writable config dir from the bundled source.
 #[tauri::command]
 fn open_extension_folder(app: tauri::AppHandle, browser: Option<String>) -> Result<(), String> {
-    let candidates: &[&str] = match browser.as_deref().unwrap_or("chromium") {
-        "firefox" => &["dist/bridge-firefox", "_up_/dist/bridge-firefox"],
-        "chromium" => &[
-            "dist/bridge-chromium",
-            "_up_/dist/bridge-chromium",
-            // Source-tree fallback for development before the packager has run.
-            "extension",
-            "_up_/extension",
-        ],
+    let folder = bundled_extension_folder(&app)?;
+    let folder = match browser.as_deref().unwrap_or("chromium") {
+        "chromium" => folder,
+        "firefox" => prepare_firefox_extension(&folder)?,
         other => return Err(format!("unsupported browser family: {other}")),
     };
-    let folder = candidates
+    open_in_system(folder.to_str().ok_or("Invalid extension folder path")?)
+}
+
+fn bundled_extension_folder(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    // Resources declared as "../extension" bundle under "_up_/extension" in
+    // packaged apps; dev and side-by-side layouts keep plain "extension".
+    ["extension", "_up_/extension"]
         .iter()
         .filter_map(|dir| {
             app.path()
@@ -1367,8 +1368,71 @@ fn open_extension_folder(app: tauri::AppHandle, browser: Option<String>) -> Resu
                 .ok()
         })
         .find(|folder| folder.join("manifest.json").is_file())
-        .ok_or("The bundled browser extension could not be found.".to_string())?;
-    open_in_system(folder.to_str().ok_or("Invalid extension folder path")?)
+        .ok_or("The bundled browser extension could not be found.".to_string())
+}
+
+fn prepare_firefox_extension(src: &Path) -> Result<PathBuf, String> {
+    let dst = config_dir().join("bridge-firefox");
+    if dst.exists() {
+        std::fs::remove_dir_all(&dst)
+            .map_err(|e| format!("could not refresh Firefox Bridge: {e}"))?;
+    }
+    copy_extension_dir(src, &dst)?;
+
+    let manifest_path = dst.join("manifest.json");
+    let text = std::fs::read_to_string(&manifest_path)
+        .map_err(|e| format!("could not read Firefox Bridge manifest: {e}"))?;
+    let text = firefox_manifest_text(&text)?;
+    std::fs::write(&manifest_path, text)
+        .map_err(|e| format!("could not write Firefox Bridge manifest: {e}"))?;
+    Ok(dst)
+}
+
+fn firefox_manifest_text(text: &str) -> Result<String, String> {
+    let mut manifest: serde_json::Value = serde_json::from_str(text)
+        .map_err(|e| format!("could not parse Firefox Bridge manifest: {e}"))?;
+    let obj = manifest
+        .as_object_mut()
+        .ok_or("Firefox Bridge manifest is not a JSON object".to_string())?;
+    obj.insert(
+        "background".into(),
+        serde_json::json!({ "scripts": ["background.js"] }),
+    );
+    obj.insert(
+        "browser_specific_settings".into(),
+        serde_json::json!({
+            "gecko": {
+                "id": "bridge@noctbeat.app",
+                "strict_min_version": "115.0",
+                "data_collection_permissions": {
+                    // The bridge reads current-track metadata on supported
+                    // music sites and sends it only to the local app.
+                    "required": ["websiteActivity"]
+                }
+            }
+        }),
+    );
+    serde_json::to_string_pretty(&manifest)
+        .map_err(|e| format!("could not serialize Firefox Bridge manifest: {e}"))
+}
+
+fn copy_extension_dir(src: &Path, dst: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dst).map_err(|e| format!("could not create {}: {e}", dst.display()))?;
+    for entry in
+        std::fs::read_dir(src).map_err(|e| format!("could not read {}: {e}", src.display()))?
+    {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        let kind = entry.file_type().map_err(|e| e.to_string())?;
+        if kind.is_dir() {
+            copy_extension_dir(&from, &to)?;
+        } else if kind.is_file() && entry.file_name() != "store-listing.md" {
+            std::fs::copy(&from, &to)
+                .map_err(|e| format!("could not copy {}: {e}", from.display()))?;
+        }
+    }
+    Ok(())
 }
 
 fn open_in_system(url: &str) -> Result<(), String> {
@@ -2658,12 +2722,34 @@ fn build_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
 }
 
 #[cfg(test)]
-mod yt_search_tests {
+mod tests {
     use super::*;
     #[test]
     fn catalog_video_matching_prefers_exact_titles() {
         assert_eq!(catalog_video_score("Get Lucky", "Get Lucky"), 3);
         assert!(catalog_video_score("Get Lucky (Radio Edit)", "Get Lucky") >= 2);
         assert_eq!(catalog_video_score("One More Time", "Get Lucky"), 0);
+    }
+
+    #[test]
+    fn firefox_manifest_uses_gecko_background_and_identity() {
+        let src = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../extension/manifest.json"
+        ))
+        .unwrap();
+        let out = firefox_manifest_text(&src).unwrap();
+        let manifest: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(manifest["background"]["scripts"][0], "background.js");
+        assert!(manifest["background"].get("service_worker").is_none());
+        assert_eq!(
+            manifest["browser_specific_settings"]["gecko"]["id"],
+            "bridge@noctbeat.app"
+        );
+        assert_eq!(
+            manifest["browser_specific_settings"]["gecko"]["data_collection_permissions"]
+                ["required"][0],
+            "websiteActivity"
+        );
     }
 }
