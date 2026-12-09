@@ -29,6 +29,16 @@ test("first-run onboarding guides Bridge setup and stays dismissed", async ({ br
 });
 
 
+test("services setup offers browser-specific Bridge packages", async ({ page }) => {
+  await page.goto(`${APP}/#/browse`);
+  await page.getByRole("button", { name: "Music services" }).click();
+  await expect(page.locator(".sources")).toBeVisible();
+  await page.getByText("Set up the browser extension").click();
+  await expect(page.locator('.sources a[href="noctbeat-bridge-chromium.zip"]')).toBeVisible();
+  await expect(page.locator('.sources a[href="noctbeat-bridge-firefox.zip"]')).toBeVisible();
+  await expect(page.locator(".sources")).toContainText("manifest.json");
+});
+
 test("keyboard shortcut help opens with ?, closes with Esc, and does not fire playback keys behind it", async ({ page }) => {
   await page.goto(`${APP}/#/browse`);
   await expect(page.locator(".brw")).toBeVisible();

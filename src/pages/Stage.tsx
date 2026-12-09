@@ -1201,19 +1201,30 @@ export default function Stage() {
                           <span className="fs__extlive fs__extlive--off">
                             {t("fs.extHint")}
                             <br />
-                            {t("fs.extStep1")}
+                            {t("onb.chromiumHelp")}
                             <br />
-                            {bridge.isTauri() ? (
-                              t("fs.extStep2")
-                            ) : (
-                              <a
-                                href="noctbeat-bridge.zip"
-                                download
-                                className="fs__extdl"
-                              >
-                                ↓ {t("fs.extDownload")}
-                              </a>
-                            )}
+                            {t("onb.firefoxHelp")}
+                            <span className="fs__extactions">
+                              {bridge.isTauri() ? (
+                                <>
+                                  <button className="fs__extdl" title={t("onb.chromiumHelp")} onClick={() => void bridge.openExtensionFolder("chromium").catch(() => {})}>
+                                    {t("onb.chromiumAction")}
+                                  </button>
+                                  <button className="fs__extdl" title={t("onb.firefoxHelp")} onClick={() => void bridge.openExtensionFolder("firefox").catch(() => {})}>
+                                    {t("onb.firefoxAction")}
+                                  </button>
+                                </>
+                              ) : (
+                                <>
+                                  <a href="noctbeat-bridge-chromium.zip" download className="fs__extdl" title={t("onb.chromiumHelp")}>
+                                    {t("onb.chromiumAction")}
+                                  </a>
+                                  <a href="noctbeat-bridge-firefox.zip" download className="fs__extdl" title={t("onb.firefoxHelp")}>
+                                    {t("onb.firefoxAction")}
+                                  </a>
+                                </>
+                              )}
+                            </span>
                           </span>
                         )}
                         {PROVIDERS.map((p) => {

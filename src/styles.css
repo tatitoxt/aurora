@@ -1173,7 +1173,9 @@ body {
 }
 .fs__extlive--off { color: var(--dim); font-weight: 500; }
 .fs__extdl { color: var(--text); font-weight: 600; text-decoration: none; }
+button.fs__extdl { padding: 0; border: 0; background: none; font: inherit; font-weight: 600; cursor: pointer; }
 .fs__extdl:hover { text-decoration: underline; }
+.fs__extactions { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 5px; }
 .fs__provq {
   margin: 6px 4px 0; background: rgba(255,255,255,0.07);
   border: 1px solid rgba(255,255,255,0.14); border-radius: 999px;
@@ -2373,7 +2375,10 @@ select { color-scheme: dark; }
   font-size: 12px; line-height: 1.7;
 }
 .sources__setup summary { cursor: pointer; color: var(--text); }
+.sources__note { margin: 0; color: var(--dim); font-size: 12px; line-height: 1.5; }
 .sources__setup p { margin: 10px 0; color: var(--dim); }
+.sources__browseractions { display: flex; flex-wrap: wrap; gap: 7px; margin: 10px 0 2px; }
+.sources__browseractions .pagehead__link { cursor: pointer; font-family: inherit; }
 .sources--compact { gap: 10px; padding: 6px; }
 .sources--compact h2 { font-size: 13px; }
 .sources--compact .sources__grid { gap: 6px; }
