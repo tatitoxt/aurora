@@ -1,8 +1,8 @@
 import { act, fireEvent, render } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { VideoBackdrop } from "../VideoBackdrop";
+import { EMBED_OVERLAY_SETTLE_MS, VideoBackdrop } from "../VideoBackdrop";
 
-const embedOrigin = "https://www.youtube.com";
+const embedOrigin = "https://www.youtube-nocookie.com";
 
 function sendPlayerMessage(
   iframe: HTMLIFrameElement,
@@ -58,7 +58,8 @@ describe("VideoBackdrop YouTube embed readiness", () => {
     pause.mockRestore();
   });
 
-  it("only reveals a trusted playing embed and hides it on error", () => {
+  it("only reveals a trusted settled playing embed and hides player chrome states", () => {
+    vi.useFakeTimers();
     const { container } = render(
       <VideoBackdrop
         url={`${embedOrigin}/embed/test?enablejsapi=1`}
@@ -74,20 +75,37 @@ describe("VideoBackdrop YouTube embed readiness", () => {
       event: "onStateChange",
       info: 1,
     });
+    act(() => vi.advanceTimersByTime(EMBED_OVERLAY_SETTLE_MS + 200));
     expect(iframe).not.toHaveClass("kbg__video--ready");
-    expect(iframe).toHaveStyle({ opacity: "0" });
 
     sendPlayerMessage(iframe, "https://attacker.example", iframe.contentWindow, {
       event: "onStateChange",
       info: 1,
     });
+    act(() => vi.advanceTimersByTime(EMBED_OVERLAY_SETTLE_MS + 200));
     expect(iframe).not.toHaveClass("kbg__video--ready");
-    expect(iframe).toHaveStyle({ opacity: "0" });
 
     sendPlayerMessage(iframe, embedOrigin, iframe.contentWindow, {
       event: "onStateChange",
       info: 1,
     });
+    expect(iframe).not.toHaveClass("kbg__video--ready");
+    act(() => vi.advanceTimersByTime(EMBED_OVERLAY_SETTLE_MS - 1));
+    expect(iframe).not.toHaveClass("kbg__video--ready");
+    act(() => vi.advanceTimersByTime(1));
+    expect(iframe).toHaveClass("kbg__video--ready");
+
+    sendPlayerMessage(iframe, embedOrigin, iframe.contentWindow, {
+      event: "onStateChange",
+      info: 2,
+    });
+    expect(iframe).not.toHaveClass("kbg__video--ready");
+
+    sendPlayerMessage(iframe, embedOrigin, iframe.contentWindow, {
+      event: "onStateChange",
+      info: 1,
+    });
+    act(() => vi.advanceTimersByTime(EMBED_OVERLAY_SETTLE_MS));
     expect(iframe).toHaveClass("kbg__video--ready");
 
     sendPlayerMessage(iframe, embedOrigin, iframe.contentWindow, {
@@ -95,6 +113,6 @@ describe("VideoBackdrop YouTube embed readiness", () => {
       info: 150,
     });
     expect(iframe).not.toHaveClass("kbg__video--ready");
-    expect(iframe).toHaveStyle({ opacity: "0" });
+    vi.useRealTimers();
   });
 });

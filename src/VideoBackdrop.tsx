@@ -90,6 +90,11 @@ function FileBackdrop({
   );
 }
 
+/* YouTube flashes transient transport feedback (central play/pause, spinner)
+ * inside even a controls=0 embed. Keep the iframe behind the artwork fallback
+ * until playback has been stable long enough for that chrome to disappear. */
+export const EMBED_OVERLAY_SETTLE_MS = 4200;
+
 function EmbedBackdrop({
   url,
   posMs,
@@ -111,10 +116,20 @@ function EmbedBackdrop({
   const sync = useRef({ pos: 0, at: 0 });
   const unmuted = useRef(false);
   const [loaded, setLoaded] = useState(false);
-  // Hidden until YouTube reports "playing": its red play button and title
-  // card must never flash over the stage.
+  // Hidden until YouTube has been playing long enough for its transient
+  // transport feedback to disappear; non-playing states always show the
+  // artwork fallback instead of the embed's play button or spinner.
   const [live, setLive] = useState(false);
+  const liveTimer = useRef<number | null>(null);
   const started = useRef(false);
+
+  const clearLiveTimer = () => {
+    if (liveTimer.current !== null) {
+      window.clearTimeout(liveTimer.current);
+      liveTimer.current = null;
+    }
+  };
+
   useEffect(() => {
     const origin = new URL(url).origin;
     const on = (e: MessageEvent) => {
@@ -126,23 +141,37 @@ function EmbedBackdrop({
         return;
       try {
         const d = JSON.parse(e.data);
-        if (d.event === "onError") setLive(false);
+        if (d.event === "onError") {
+          clearLiveTimer();
+          setLive(false);
+        }
         const st = d.event === "onStateChange" ? d.info : d.info?.playerState;
         if (st === 1) {
           started.current = true;
-          setLive(true);
+          if (liveTimer.current === null) {
+            liveTimer.current = window.setTimeout(() => {
+              liveTimer.current = null;
+              setLive(true);
+            }, EMBED_OVERLAY_SETTLE_MS);
+          }
           if (audible && !unmuted.current && navigator.userActivation?.hasBeenActive) {
             unmuted.current = true;
             cmd("unMute");
             cmd("setVolume", [Math.round(previewVolumeNow() * 100)]);
           }
+        } else if (typeof st === "number") {
+          clearLiveTimer();
+          setLive(false);
         }
       } catch {
         /* not a player message */
       }
     };
     window.addEventListener("message", on);
-    return () => window.removeEventListener("message", on);
+    return () => {
+      clearLiveTimer();
+      window.removeEventListener("message", on);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [url]);
   const posRef = useRef(posMs);
@@ -158,6 +187,8 @@ function EmbedBackdrop({
     if (!loaded) return;
     sync.current = { pos: posMs, at: Date.now() };
     if (!playing) {
+      clearLiveTimer();
+      setLive(false);
       cmd("pauseVideo");
       return;
     }
