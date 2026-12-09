@@ -26,7 +26,6 @@ import {
   type NowPlaying,
   type Settings,
 } from "../bridge";
-import ArtBackdrop from "../ArtBackdrop";
 import BrowserSources from "../BrowserSources";
 import { ShortcutsTable } from "../ShortcutsHelp";
 import { setLicenseState, usePremiumStatus } from "../premium";
@@ -192,12 +191,11 @@ export default function Settings() {
   };
 
   return (
-    <div className="glass">
-      <ArtBackdrop />
+    <div className="glass settings-shell">
       <div className="settings">
-        <div className="pagehead" style={{ padding: "0 0 4px" }}>
+        <div className="pagehead settings__head">
           <div className="pagehead__top">
-            <span className="art__kicker">Control</span>
+            <span className="settings__brand">{branding.productName}</span>
             <span className="pagehead__links">
               <Link to="/" className="pagehead__link">
                 {t("nav.back")}
@@ -209,13 +207,14 @@ export default function Settings() {
 
         <nav className="setnav" aria-label={t("set.title")}>
           {groups.map((g) => (
-            <button key={g.id} className="setnav__pill" onClick={() => jump(g.id)}>
+            <button key={g.id} className="setnav__pill" aria-label={g.label} title={g.label} onClick={() => jump(g.id)}>
               {g.icon}
               <span>{g.label}</span>
             </button>
           ))}
         </nav>
 
+        <div className="settings__content">
         <section className="setblock" data-setgrp="lyrics">
           <span className="setghead">
             <TextT />
@@ -634,7 +633,7 @@ export default function Settings() {
                     <span>{t("set.listenCode")}</span>
                     <strong>{formatListenCode(lst.hostKey)}</strong>
                   </div>
-                  <div className="seg listen__copyrow">
+                  <div className="listen__copyrow">
                     <button
                       title={t("set.listenCopyCode")}
                       onClick={() => copyListen("code", lst.hostKey ? formatListenCode(lst.hostKey) : null)}
@@ -827,6 +826,7 @@ export default function Settings() {
         </div>
         </div>
         </section>
+        </div>
       </div>
     </div>
   );

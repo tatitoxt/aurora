@@ -57,6 +57,36 @@ test("listen-along web sessions expose a typeable code and accept typed codes", 
   await expect(page.locator('[data-setgrp="sources"]')).toContainText("noctbeat-relay.onrender.com/K7M4Q2XA");
 });
 
+test("settings uses the neutral responsive shell instead of the muddy artwork wash", async ({ browser }) => {
+  for (const viewport of [
+    { width: 340, height: 560 },
+    { width: 600, height: 520 },
+    { width: 1280, height: 800 },
+  ]) {
+    const context = await browser.newContext({ viewport });
+    await context.addInitScript(() => localStorage.setItem("noctbeat.onboarded.v1", "1"));
+    const page = await context.newPage();
+    await page.goto(`${APP}/#/settings`);
+    await expect(page.locator(".settings-shell")).toBeVisible();
+    await expect(page.locator(".settings-shell .artbg")).toHaveCount(0);
+    const m = await page.evaluate(() => {
+      const nav = document.querySelector(".setnav")?.getBoundingClientRect();
+      const content = document.querySelector(".settings__content")?.getBoundingClientRect();
+      return {
+        navH: nav?.height ?? 0,
+        navW: nav?.width ?? 0,
+        contentW: content?.width ?? 0,
+        overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      };
+    });
+    expect(m.overflow).toBe(false);
+    expect(m.navH).toBeGreaterThan(28);
+    expect(m.navW).toBeLessThanOrEqual(viewport.width);
+    if (viewport.width >= 820) expect(m.contentW).toBeLessThanOrEqual(681);
+    await context.close();
+  }
+});
+
 test("keyboard shortcut help opens with ?, closes with Esc, and does not fire playback keys behind it", async ({ page }) => {
   await page.goto(`${APP}/#/browse`);
   await expect(page.locator(".brw")).toBeVisible();

@@ -3504,3 +3504,136 @@ select { color-scheme: dark; }
 .sctable__row span { color: var(--muted); font-size: var(--fs-xs); line-height: 1.35; }
 .field .sctable { margin-top: 8px; grid-template-columns: 1fr; }
 @media (max-width: 720px) { .sctable { grid-template-columns: 1fr; } .schlp { padding: 12px; align-items: end; } .schlp__card { max-height: calc(100vh - 24px); border-radius: var(--r-lg); padding: 18px 16px; } }
+
+/* ---------- Settings identity: utility surface, not player artwork ----------
+   Settings is a control room: neutral, dense, centered and consistent with
+   Browse. Artwork color stays on playback surfaces instead of turning the
+   whole form into a muddy monochrome wash. */
+.settings-shell {
+  background:
+    linear-gradient(160deg, rgba(255,255,255,0.065), rgba(255,255,255,0.015) 38%),
+    rgba(9, 10, 14, 0.82);
+}
+.settings-shell .settings {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  row-gap: 18px;
+  padding: 20px 18px 30px;
+}
+.settings-shell .settings > * { min-width: 0; }
+.settings__head { padding: 0 0 2px; }
+.settings__brand {
+  font-family: var(--serif); font-style: italic; font-weight: 400;
+  font-size: 20px; line-height: 1; color: var(--text);
+}
+.settings__head .pagehead__name {
+  margin-top: 3px;
+  font-size: clamp(24px, 3vw, 31px);
+  font-weight: 650;
+  letter-spacing: -0.035em;
+}
+.settings__content {
+  display: flex; flex-direction: column; gap: 22px;
+  min-width: 0;
+}
+.settings-shell .setnav {
+  position: static;
+  min-height: 32px;
+  margin: 0; padding: 0;
+  background: none; backdrop-filter: none; -webkit-backdrop-filter: none;
+  mask-image: none; -webkit-mask-image: none;
+}
+.settings-shell .setnav__pill {
+  min-height: 32px;
+  padding: 6px 11px;
+  border-color: var(--hair);
+  background: rgba(255,255,255,0.035);
+  color: var(--dim);
+}
+.settings-shell .setnav__pill:hover {
+  background: rgba(255,255,255,0.075);
+  border-color: var(--hair-strong);
+}
+.settings-shell .setgroup {
+  border-color: rgba(255,255,255,0.095);
+  background: rgba(255,255,255,0.043);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.045);
+  padding: 14px 16px;
+}
+.settings-shell .setgroup > .row,
+.settings-shell .setgroup > .field { padding-block: 3px; }
+.settings-shell .row { min-height: 38px; font-size: var(--fs-sm); }
+.settings-shell .field { font-size: var(--fs-sm); }
+.settings-shell .field > .seg,
+.settings-shell .listen__row > .seg { align-self: flex-start; max-width: 100%; }
+.settings-shell .share__note { font-size: var(--fs-xs); line-height: 1.45; }
+.listen__copyrow {
+  display: flex; align-items: center; gap: 8px; flex: none;
+  padding: 0; border: 0; background: none; box-shadow: none;
+}
+.listen__copyrow button {
+  min-height: 30px; padding: 0 11px;
+  border: 1px solid var(--hair); border-radius: var(--r-pill);
+  background: rgba(255,255,255,0.045); color: var(--text);
+  font-size: var(--fs-xs); font-weight: 600; cursor: pointer;
+}
+.listen__copyrow button:hover { background: rgba(255,255,255,0.09); border-color: var(--hair-strong); }
+
+@media (min-width: 820px) {
+  .settings-shell .settings {
+    grid-template-columns: 190px minmax(0, 680px);
+    justify-content: center;
+    column-gap: 30px; row-gap: 22px;
+    padding: 30px 28px 42px;
+  }
+  .settings-shell .settings__head { grid-column: 1 / -1; }
+  .settings-shell .setnav {
+    grid-column: 1;
+    position: sticky; top: 28px; align-self: start;
+    flex-direction: column; overflow: visible;
+    padding: 6px; gap: 2px;
+    border: 1px solid var(--hair); border-radius: var(--r-lg);
+    background: rgba(255,255,255,0.032);
+  }
+  .settings-shell .setnav__pill {
+    width: 100%; justify-content: flex-start;
+    padding: 8px 10px;
+    border-color: transparent; border-radius: var(--r-md);
+    background: transparent;
+  }
+  .settings-shell .setnav__pill:hover {
+    background: rgba(255,255,255,0.065);
+    border-color: transparent;
+  }
+  .settings-shell .settings__content { grid-column: 2; }
+}
+
+@media (max-width: 430px) {
+  .settings-shell .settings { padding: 16px 14px 24px; row-gap: 14px; }
+  .settings-shell .settings__content { gap: 19px; }
+  .settings-shell .setnav { margin-inline: -2px; padding-inline: 2px; }
+  .settings-shell .setnav__pill { min-height: 30px; padding: 5px 9px; }
+  .settings-shell .setgroup { padding: 12px 13px; border-radius: 16px; }
+  .settings__brand { font-size: 18px; }
+}
+
+/* Compact settings navigation becomes one quiet icon rail: no black sticky
+   band, no half-clipped text pills, and every icon still has a tooltip. */
+@media (max-width: 819px) {
+  .settings-shell .setnav {
+    width: fit-content; max-width: 100%;
+    margin-inline: auto; padding: 3px; gap: 2px;
+    overflow: visible;
+    border: 1px solid var(--hair); border-radius: var(--r-pill);
+    background: rgba(255,255,255,0.04);
+  }
+  .settings-shell .setnav__pill {
+    width: 32px; min-height: 30px; padding: 0;
+    justify-content: center;
+    border-color: transparent; border-radius: 50%;
+    background: transparent;
+  }
+  .settings-shell .setnav__pill span { display: none; }
+  .settings-shell .setnav__pill svg { width: 14px; height: 14px; }
+}
