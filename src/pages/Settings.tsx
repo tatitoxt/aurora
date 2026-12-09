@@ -1,20 +1,19 @@
-import { useEffect, useRef, useState, type ReactNode, type CSSProperties } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   AppWindow,
   Info,
   Key,
-  Palette,
   PlayCircle,
   PlugsConnected,
   TextT,
+  Users,
   Waveform,
 } from "@phosphor-icons/react";
 import { branding } from "../branding";
 import { isLinux } from "../lib";
 import { LANG_NAMES, useT, type MsgKey } from "../i18n";
 import { LYRIC_ANIMS } from "../lyricanim";
-import { THEMES, presetVar } from "../themes";
 import {
   bridge,
   subscribe,
@@ -27,7 +26,6 @@ import {
   type Settings,
 } from "../bridge";
 import BrowserSources from "../BrowserSources";
-import { ShortcutsTable } from "../ShortcutsHelp";
 import { setLicenseState, usePremiumStatus } from "../premium";
 import { premiumCheckoutUrl } from "../PremiumLock";
 
@@ -64,7 +62,6 @@ export default function Settings() {
   const [outputs, setOutputs] = useState<string[]>([]);
   const [license, setLicense] = useState<LicenseState>({ state: "unlicensed" });
   const [key, setKey] = useState("");
-  const [importErr, setImportErr] = useState("");
   const [activating, setActivating] = useState(false);
   const activate = () => {
     if (activating || !key.trim()) return;
@@ -76,7 +73,6 @@ export default function Settings() {
       })
       .finally(() => setActivating(false));
   };
-  const [profileName, setProfileName] = useState("");
   const [loaded, setLoaded] = useState(false);
   const [np, setNp] = useState<NowPlaying | null>(null);
   const [lst, setLst] = useState<ListenStatus | null>(null);
@@ -159,25 +155,8 @@ export default function Settings() {
   };
   const patch = (p: Partial<Settings>) => save({ ...s, ...p });
 
-  const saveAsProfile = () => {
-    const name = profileName.trim();
-    if (!name) return;
-    setProfileName("");
-    void bridge.saveProfile(name);
-  };
-
   if (!loaded) return <div className="glass" />;
 
-  const groups: Array<{ id: string; label: string; icon: ReactNode }> = [
-    { id: "lyrics", label: t("set.grp.lyrics"), icon: <TextT /> },
-    { id: "look", label: t("set.grp.look"), icon: <Palette /> },
-    { id: "sound", label: t("set.grp.sound"), icon: <Waveform /> },
-    { id: "play", label: t("set.grp.play"), icon: <PlayCircle /> },
-    { id: "sources", label: t("set.grp.sources"), icon: <PlugsConnected /> },
-    { id: "windows", label: t("set.grp.windows"), icon: <AppWindow /> },
-    { id: "license", label: t("set.grp.license"), icon: <Key /> },
-    { id: "about", label: t("set.grp.about"), icon: <Info /> },
-  ];
   const jump = (id: string) =>
     document
       .querySelector(`[data-setgrp="${id}"]`)
@@ -195,31 +174,21 @@ export default function Settings() {
       <div className="settings">
         <div className="pagehead settings__head">
           <div className="pagehead__top">
-            <span className="settings__brand">{branding.productName}</span>
+            <h1 className="pagehead__name">{t("set.title")}</h1>
             <span className="pagehead__links">
               <Link to="/" className="pagehead__link">
                 {t("nav.back")}
               </Link>
             </span>
           </div>
-          <h1 className="pagehead__name">{t("set.title")}</h1>
         </div>
-
-        <nav className="setnav" aria-label={t("set.title")}>
-          {groups.map((g) => (
-            <button key={g.id} className="setnav__pill" aria-label={g.label} title={g.label} onClick={() => jump(g.id)}>
-              {g.icon}
-              <span>{g.label}</span>
-            </button>
-          ))}
-        </nav>
 
         <div className="settings__content">
         <section className="setblock" data-setgrp="lyrics">
-          <span className="setghead">
+          <h2 className="setghead">
             <TextT />
             {t("set.grp.lyrics")}
-          </span>
+          </h2>
         <div className="setgroup">
         <div className="row">
           <span>{t("set.lyrics")}</span>
@@ -302,99 +271,11 @@ export default function Settings() {
         </div>
         </section>
 
-        <section className="setblock" data-setgrp="look">
-          <span className="setghead">
-            <Palette />
-            {t("set.grp.look")}
-          </span>
-        <div className="setgroup">
-        <div className="field">
-          <span>{t("set.theme")}</span>
-          <div className="themegal">
-            {THEMES.map((th) => (
-              <button
-                key={th.name}
-                className={`themechip ${s.theme.name === th.name ? "on" : ""}`}
-                onClick={() => patch({ theme: { ...s.theme, name: th.name } })}
-              >
-                <span
-                  className="themechip__sw"
-                  style={
-                    {
-                      background: presetVar(th.name, "--bg"),
-                      "--sw-tone": presetVar(th.name, "--accent2"),
-                    } as CSSProperties
-                  }
-                />
-                <span className="themechip__nm">{th.label}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="row row--tight">
-          <div className="field">
-            <span>{t("set.accent")}</span>
-            <input
-              type="color"
-              value={s.theme.accent ?? presetVar(s.theme.name, "--accent")}
-              onChange={(e) => patch({ theme: { ...s.theme, accent: e.target.value } })}
-            />
-          </div>
-          <div className="field">
-            <span>{t("set.accent2")}</span>
-            <input
-              type="color"
-              value={s.theme.accent2 ?? presetVar(s.theme.name, "--accent2")}
-              onChange={(e) => patch({ theme: { ...s.theme, accent2: e.target.value } })}
-            />
-          </div>
-        </div>
-        <div className="row">
-          <span>{t("set.dynAccent")}</span>
-          <button
-            className={`toggle ${s.theme.dynamic ? "on" : ""}`}
-            aria-label={t("set.dynAccent")}
-            onClick={() => patch({ theme: { ...s.theme, dynamic: !s.theme.dynamic } })}
-          />
-        </div>
-
-        <div className="row">
-          <span>{t("set.shareTheme")}</span>
-          <span className="seg">
-            <button
-              onClick={() =>
-                void bridge
-                  .pickThemeExport(s.theme.name)
-                  .then((p) => p && bridge.exportTheme(p))
-              }
-            >
-              {t("set.export")}
-            </button>
-            <button
-              onClick={() =>
-                void bridge.pickThemeImport().then((p) => {
-                  if (!p) return;
-                  bridge
-                    .importTheme(p)
-                    .then((th) => patch({ theme: { ...s.theme, ...th } }))
-                    .catch((e) => setImportErr(String(e)));
-                })
-              }
-            >
-              {t("set.import")}
-            </button>
-          </span>
-        </div>
-        {importErr && <div className="set__err">{importErr}</div>}
-
-        </div>
-        </section>
-
         <section className="setblock" data-setgrp="sound">
-          <span className="setghead">
+          <h2 className="setghead">
             <Waveform />
             {t("set.grp.sound")}
-          </span>
+          </h2>
         <div className="setgroup">
         <div className="field">
           <span>{t("set.eq")}</span>
@@ -438,61 +319,7 @@ export default function Settings() {
           </div>
         </div>
 
-        <div className="field">
-          <span>{t("set.profiles")}</span>
-          {s.profiles.length > 0 && (
-            <div className="profiles">
-              {s.profiles.map((p) => (
-                <div
-                  key={p.id}
-                  className={`profile ${s.activeProfile === p.id ? "on" : ""}`}
-                >
-                  <button
-                    className="profile__name"
-                    title={`${p.theme.name} · ${p.eqPreset}`}
-                    onClick={() => void bridge.applyProfile(p.id)}
-                  >
-                    {p.name}
-                  </button>
-                  <button
-                    className="profile__del"
-                    aria-label={`${t("set.deleteProfile")} ${p.name}`}
-                    onClick={() => void bridge.deleteProfile(p.id)}
-                  >
-                    ×
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-          <div className="profile__save">
-            <input
-              type="text"
-              placeholder={t("set.profileName")}
-              value={profileName}
-              onChange={(e) => setProfileName(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && saveAsProfile()}
-            />
-            <button disabled={!profileName.trim()} onClick={saveAsProfile}>
-              {t("set.saveCurrent")}
-            </button>
-          </div>
-          {s.profiles.length === 0 && (
-            <span className="share__note">
-              {t("set.profilesNote")}
-            </span>
-          )}
-        </div>
 
-        </div>
-        </section>
-
-        <section className="setblock" data-setgrp="play">
-          <span className="setghead">
-            <PlayCircle />
-            {t("set.grp.play")}
-          </span>
-        <div className="setgroup">
         {outputs.length > 0 && (
           <div className="field">
             <span>{t("set.audioOutput")}</span>
@@ -516,7 +343,7 @@ export default function Settings() {
 
         <div className="field">
           <span>
-            Crossfade · {s.crossfadeMs > 0 ? `${(s.crossfadeMs / 1000).toFixed(1)}s` : t("set.off")}
+            {t("set.crossfade")} · {s.crossfadeMs > 0 ? `${(s.crossfadeMs / 1000).toFixed(1)}s` : t("set.off")}
           </span>
           <input
             type="range" min={0} max={12000} step={500} value={s.crossfadeMs}
@@ -524,6 +351,15 @@ export default function Settings() {
           />
         </div>
 
+        </div>
+        </section>
+
+        <section className="setblock" data-setgrp="play">
+          <h2 className="setghead">
+            <PlayCircle />
+            {t("set.grp.play")}
+          </h2>
+        <div className="setgroup">
         <div className="field">
           <span>{t("set.sleepTimer")}</span>
           <select
@@ -575,20 +411,15 @@ export default function Settings() {
           </div>
         )}
 
-        <div className="field">
-          <span>{t("sc.title")}</span>
-          <span className="license-note">{t("sc.hint")}</span>
-          <ShortcutsTable />
-        </div>
 
         </div>
         </section>
 
-        <section className="setblock" data-setgrp="sources">
-          <span className="setghead">
+        <section className="setblock" data-setgrp="connections">
+          <h2 className="setghead">
             <PlugsConnected />
-            {t("set.grp.sources")}
-          </span>
+            {t("set.grp.connections")}
+          </h2>
         <div className="setgroup">
         <div className="field">
           <span>{t("set.musicFolder")}</span>
@@ -616,11 +447,19 @@ export default function Settings() {
           {!np?.source?.includes(".") && (
             <span className="share__note">{t("set.sourceHint")}</span>
           )}
-          <BrowserSources />
+          <BrowserSources compact />
         </div>
 
+        </div>
+        </section>
+
+        <section className="setblock" data-setgrp="listen">
+          <h2 className="setghead">
+            <Users />
+            {t("set.listen")}
+          </h2>
+        <div className="setgroup">
         <div className="field">
-          <span>{t("set.listen")}</span>
           {lst?.hosting ? (
             <>
               <span className="share__note">
@@ -654,7 +493,7 @@ export default function Settings() {
                 </span>
               )}
               {lst.lastError && <span className="share__note">{lst.lastError}</span>}
-              <div className="seg">
+              <div className="seg seg--actions">
                 <button onClick={() => bridge.listenHostStop().then(setLst)}>
                   {t("set.listenStop")}
                 </button>
@@ -672,7 +511,7 @@ export default function Settings() {
                 </span>
               )}
               {lst.lastError && <span className="share__note">{lst.lastError}</span>}
-              <div className="seg">
+              <div className="seg seg--actions">
                 <button onClick={() => bridge.listenLeave().then(setLst)}>
                   {t("set.listenLeave")}
                 </button>
@@ -688,7 +527,7 @@ export default function Settings() {
                   onChange={(e) => setJoinAddr(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && joinSession()}
                 />
-                <div className="seg">
+                <div className="seg seg--actions">
                   <button disabled={!joinAddr.trim()} onClick={joinSession}>
                     {t("set.listenJoin")}
                   </button>
@@ -714,10 +553,10 @@ export default function Settings() {
         </section>
 
         <section className="setblock" data-setgrp="windows">
-          <span className="setghead">
+          <h2 className="setghead">
             <AppWindow />
-            {t("set.grp.windows")}
-          </span>
+            {t("set.grp.app")}
+          </h2>
         <div className="setgroup">
         <div className="row">
           <span>{t("set.liveTrayIcon")}</span>
@@ -760,13 +599,12 @@ export default function Settings() {
         </section>
 
         <section className="setblock" data-setgrp="license">
-          <span className="setghead">
+          <h2 className="setghead">
             <Key />
             {t("set.grp.license")}
-          </span>
+          </h2>
         <div className="setgroup">
         <div className="field">
-          <span>{t("set.license")}</span>
           <span className="license-note">{t("prem.copy")}</span>
           {license.state === "valid" && (
             <span className="license-ok">
@@ -782,7 +620,7 @@ export default function Settings() {
                 onChange={(e) => setKey(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && activate()}
               />
-              <div className="seg">
+              <div className="seg seg--actions">
                 <button disabled={!key.trim() || activating} onClick={activate}>
                   {activating ? t("set.activating") : t("set.activate")}
                 </button>
@@ -797,7 +635,7 @@ export default function Settings() {
             </>
           )}
           {(license.state === "valid" || license.state === "offline") && (
-            <div className="seg">
+            <div className="seg seg--actions">
               <button onClick={() => bridge.deactivateLicense().then((lic) => {
                 setLicense(lic);
                 setLicenseState(lic);
@@ -811,15 +649,15 @@ export default function Settings() {
         </section>
 
         <section className="setblock" data-setgrp="about">
-          <span className="setghead">
+          <h2 className="setghead">
             <Info />
             {t("set.grp.about")}
-          </span>
+          </h2>
         <div className="setgroup">
         <div className="field">
           <span>{t("set.aboutTitle")}</span>
           <span className="license-note">{t("set.aboutBody")}</span>
-          <div className="seg">
+          <div className="seg seg--actions">
             <button onClick={() => bridge.openUrl("https://github.com/tatitoxt/aurora")}>GitHub</button>
             <button onClick={() => bridge.openUrl("https://github.com/tatitoxt/aurora/issues")}>Support</button>
           </div>
