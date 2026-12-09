@@ -8,6 +8,8 @@ Noctbeat Bridge lets the Noctbeat desktop app follow and control music playing i
 
 Supported music sites: YouTube Music, YouTube, Spotify Web, SoundCloud, Apple Music Web, Tidal and Amazon Music.
 
+Provider support is matrixed honestly in the repository: most transport/search integrations are implemented for the named providers, while Amazon Music is currently partial/experimental. Provider websites can change independently and may require compatibility updates.
+
 The extension reads the current song's title, artist, album, artwork and playback position, then sends that playback state to the Noctbeat app running on the same computer at 127.0.0.1. It can also perform play/pause, next and previous actions when the user asks Noctbeat to control playback.
 
 Noctbeat Bridge does not use an account, does not show ads and does not send browsing data to a remote server. Playback metadata stays on the user's computer.
