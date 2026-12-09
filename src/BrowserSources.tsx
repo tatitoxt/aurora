@@ -61,20 +61,31 @@ export default function BrowserSources({ compact = false }: { compact?: boolean 
           );
         })}
       </div>
-      {!compact && <p className="note">{t("sources.playlists")}</p>}
+      {!compact && <p className="sources__note">{t("sources.playlists")}</p>}
       <details className="sources__setup">
         <summary>{t("sources.setup")}</summary>
         <p>{t("fs.extHint")}</p>
         <p>{t("onb.chromiumHelp")}</p>
         <p>{t("onb.firefoxHelp")}</p>
-        {native ? (
-          <button className="pagehead__link" onClick={() => {
-            setError("");
-            void bridge.openExtensionFolder().catch((err) => setError(String(err)));
-          }}>{t("sources.folder")}</button>
-        ) : (
-          <a href="noctbeat-bridge.zip" download className="pagehead__link">{t("fs.extDownload")}</a>
-        )}
+        <div className="sources__browseractions">
+          {native ? (
+            <>
+              <button className="pagehead__link" title={t("onb.chromiumHelp")} onClick={() => {
+                setError("");
+                void bridge.openExtensionFolder("chromium").catch((err) => setError(String(err)));
+              }}>{t("onb.chromiumAction")}</button>
+              <button className="pagehead__link" title={t("onb.firefoxHelp")} onClick={() => {
+                setError("");
+                void bridge.openExtensionFolder("firefox").catch((err) => setError(String(err)));
+              }}>{t("onb.firefoxAction")}</button>
+            </>
+          ) : (
+            <>
+              <a href="noctbeat-bridge-chromium.zip" download className="pagehead__link" title={t("onb.chromiumHelp")}>{t("onb.chromiumAction")}</a>
+              <a href="noctbeat-bridge-firefox.zip" download className="pagehead__link" title={t("onb.firefoxHelp")}>{t("onb.firefoxAction")}</a>
+            </>
+          )}
+        </div>
       </details>
       {error && <p className="license-bad" role="alert">{error}</p>}
     </div>

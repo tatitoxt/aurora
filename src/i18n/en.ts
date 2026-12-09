@@ -5,7 +5,6 @@ const en = {
   "sources.demo": "Browser preview",
   "sources.open": "Open {name} in your browser",
   "sources.setup": "Set up the browser extension",
-  "sources.folder": "Open extension folder",
   "sources.playlists": "Open your playlists in a service above. The extension follows the playing song and lets Noctbeat control playback.",
   // nav
   "nav.browse": "Browse",
@@ -169,9 +168,6 @@ const en = {
   "fs.nothingPlaying": "Nothing playing",
   "fs.provider": "Music provider",
   "fs.extHint": "Browser bridge: install the extension to follow your music tabs",
-  "fs.extStep1": "1. chrome://extensions → Developer mode on",
-  "fs.extStep2": "2. Load unpacked → the extension/ folder inside the app",
-  "fs.extDownload": "Download the bridge extension (zip)",
   "fs.startMusic": "Start music",
   "lib.albums": "Albums",
   "lib.track": "track",
