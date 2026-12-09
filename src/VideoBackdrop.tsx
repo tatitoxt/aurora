@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { onPreviewVolume, previewVolumeNow } from "./bridge";
 
 /** Music-video backdrop for karaoke mode: plays the resolved stream muted and
@@ -95,6 +95,15 @@ function FileBackdrop({
  * until playback has been stable long enough for that chrome to disappear. */
 export const EMBED_OVERLAY_SETTLE_MS = 4200;
 
+/** Scale needed for a 16:9 embed to cover a container, accounting for the
+ * letterboxing inside the iframe itself. Wide containers already overflow
+ * horizontally, so they need no extra scale; portrait containers need much
+ * more than the old fixed 1.6 crop. */
+export function embedCoverScale(width: number, height: number) {
+  if (width <= 0 || height <= 0) return 1;
+  return Math.max(1, 16 / 9 / (width / height));
+}
+
 function EmbedBackdrop({
   url,
   posMs,
@@ -116,6 +125,7 @@ function EmbedBackdrop({
   const sync = useRef({ pos: 0, at: 0 });
   const unmuted = useRef(false);
   const [loaded, setLoaded] = useState(false);
+  const [coverScale, setCoverScale] = useState(1.6);
   // Hidden until YouTube has been playing long enough for its transient
   // transport feedback to disappear; non-playing states always show the
   // artwork fallback instead of the embed's play button or spinner.
@@ -129,6 +139,20 @@ function EmbedBackdrop({
       liveTimer.current = null;
     }
   };
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const update = () => {
+      const next = embedCoverScale(el.offsetWidth, el.offsetHeight);
+      setCoverScale((prev) => (Math.abs(prev - next) < 0.01 ? prev : next));
+    };
+    update();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     const origin = new URL(url).origin;
@@ -271,7 +295,13 @@ function EmbedBackdrop({
       allow="autoplay; encrypted-media; picture-in-picture"
       allowFullScreen={false}
       /* The iframe must not eat the stage's clicks (seek, covers, pill). */
-      style={{ pointerEvents: "none", border: "none", opacity: live ? 1 : 0, transition: "opacity .6s" }}
+      style={{
+        pointerEvents: "none",
+        border: "none",
+        opacity: live ? 1 : 0,
+        transition: "opacity .6s",
+        "--embed-cover-scale": coverScale.toFixed(3),
+      } as CSSProperties}
     />
   );
 }
