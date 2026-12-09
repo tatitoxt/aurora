@@ -47,7 +47,7 @@ const variants = [
 
 mkdirSync(outDir, { recursive: true });
 for (const variant of variants) {
-  writeZip(
+  await writeZip(
     join(outDir, variant.file),
     files.map((file) => ({
       path: file,
@@ -60,7 +60,11 @@ for (const variant of variants) {
   console.log(`pack-extension: dist/${variant.file} (${files.length} files)`);
 }
 
-function writeZip(out, entries) {
+async function writeZip(out, entries) {
+  // Valid DOS timestamps. A fixed date keeps release packages reproducible;
+  // zeroed fields otherwise surface as the invalid date "1980-00-00".
+  const dosTime = 0;
+  const dosDate = ((2026 - 1980) << 9) | (1 << 5) | 1;
   const chunks = [];
   const central = [];
   let offset = 0;
@@ -73,6 +77,8 @@ function writeZip(out, entries) {
     head.writeUInt16LE(20, 4);
     head.writeUInt16LE(0x0800, 6); // UTF-8 names
     head.writeUInt16LE(8, 8); // deflate
+    head.writeUInt16LE(dosTime, 10);
+    head.writeUInt16LE(dosDate, 12);
     head.writeUInt32LE(crc, 14);
     const deflated = deflateRawSync(data);
     head.writeUInt32LE(deflated.length, 18);
@@ -92,6 +98,8 @@ function writeZip(out, entries) {
     h.writeUInt16LE(20, 6);
     h.writeUInt16LE(0x0800, 8);
     h.writeUInt16LE(8, 10);
+    h.writeUInt16LE(dosTime, 12);
+    h.writeUInt16LE(dosDate, 14);
     h.writeUInt32LE(e.crc, 16);
     h.writeUInt32LE(e.csize, 20);
     h.writeUInt32LE(e.usize, 24);
@@ -108,7 +116,12 @@ function writeZip(out, entries) {
   end.writeUInt32LE(cdSize, 12);
   end.writeUInt32LE(cdStart, 16);
 
-  createWriteStream(out).end(Buffer.concat([...chunks, ...cdChunks, end]));
+  await new Promise((resolve, reject) => {
+    const stream = createWriteStream(out);
+    stream.on("error", reject);
+    stream.on("finish", resolve);
+    stream.end(Buffer.concat([...chunks, ...cdChunks, end]));
+  });
 }
 
 function crc32(buf) {

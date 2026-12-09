@@ -33,6 +33,17 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
+      - name: Validate bridge extension packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          for z in dist/noctbeat-bridge.zip dist/noctbeat-bridge-chromium.zip dist/noctbeat-bridge-firefox.zip; do
+            unzip -t "$z" >/dev/null
+          done
+          sha256sum dist/noctbeat-bridge*.zip > /tmp/bridge-zip-sha.before
+          node scripts/pack-extension.mjs >/dev/null
+          sha256sum dist/noctbeat-bridge*.zip > /tmp/bridge-zip-sha.after
+          diff -u /tmp/bridge-zip-sha.before /tmp/bridge-zip-sha.after
       - run: pnpm test
 
   site:
