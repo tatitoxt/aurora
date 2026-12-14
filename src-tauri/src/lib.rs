@@ -1151,15 +1151,20 @@ struct PaletteOut {
 
 #[tauri::command]
 async fn get_palette(artwork_url: String) -> Result<PaletteOut, String> {
-    let bytes = fetch_artwork(&artwork_url)?;
-    let Palette { dominant, accents } = extract_palette_bytes(&bytes).map_err(|e| e.to_string())?;
-    Ok(PaletteOut {
-        dominant: noctbeat_core::palette::to_hex(dominant),
-        accents: accents
-            .iter()
-            .map(|c| noctbeat_core::palette::to_hex(*c))
-            .collect(),
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = fetch_artwork(&artwork_url)?;
+        let Palette { dominant, accents } =
+            extract_palette_bytes(&bytes).map_err(|e| e.to_string())?;
+        Ok(PaletteOut {
+            dominant: noctbeat_core::palette::to_hex(dominant),
+            accents: accents
+                .iter()
+                .map(|c| noctbeat_core::palette::to_hex(*c))
+                .collect(),
+        })
     })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn fetch_artwork(url: &str) -> Result<Vec<u8>, String> {
@@ -1191,7 +1196,7 @@ fn fetch_artwork(url: &str) -> Result<Vec<u8>, String> {
 
 #[tauri::command]
 async fn get_lyrics(state: State<'_, AppState>) -> Result<Option<Vec<LrcLine>>, String> {
-    let np = get_now_playing(state.clone())?;
+    let np = poll_np(&state);
     let Some(track) = np.track else {
         return Ok(None);
     };
@@ -1203,12 +1208,18 @@ async fn get_lyrics(state: State<'_, AppState>) -> Result<Option<Vec<LrcLine>>, 
             }
         }
     }
-    let client = LrclibClient::new();
-    let lines = client
-        .fetch_cached(&track, &state.lyrics_cache)
-        .map_err(|e| e.to_string())?;
+    let disk_cache = state.lyrics_cache.clone();
+    let track_id = track.id.clone();
+    let lines = tauri::async_runtime::spawn_blocking(move || {
+        let client = LrclibClient::new();
+        client
+            .fetch_cached(&track, &disk_cache)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     let mut cache = state.lyrics.lock().map_err(|e| e.to_string())?;
-    *cache = lines.clone().map(|l| (track.id.clone(), l));
+    *cache = lines.clone().map(|l| (track_id, l));
     Ok(lines)
 }
 
@@ -2167,7 +2178,9 @@ async fn listen_join(
         }
         None => addr,
     };
-    let f = listen::Follower::join(&addr)?;
+    let f = tauri::async_runtime::spawn_blocking(move || listen::Follower::join(&addr))
+        .await
+        .map_err(|e| e.to_string())??;
     *state.listen_follower.lock().map_err(|e| e.to_string())? = Some(f);
     *state.listen_host.lock().map_err(|e| e.to_string())? = None;
     *state.listen_missing.lock().map_err(|e| e.to_string())? = None;
