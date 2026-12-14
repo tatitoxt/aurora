@@ -33,6 +33,15 @@ function formatListenCode(code: string) {
   return code.length > 4 ? `${code.slice(0, 4)}-${code.slice(4)}` : code;
 }
 
+/** Remove bearer material before a support snapshot leaves the machine. */
+function redactSessionSecrets(text: string | null) {
+  if (!text) return null;
+  return text
+    .replace(/https?:\/\/\S+/gi, "<redacted-url>")
+    .replace(/\b[A-Z2-9]{4}-?[A-Z2-9]{4}\b/g, "<redacted-code>")
+    .replace(/\b[a-f0-9]{16}\b/gi, "<redacted-token>");
+}
+
 async function copyText(text: string) {
   try {
     await navigator.clipboard.writeText(text);
@@ -194,7 +203,7 @@ export default function Settings() {
             hosting: lst?.hosting ?? false,
             following: Boolean(lst?.following),
             peers: lst?.peers ?? 0,
-            lastError: lst?.lastError ?? null,
+            lastError: redactSessionSecrets(lst?.lastError ?? null),
           },
         };
         const ok = await copyText(JSON.stringify(diagnostics, null, 2));
