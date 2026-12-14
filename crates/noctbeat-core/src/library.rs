@@ -133,6 +133,73 @@ pub fn scan(dir: &Path) -> Vec<QueueItem> {
         .collect()
 }
 
+struct CachedTrack {
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+    track: Track,
+}
+
+/// Metadata-aware tag cache. Walking the library is cheap compared with
+/// probing/decoding every audio file; unchanged files reuse their tags while
+/// edits invalidate through length + mtime, so repeated artist/album/radio
+/// scans stay correct without paying the full scan cost again.
+#[derive(Default)]
+pub struct TagCache {
+    entries: std::collections::HashMap<PathBuf, CachedTrack>,
+    reads: usize,
+}
+
+impl TagCache {
+    /// Tags for one file, re-probing only when its file metadata changed.
+    pub fn track(&mut self, path: &Path) -> Track {
+        let meta = std::fs::metadata(path).ok();
+        let len = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+        let modified = meta.as_ref().and_then(|m| m.modified().ok());
+        if let Some(cached) = self.entries.get(path) {
+            let art_missing = !cached.track.artwork_url.is_empty()
+                && !cached.track.artwork_url.contains("://")
+                && !Path::new(&cached.track.artwork_url).is_file();
+            if cached.len == len && cached.modified == modified && !art_missing {
+                return cached.track.clone();
+            }
+        }
+        let track = tag_track(path);
+        self.reads += 1;
+        if meta.is_some() {
+            self.entries.insert(
+                path.to_path_buf(),
+                CachedTrack {
+                    len,
+                    modified,
+                    track: track.clone(),
+                },
+            );
+        }
+        track
+    }
+
+    /// Full scan using cached tags for unchanged files. Entries for files
+    /// deleted below this scan root are pruned; tagged files outside the
+    /// library (playlists, drag-and-drop) stay cached.
+    pub fn scan(&mut self, dir: &Path) -> Vec<QueueItem> {
+        let paths = scan_paths(dir);
+        let mut seen = std::collections::HashSet::new();
+        let out = paths
+            .into_iter()
+            .map(|p| {
+                seen.insert(p.clone());
+                QueueItem {
+                    track: self.track(&p),
+                    path: p.display().to_string(),
+                }
+            })
+            .collect();
+        self.entries
+            .retain(|p, _| seen.contains(p) || !p.starts_with(dir));
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -181,6 +248,35 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].track.title, "Track One");
         assert!(!items[0].path.is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn tag_cache_reuses_unchanged_files_and_invalidates_changes() {
+        let root = std::env::temp_dir().join(format!("noctbeat-tag-cache-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let file = root.join("cache-me.mp3");
+        std::fs::write(&file, b"fake").unwrap();
+        let mut cache = TagCache::default();
+
+        assert_eq!(cache.scan(&root).len(), 1);
+        assert_eq!(cache.reads, 1);
+        assert_eq!(cache.scan(&root).len(), 1);
+        assert_eq!(cache.reads, 1);
+
+        use std::io::Write;
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&file)
+            .unwrap()
+            .write_all(b"more")
+            .unwrap();
+        assert_eq!(cache.scan(&root).len(), 1);
+        assert_eq!(cache.reads, 2);
+
+        std::fs::remove_file(&file).unwrap();
+        assert!(cache.scan(&root).is_empty());
+        assert!(cache.entries.is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
 }
