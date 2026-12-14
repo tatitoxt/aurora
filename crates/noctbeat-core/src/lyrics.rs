@@ -193,6 +193,7 @@ fn cache_key(id: &str) -> String {
 }
 
 /// Directory-based cache: one .lrc file per track, TTL-checked.
+#[derive(Clone)]
 pub struct LyricsCache {
     dir: PathBuf,
     ttl: Duration,
