@@ -23,4 +23,11 @@ describe("locale dictionaries", () => {
       "Play “Dance (A$$)”",
     );
   });
+
+  it("resolves regional and legacy locale tags to base translations", () => {
+    expect(t("es_ES", "pal.playPause")).toBe("Reproducir / Pausar");
+    expect(t("es-ES", "pal.playPause")).toBe("Reproducir / Pausar");
+    expect(t("pt-BR", "pal.playPause")).toBe("Reproduzir / Pausar");
+    expect(t("!!", "pal.playPause")).toBe("Play / Pause");
+  });
 });

@@ -68,23 +68,23 @@ export default function Albums() {
       <div className="art__hero">
         <div className="art__heroScrim" />
         <Link to="/library" className="art__back">
-          ← Library
+          ← {t("nav.library")}
         </Link>
         <div className="art__heroBody">
           <h1 className="art__name">{t("lib.albums")}</h1>
           <span className="art__meta">
-            {stats.albums} {stats.albums === 1 ? "album" : "albums"} · {stats.tracks}{" "}
-            {stats.tracks === 1 ? "track" : "tracks"}
+            {stats.albums} {stats.albums === 1 ? t("lib.album") : t("lib.albumsLower")} · {stats.tracks}{" "}
+            {stats.tracks === 1 ? t("lib.track") : t("lib.tracks")}
           </span>
         </div>
       </div>
 
       <div className="art__scroll">
-        {loading && <span className="art__meta">Scanning library…</span>}
+        {loading && <span className="art__meta">{t("lib.scanning")}</span>}
         {error && <span className="art__meta">{error}</span>}
         {!loading && !error && groups.length === 0 && (
           <span className="art__meta">
-            No local music yet — pick a folder in Settings → Music folder.
+            {t("lib.emptyMusic")}
           </span>
         )}
         <div className="art__albums">
@@ -99,10 +99,10 @@ export default function Albums() {
               ) : (
                 <span className="art__albumCover art__albumCover--ph" />
               )}
-              <span className="art__albumName">{g.name}</span>
+              <span className="art__albumName">{g.name === "Singles" ? t("lib.singles") : g.name}</span>
               <span className="art__albumSub">
-                {g.artist} · {g.items.length}{" "}
-                {g.items.length === 1 ? "track" : "tracks"}
+                {g.artist === "Unknown Artist" ? t("lib.unknownArtist") : g.artist} · {g.items.length}{" "}
+                {g.items.length === 1 ? t("lib.track") : t("lib.tracks")}
               </span>
             </Link>
           ))}

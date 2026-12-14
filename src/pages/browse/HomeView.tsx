@@ -260,7 +260,7 @@ export default function HomeView({
               <Play weight="fill" />
             </button>
             <span className="brw__cardt">{p.name}</span>
-            <span className="brw__cards">playlist</span>
+            <span className="brw__cards">{t("lib.playlistLower")}</span>
           </button>
         ))}
       </div>

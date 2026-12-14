@@ -5,6 +5,34 @@ export function formatTime(ms: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
+/** Canonical BCP-47 locale for Intl, accepting legacy underscore tags and
+ * falling back to English instead of throwing on imported settings. */
+export function canonicalLocale(lang: string): string {
+  try {
+    return Intl.getCanonicalLocales(lang.replace(/_/g, "-"))[0] ?? "en";
+  } catch {
+    return "en";
+  }
+}
+
+/** Compact localized duration for stats surfaces ("5 min", "2 h 5 min"). */
+export function formatDuration(ms: number, lang: string): string {
+  const locale = canonicalLocale(lang);
+  const unit = (value: number, name: "second" | "minute" | "hour") =>
+    new Intl.NumberFormat(locale, {
+      style: "unit",
+      unit: name,
+      unitDisplay: "short",
+    }).format(value);
+  const s = Math.round(Math.max(0, ms) / 1000);
+  if (s < 60) return unit(s, "second");
+  const m = Math.floor(s / 60);
+  if (m < 60) return unit(m, "minute");
+  const h = Math.floor(m / 60);
+  const rest = m % 60;
+  return rest ? `${unit(h, "hour")} ${unit(rest, "minute")}` : unit(h, "hour");
+}
+
 /** Last line at or before pos; -1 before the first line. */
 export function activeLyricIndex(lines: LrcLine[], posMs: number): number {
   if (!lines.length || posMs < lines[0].atMs) return -1;

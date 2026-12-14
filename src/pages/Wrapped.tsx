@@ -1,22 +1,15 @@
-import { useT } from "../i18n";
+import { useI18n } from "../i18n";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { bridge, type Wrapped } from "../bridge";
 import { monthLabel, wrappedModel } from "../wrapped";
 import { ellipsize } from "../share";
-
-function fmtDur(ms: number): string {
-  const s = Math.round(ms / 1000);
-  if (s < 60) return `${s}s`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m} min`;
-  return `${Math.floor(m / 60)} h ${m % 60} min`;
-}
+import { formatDuration } from "../lib";
 
 /** Monthly recap poster: hero numbers plus top-5 tracks and artists for
  * the current calendar month. */
 export default function WrappedPage() {
-  const t = useT();
+  const { t, lang } = useI18n();
   const [wrapped, setWrapped] = useState<Wrapped | null>(null);
 
   useEffect(() => {
@@ -24,17 +17,18 @@ export default function WrappedPage() {
   }, []);
 
   if (!wrapped) return <div className="glass" />;
-  const m = wrappedModel(wrapped);
+  const m = wrappedModel(wrapped, lang);
+  const fmtDur = (ms: number) => formatDuration(ms, lang);
 
   return (
     <div className="glass">
       <div className="settings">
         <div className="pagehead" style={{ padding: "0 0 4px" }}>
           <div className="pagehead__top">
-            <span className="art__kicker">Recap</span>
+            <span className="art__kicker">{t("stats.recap")}</span>
             <span className="pagehead__links">
               <Link to="/stats" className="pagehead__link">
-                Stats
+                {t("stats.title")}
               </Link>
             </span>
           </div>
@@ -43,10 +37,7 @@ export default function WrappedPage() {
 
         {wrapped.plays === 0 ? (
           <div className="field">
-            <span>
-              Nothing heard in {monthLabel(wrapped.month)} · a track counts
-              after 30 s
-            </span>
+            <span>{t("wrapped.empty", { month: monthLabel(wrapped.month, lang) })}</span>
           </div>
         ) : (
           <>
@@ -60,34 +51,34 @@ export default function WrappedPage() {
             <div className="stat-cards">
               <div className="stat-card">
                 <em>{m.streak}</em>
-                <span>listening streak</span>
+                <span>{t("wrapped.streakLabel")}</span>
               </div>
               <div className="stat-card">
                 <em title={wrapped.topTracks[0]?.name}>
                   {ellipsize(m.topTrack.split(" · ")[0], 18)}
                 </em>
-                <span>top track</span>
+                <span>{t("wrapped.topTrack")}</span>
               </div>
               <div className="stat-card">
                 <em title={wrapped.topArtists[0]?.name}>
                   {ellipsize(m.topArtist, 18)}
                 </em>
-                <span>top artist</span>
+                <span>{t("wrapped.topArtist")}</span>
               </div>
             </div>
 
             <div className="panel">
               <span>{t("wrapped.topTracks")}</span>
               <div className="tops">
-                {wrapped.topTracks.map((t, i) => (
-                  <div className="tops__row" key={`${t.name}-${i}`}>
+                {wrapped.topTracks.map((track, i) => (
+                  <div className="tops__row" key={`${track.name}-${i}`}>
                     <em>{i + 1}</em>
                     <div className="tops__meta">
-                      <b>{t.name}</b>
-                      <span>{t.sub}</span>
+                      <b>{track.name}</b>
+                      <span>{track.sub}</span>
                     </div>
                     <span className="tops__n">
-                      {t.plays}× · {fmtDur(t.ms)}
+                      {track.plays}× · {fmtDur(track.ms)}
                     </span>
                   </div>
                 ))}
@@ -97,14 +88,14 @@ export default function WrappedPage() {
             <div className="panel">
               <span>{t("wrapped.topArtists")}</span>
               <div className="tops">
-                {wrapped.topArtists.map((a, i) => (
-                  <div className="tops__row" key={`${a.name}-${i}`}>
+                {wrapped.topArtists.map((artist, i) => (
+                  <div className="tops__row" key={`${artist.name}-${i}`}>
                     <em>{i + 1}</em>
                     <div className="tops__meta">
-                      <b>{a.name}</b>
+                      <b>{artist.name}</b>
                     </div>
                     <span className="tops__n">
-                      {a.plays}× · {fmtDur(a.ms)}
+                      {artist.plays}× · {fmtDur(artist.ms)}
                     </span>
                   </div>
                 ))}
@@ -113,7 +104,7 @@ export default function WrappedPage() {
 
             {wrapped.bestDay && (
               <div className="field">
-                <span>Best day: {m.bestDay}</span>
+                <span>{t("wrapped.bestDay", { day: m.bestDay })}</span>
               </div>
             )}
           </>
