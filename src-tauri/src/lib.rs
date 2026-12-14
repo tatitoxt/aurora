@@ -68,6 +68,9 @@ pub(crate) struct AppState {
     /// Concrete audio output, kept beside the trait object so the output
     /// device can be swapped live.
     pub(crate) rodio: Option<std::sync::Arc<audio::RodioOut>>,
+    /// Metadata-aware audio tag cache shared by library scans, playlist
+    /// imports, drag-and-drop and Listen with friends matching.
+    pub(crate) tag_cache: Mutex<noctbeat_core::library::TagCache>,
     /// Listening history, persisted to history.json beside settings.
     pub(crate) history: Mutex<History>,
     /// Linux MPRIS server (media keys / DE widgets), set up in `setup`.
@@ -114,6 +117,22 @@ where
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+pub(crate) fn scan_library_cached(state: &AppState, dir: &str) -> Vec<QueueItem> {
+    state
+        .tag_cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .scan(std::path::Path::new(dir))
+}
+
+pub(crate) fn tag_track_cached(state: &AppState, path: &std::path::Path) -> Track {
+    state
+        .tag_cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .track(path)
 }
 
 /// Accumulates wall-clock listening per track; on change/stop the stretch
@@ -837,18 +856,23 @@ async fn enqueue_files(app: tauri::AppHandle, paths: Vec<String>) -> Result<u32,
                 files.push(p);
             }
         }
+        // Probe tags before taking the player mutex: even with the tag cache,
+        // first-time decodes must not make transport commands wait behind a
+        // dropped folder.
+        let candidates: Vec<QueueItem> = files
+            .into_iter()
+            .map(|path| QueueItem {
+                track: tag_track_cached(state, &path),
+                path: path.to_string_lossy().into_owned(),
+            })
+            .collect();
         let mut added = 0u32;
         {
             let mut player = state.player.lock().map_err(|e| e.to_string())?;
-            for path in files {
-                let name = path.to_string_lossy().into_owned();
-                if player.queue().iter().any(|i| i.path == name) {
+            for item in candidates {
+                if player.queue().iter().any(|i| i.path == item.path) {
                     continue;
                 }
-                let item = QueueItem {
-                    track: noctbeat_core::library::tag_track(&path),
-                    path: name,
-                };
                 player.add(item);
                 added += 1;
             }
@@ -985,7 +1009,7 @@ async fn scan_library(
     let emit_app = app.clone();
     state_blocking(&app, move |state| {
         let dir = resolve_music_dir(state, dir)?;
-        let items = noctbeat_core::library::scan(std::path::Path::new(&dir));
+        let items = scan_library_cached(state, &dir);
         {
             let mut player = state.player.lock().map_err(|e| e.to_string())?;
             player.set_queue(items.clone());
@@ -1005,7 +1029,7 @@ async fn library_tracks(
 ) -> Result<Vec<QueueItem>, String> {
     state_blocking(&app, move |state| {
         let dir = resolve_music_dir(state, dir)?;
-        Ok(noctbeat_core::library::scan(std::path::Path::new(&dir)))
+        Ok(scan_library_cached(state, &dir))
     })
     .await
 }
@@ -2467,7 +2491,7 @@ fn apply_listen_sync(app: &tauri::AppHandle, state: &State<AppState>, local: &No
                         // enqueued so the follower's queue stays intact.
                         let item = resolve_music_dir(st, None)
                             .ok()
-                            .map(|d| noctbeat_core::library::scan(std::path::Path::new(&d)))
+                            .map(|d| scan_library_cached(st, &d))
                             .unwrap_or_default()
                             .into_iter()
                             .find(|it| {
@@ -2842,6 +2866,7 @@ pub fn run() {
             license_path: dir.join("license.json"),
             license_refreshing: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             license_ops: std::sync::Arc::new(Mutex::new(())),
+            tag_cache: Mutex::new(noctbeat_core::library::TagCache::default()),
             history: Mutex::new(History::load(&dir.join("history.json"))),
             history_path: dir.join("history.json"),
             session_path: dir.join("session.json"),
@@ -2969,7 +2994,7 @@ pub fn run() {
                     std::thread::spawn(move || {
                         let state = app.state::<AppState>();
                         if let Ok(dir) = resolve_music_dir(&state, None) {
-                            let items = noctbeat_core::library::scan(std::path::Path::new(&dir));
+                            let items = scan_library_cached(&state, &dir);
                             if !items.is_empty() {
                                 if let Ok(mut p) = state.player.lock() {
                                     if p.queue().is_empty() {

@@ -2,7 +2,7 @@
 //! .m3u/.m3u8 files in the music dir. Extracted from lib.rs — the
 //! commands stay registered in the same invoke_handler.
 
-use crate::{emit_queue, resolve_music_dir, state_blocking, AppState};
+use crate::{emit_queue, resolve_music_dir, state_blocking, tag_track_cached, AppState};
 use std::path::PathBuf;
 
 #[derive(serde::Serialize)]
@@ -30,39 +30,46 @@ pub(crate) async fn import_playlist(
             remote: 0,
             missing: 0,
         };
+        // Probe tags before taking the player mutex. First-time decoding can
+        // be slow even though repeat imports hit the cache, and transport must
+        // not wait behind playlist metadata work.
+        let mut items = Vec::new();
+        for entry in entries {
+            match entry {
+                noctbeat_core::playlists::PlaylistEntry::File {
+                    path,
+                    title,
+                    artist,
+                    duration_ms,
+                } => {
+                    if !path.is_file() {
+                        res.missing += 1;
+                        continue;
+                    }
+                    let name = path.to_string_lossy().into_owned();
+                    // Tag probing fills duration/artist/album the playlist lacks,
+                    // so imported tracks stay seekable.
+                    let mut track = tag_track_cached(state, &path);
+                    track.id = name.clone();
+                    if let Some(t) = title {
+                        track.title = t;
+                    }
+                    if let Some(a) = artist {
+                        track.artist = a;
+                    }
+                    if let Some(d) = duration_ms {
+                        track.duration_ms = d;
+                    }
+                    items.push(noctbeat_core::player::QueueItem { track, path: name });
+                }
+                noctbeat_core::playlists::PlaylistEntry::Remote(_) => res.remote += 1,
+            }
+        }
+        res.imported = items.len() as u32;
         {
             let mut player = state.player.lock().map_err(|e| e.to_string())?;
-            for entry in entries {
-                match entry {
-                    noctbeat_core::playlists::PlaylistEntry::File {
-                        path,
-                        title,
-                        artist,
-                        duration_ms,
-                    } => {
-                        if !path.is_file() {
-                            res.missing += 1;
-                            continue;
-                        }
-                        let name = path.to_string_lossy().into_owned();
-                        // Tag probing fills duration/artist/album the playlist lacks,
-                        // so imported tracks stay seekable.
-                        let mut track = noctbeat_core::library::tag_track(&path);
-                        track.id = name.clone();
-                        if let Some(t) = title {
-                            track.title = t;
-                        }
-                        if let Some(a) = artist {
-                            track.artist = a;
-                        }
-                        if let Some(d) = duration_ms {
-                            track.duration_ms = d;
-                        }
-                        player.add(noctbeat_core::player::QueueItem { track, path: name });
-                        res.imported += 1;
-                    }
-                    noctbeat_core::playlists::PlaylistEntry::Remote(_) => res.remote += 1,
-                }
+            for item in items {
+                player.add(item);
             }
         }
         emit_queue(&emit_app, state);
@@ -640,7 +647,7 @@ pub(crate) async fn playlist_add_tracks(
             if !abs.is_file() {
                 continue;
             }
-            let track = noctbeat_core::library::tag_track(&abs);
+            let track = tag_track_cached(state, &abs);
             entries.push(noctbeat_core::playlists::PlaylistEntry::File {
                 path: abs,
                 title: (!track.title.is_empty()).then_some(track.title),
