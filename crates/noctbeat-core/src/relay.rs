@@ -188,6 +188,12 @@ impl Relay {
             while a.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((stream, peer)) => {
+                        // Accepted sockets inherit nonblocking mode on some
+                        // platforms. Worker reads depend on blocking reads plus
+                        // absolute deadlines, so normalize the mode explicitly.
+                        if stream.set_nonblocking(false).is_err() {
+                            continue;
+                        }
                         if act.load(Ordering::Relaxed) >= MAX_CONNECTIONS {
                             let mut stream = stream;
                             let _ = reply(&mut stream, 429, b"{}");
