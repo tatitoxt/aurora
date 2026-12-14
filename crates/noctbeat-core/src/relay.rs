@@ -172,11 +172,13 @@ fn serve(
             Ok(0) | Err(_) => return,
             Ok(n) => {
                 buf.extend_from_slice(&chunk[..n]);
-                if buf.len() > MAX_HEAD {
-                    return;
-                }
+                // Body bytes can share the read that completes the headers;
+                // the cap applies only while the header block is incomplete.
                 if let Some(end) = find(&buf, b"\r\n\r\n") {
                     break end;
+                }
+                if buf.len() > MAX_HEAD {
+                    return;
                 }
             }
         }
@@ -443,6 +445,28 @@ mod tests {
             .unwrap();
         std::thread::sleep(Duration::from_millis(100));
         stream.write_all(b"}").unwrap();
+        let mut out = String::new();
+        stream.read_to_string(&mut out).unwrap();
+        assert!(out.starts_with("HTTP/1.1 200 OK"), "{out}");
+    }
+
+    #[test]
+    fn body_bytes_do_not_count_against_incomplete_header_cap() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let relay = Relay::on(listener).unwrap();
+        let body_len = MAX_HEAD + 1024;
+        let head = format!(
+            "POST /header-cap HTTP/1.1\r\nHost: relay\r\nContent-Length: {body_len}\r\nConnection: close\r\n\r\n"
+        );
+        let mut stream = TcpStream::connect(&relay.addr).unwrap();
+        stream
+            .write_all(&head.as_bytes()[..head.len() - 1])
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        stream
+            .write_all(&head.as_bytes()[head.len() - 1..])
+            .unwrap();
+        stream.write_all(&vec![b'x'; body_len]).unwrap();
         let mut out = String::new();
         stream.read_to_string(&mut out).unwrap();
         assert!(out.starts_with("HTTP/1.1 200 OK"), "{out}");
