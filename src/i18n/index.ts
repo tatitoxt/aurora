@@ -29,10 +29,18 @@ export const LANG_NAMES: Record<Lang, string> = {
 
 const dicts: Record<string, Record<string, string>> = LOCALES;
 
+function translationLocale(lang: string | null | undefined): string {
+  const normalized = (lang ?? "en").replace(/_/g, "-").toLowerCase();
+  if (dicts[normalized]) return normalized;
+  const base = normalized.split("-")[0];
+  return dicts[base] ? base : "en";
+}
+
 /** Look up a message; falls back to English, then to the key itself.
+ * Regional tags resolve to their base locale (`es_ES`/`es-ES` → `es`).
  * `{name}` placeholders are filled from `vars`. */
 export function t(lang: string | null | undefined, key: MsgKey, vars?: Record<string, string | number>): string {
-  let s = dicts[lang ?? "en"]?.[key] ?? en[key];
+  let s = dicts[translationLocale(lang)]?.[key] ?? en[key];
   if (vars) for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, () => String(v));
   return s;
 }
