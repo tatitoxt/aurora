@@ -1081,26 +1081,37 @@ fn defer_settings_save(state: &AppState) {
 /// The in-memory settings and emitted state update immediately; only the disk
 /// write is deferred, so dragging an EQ band cannot turn into dozens of saves.
 fn write_deferred_settings(state: &AppState, force: bool) {
-    let save = {
-        let Ok(mut pending) = state.settings_save_pending.lock() else {
+    let at = {
+        let Ok(pending) = state.settings_save_pending.lock() else {
             return;
         };
         match *pending {
-            Some(at) if force || at.elapsed() > std::time::Duration::from_millis(300) => {
-                *pending = None;
-                true
+            Some(at) if force || at.elapsed() > std::time::Duration::from_millis(300) => at,
+            _ => return,
+        }
+    };
+    let saved = if let Ok(s) = state.settings.lock() {
+        match s.save(&state.settings_path) {
+            Ok(()) => true,
+            Err(error) => {
+                eprintln!("deferred settings save failed: {error}");
+                false
             }
-            _ => false,
         }
+    } else {
+        false
     };
-    if !save {
-        return;
+    if let Ok(mut pending) = state.settings_save_pending.lock() {
+        if *pending == Some(at) {
+            /* A failed write must stay pending so the exit flush can retry it;
+            spacing the timestamp avoids a disk-error retry every poller tick. */
+            *pending = if saved {
+                None
+            } else {
+                Some(std::time::Instant::now())
+            };
+        }
     }
-    if let Ok(s) = state.settings.lock() {
-        if let Err(error) = s.save(&state.settings_path) {
-            eprintln!("deferred settings save failed: {error}");
-        }
-    };
 }
 
 fn flush_deferred_settings_save(app: &tauri::AppHandle) {
