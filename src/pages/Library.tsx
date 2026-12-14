@@ -64,6 +64,27 @@ function LibThumb({ url, icon }: { url?: string; icon?: React.ReactNode }) {
 /** Provider tabs tried, in order, to replay a liked song. */
 const TAB_ORDER = ["spotify", "youtube", "soundcloud", "apple", "tidal", "amazon"];
 
+const UNDO_PLAYLIST_MS = 8000;
+
+type UndoPlaylist = {
+  path: string;
+  name: string;
+  expiresAtMs: number;
+};
+
+/* Undo survives closing/reopening the embedded Library panel within its
+   short lifetime; it is intentionally module-local because the backend
+   backup is also an in-memory, app-session safety net rather than a
+   persistent trash bin. */
+let pendingUndoPlaylist: UndoPlaylist | null = null;
+
+function livePendingUndo(): UndoPlaylist | null {
+  if (pendingUndoPlaylist && pendingUndoPlaylist.expiresAtMs <= Date.now()) {
+    pendingUndoPlaylist = null;
+  }
+  return pendingUndoPlaylist;
+}
+
 export default function Library({ embedded = false }: { embedded?: boolean }) {
   const t = useT();
   const [queue, setQueue] = useState<QueueState>({ items: [], currentIndex: null });
@@ -81,10 +102,13 @@ export default function Library({ embedded = false }: { embedded?: boolean }) {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [editingPl, setEditingPl] = useState<string | null>(null);
   const [plTracks, setPlTracks] = useState<PlaylistTrack[]>([]);
-  const [undoPlaylist, setUndoPlaylist] = useState<{
-    path: string;
-    name: string;
-  } | null>(null);
+  const [undoPlaylist, setUndoPlaylist] = useState<UndoPlaylist | null>(() =>
+    livePendingUndo(),
+  );
+  const setUndo = (next: UndoPlaylist | null) => {
+    pendingUndoPlaylist = next;
+    setUndoPlaylist(next);
+  };
 
   const refresh = () => bridge.getQueue().then(setQueue).catch(() => {});
   const refreshPlaylists = () =>
@@ -121,7 +145,12 @@ export default function Library({ embedded = false }: { embedded?: boolean }) {
 
   useEffect(() => {
     if (!undoPlaylist) return;
-    const timer = window.setTimeout(() => setUndoPlaylist(null), 8000);
+    const remainingMs = undoPlaylist.expiresAtMs - Date.now();
+    if (remainingMs <= 0) {
+      setUndo(null);
+      return;
+    }
+    const timer = window.setTimeout(() => setUndo(null), remainingMs);
     return () => window.clearTimeout(timer);
   }, [undoPlaylist]);
 
@@ -246,13 +275,17 @@ export default function Library({ embedded = false }: { embedded?: boolean }) {
 
   const deletePlaylist = (p: PlaylistFile) => {
     setError("");
-    setUndoPlaylist(null);
+    setUndo(null);
     void bridge
       .playlistBackup(p.path)
       .then(() => bridge.deletePlaylist(p.path))
       .then(() => {
         if (editingPl === p.path) setEditingPl(null);
-        setUndoPlaylist({ path: p.path, name: p.name });
+        setUndo({
+          path: p.path,
+          name: p.name,
+          expiresAtMs: Date.now() + UNDO_PLAYLIST_MS,
+        });
         refreshPlaylists();
       })
       .catch((e) => setError(String(e)));
@@ -261,7 +294,7 @@ export default function Library({ embedded = false }: { embedded?: boolean }) {
   const restoreDeletedPlaylist = () => {
     const target = undoPlaylist;
     if (!target) return;
-    setUndoPlaylist(null);
+    setUndo(null);
     void bridge
       .playlistRestoreBackup(target.path, true)
       .then(refreshPlaylists)

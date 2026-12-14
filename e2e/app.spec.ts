@@ -233,6 +233,15 @@ test.describe("Noctbeat stage", () => {
     await expect(row).toHaveCount(0);
     await expect(page.locator(".note__undo")).toHaveText("Undo");
 
+    // Closing the Library surface must not discard the short-lived Undo.
+    await page.locator(".pagehead__link", { hasText: "Back" }).click();
+    await expect(page.locator(".libtabs")).toHaveCount(0);
+    await page.evaluate(() => {
+      window.location.hash = "/library";
+    });
+    await page.locator(".libtabs button").nth(2).click();
+    await expect(page.locator(".note__undo")).toHaveText("Undo");
+
     await page.locator(".note__undo").click();
     await expect(row).toHaveCount(1);
   });
