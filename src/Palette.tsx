@@ -214,6 +214,9 @@ export default function Palette() {
   };
 
   const onKey = (e: React.KeyboardEvent) => {
+    // IME candidate selection uses the same Enter/arrow/Escape keys. Those
+    // keydowns belong to the input method, never to palette navigation.
+    if (e.nativeEvent.isComposing) return;
     if (e.key === "Escape") close();
     else if (e.key === "ArrowDown") {
       e.preventDefault();
