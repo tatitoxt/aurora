@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bridge, DEFAULT_SETTINGS } from "../bridge";
+import { bridge } from "../bridge";
 import { activeLyricIndex, beatPulse, formatTime } from "../lib";
 
 describe("formatTime", () => {
@@ -59,8 +59,7 @@ describe("browser mock bridge", () => {
   });
 
   it("persists settings in-session", async () => {
-    const s = { ...DEFAULT_SETTINGS, crossfadeMs: 4000 };
-    await bridge.updateSettings(s);
+    await bridge.patchSettings({ crossfadeMs: 4000 });
     expect((await bridge.getSettings()).crossfadeMs).toBe(4000);
   });
 

@@ -24,6 +24,7 @@ import {
   type ListenStatus,
   type NowPlaying,
   type Settings,
+  type SettingsPatch,
 } from "../bridge";
 import BrowserSources from "../BrowserSources";
 import { setLicenseState, usePremiumStatus } from "../premium";
@@ -74,6 +75,16 @@ async function copyText(text: string) {
       return false;
     }
   }
+}
+
+/** Whether an emitted full settings object contains every value from one
+ * queued patch. Comparing only patched keys keeps machine-owned fields from
+ * breaking echo detection when they change independently. */
+function matchesSettingsPatch(patch: SettingsPatch, inc: Settings): boolean {
+  return Object.entries(patch).every(([key, value]) => {
+    const settingKey = key as keyof Settings;
+    return JSON.stringify(inc[settingKey]) === JSON.stringify(value);
+  });
 }
 
 export default function Settings() {
@@ -253,33 +264,55 @@ export default function Settings() {
   }, []);
 
   // Other surfaces (palette, tray, HUD pin) also save settings — keep the
-  // form's copy current or the next save would silently undo them. Each
-  // updateSettings echoes a `settings` event back, so echoes of our own
+  // form's copy current so controls reflect the latest values. Each
+  // patch echoes a `settings` event back, so echoes of our own
   // saves are skipped: an older save's echo arriving mid-typing would
   // revert newer characters.
-  const ownSaves = useRef<Settings[]>([]);
+  const ownPatches = useRef<SettingsPatch[]>([]);
   useEffect(
     () =>
       subscribe<Settings>("settings", (inc) => {
-        const i = ownSaves.current.findIndex(
-          (o) => JSON.stringify(o) === JSON.stringify(inc),
-        );
+        const i = ownPatches.current.findIndex((p) => matchesSettingsPatch(p, inc));
         if (i >= 0) {
-          ownSaves.current.splice(i, 1);
-          return;
+          /* Writes are ordered. A match for patch N means every earlier patch
+             was either written before it or coalesced into this same echo;
+             later patches whose values are already visible in the echo were
+             coalesced into it too. */
+          ownPatches.current.splice(0, i + 1);
+          while (
+            ownPatches.current.length > 0 &&
+            matchesSettingsPatch(ownPatches.current[0], inc)
+          ) {
+            ownPatches.current.shift();
+          }
         }
-        setS(inc);
+        /* Apply external changes from the echo, but keep keys with an older
+           in-flight patch at their local value so a stale echo cannot move
+           the user's cursor/text backwards before the newer echo arrives. */
+        setS((current) => {
+          if (ownPatches.current.length === 0) return inc;
+          const next = { ...inc };
+          const out = next as unknown as Record<string, unknown>;
+          const local = current as unknown as Record<string, unknown>;
+          for (const pending of ownPatches.current) {
+            for (const key of Object.keys(pending)) out[key] = local[key];
+          }
+          return next;
+        });
       }),
     [],
   );
 
-  const save = (next: Settings) => {
+  const patch = (p: SettingsPatch) => {
+    const next = { ...s, ...p };
     setS(next);
-    ownSaves.current.push(next);
-    if (ownSaves.current.length > 20) ownSaves.current.shift();
-    void bridge.updateSettings(next);
+    ownPatches.current.push(p);
+    if (ownPatches.current.length > 20) ownPatches.current.shift();
+    void bridge.patchSettings(p).catch(() => {
+      const i = ownPatches.current.indexOf(p);
+      if (i >= 0) ownPatches.current.splice(i, 1);
+    });
   };
-  const patch = (p: Partial<Settings>) => save({ ...s, ...p });
 
   if (!loaded) return <div className="glass" />;
 

@@ -766,9 +766,7 @@ export default function Stage() {
           className="fs__icon"
           aria-label={t("nav.hud")}
           title={t("nav.hud")}
-          onClick={() =>
-            void bridge.updateSettings({ ...settings, hudEnabled: true })
-          }
+          onClick={() => void bridge.patchSettings({ hudEnabled: true })}
         >
           <PictureInPicture size={15} />
         </button>

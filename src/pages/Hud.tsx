@@ -177,10 +177,7 @@ function HudSurface() {
 
   // Closing the HUD hands the screen back to the player window (the Rust
   // side shows it again — the two surfaces never coexist).
-  const close = () =>
-    void bridge
-      .getSettings()
-      .then((fresh) => bridge.updateSettings({ ...fresh, hudEnabled: false }));
+  const close = () => void bridge.patchSettings({ hudEnabled: false });
 
   const swapMedia = () => {
     const next = mediaMode === "art" ? "video" : "art";

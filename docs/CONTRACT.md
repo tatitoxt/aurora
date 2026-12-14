@@ -156,7 +156,7 @@ All via `invoke`, camelCase names:
 | `getPalette`           | `{ artworkUrl: string }`               | `Palette`-shaped hex strings  |
 | `getLyrics`            | —                                      | `LrcLine[] \| null`           |
 | `getSettings`          | —                                      | `Settings`                    |
-| `updateSettings`       | `{ settings: Settings }`               | `null`                        |
+| `patchSettings`        | `{ patch: SettingsPatch }`              | `null`                        |
 | `getLicenseState`      | —                                      | `LicenseState`                |
 | `activateLicense`      | `{ key: string }`                      | `LicenseState`                |
 | `getEnergy`            | —                                      | `EnergyUpdate`                |
