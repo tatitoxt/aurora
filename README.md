@@ -1,47 +1,48 @@
 # Noctbeat
 
-A floating, always-on-top glass HUD with your queue and transport — synced lyrics, a fullscreen stage with nine looks and a native Tauri core. Local files plus whatever plays in your browser, via a tiny extension. Open core: the engine (`crates/noctbeat-core`) is MIT-licensed; signed, licensed builds are the commercial product.
+A light desktop music player and visual stage: browse and play your local library, follow music already playing in your browser, sync lyrics, and turn the track into an immersive fullscreen experience. Open core: the engine (`crates/noctbeat-core`) is MIT-licensed; signed, licensed builds are the commercial product.
 
 **Stack:** Tauri 2 · Rust core · React 18 + TypeScript + Vite · static landing in `site/`.
 
 ## Features
 
-- **Floating HUD** — transparent, always-on-top glass panel: now-playing + queue list and a big now-playing focus view, draggable, resizable and pinnable above every window.
-- **Now Playing** — browser-extension bridge (any tab of YouTube Music, Spotify, SoundCloud, Apple Music, Tidal, Amazon Music) with fallback to MPRIS (Linux), `osascript` Spotify/Music (macOS), SMTC (Windows).
-- **Palette extraction** — deterministic k-means over artwork, in Rust.
-- **Beat energy** — onset detection in `noctbeat-core`; demo mode synthesizes a 120 BPM grid.
-- **Glass mini player** — artwork, transport, progress, and LRCLIB-synced lyrics with a local cache.
-- **Fullscreen stage** — nine selectable looks (albums, arc, pearl, studio, spotlight, vision, dial, tile, showcase) with a giant clock, editable queue, cover carousel and a glass transport pill (shuffle, repeat, volume, sleep, settings).
-- **Karaoke mode** — full-screen synced lyrics over the sharp music video, plus a floating desk-lyrics overlay window.
-- **Library views** — artist pages (hero + popular + albums), an albums grid and detail pages, and a persistent Liked list driven by the heart on every surface.
-- **Queue + playlists** — shuffle, repeat (off/all/one), reorder and remove mid-play, save as .m3u8, import .m3u/.pls/.xspf (files or URLs), rename and delete, drag & drop of files and folders.
-- **Listen Along** — host a LAN or web session and friends join with a short code; followers mirror track, position and play/pause when the song exists in their queue or local library. No accounts.
-- **Remote tracks** — YouTube/SoundCloud results enqueue as lazy `remote:` items that download only when they play; playback stays a one-click experience without wiping the queue.
-- **Desktop integration** — global media keys (Windows/macOS), MPRIS2 server (Linux), tray transport controls with a live cover icon, now-playing notifications, resume-on-launch.
-- **Settings** — thickness, glow, brightness, artwork/custom color, per-display toggles, battery-saver, hide-in-fullscreen. Persisted to the OS config dir.
-- **Licensing** — Lemon Squeezy activate/deactivate with `instance_id`, a 72 h offline grace; no keys in the repo.
-- **Themes + EQ** — Noct/Ember/Glacier/Mono presets plus custom accent colors, applied live; a 5-band biquad EQ with presets and an output-device picker.
-- **Library + local playback** — scans a music folder (mp3/flac/ogg/m4a/aac/wav), queues and plays through an in-app rodio engine with seek and volume.
-- **Listening stats** — play history, top tracks/artists, a daily activity strip and a monthly Wrapped page; stored locally.
-- **Search** — Spotify-style catalog search (top result, artists, songs); the pick plays in the user's own provider tab through the Noctbeat Bridge extension. No stream extraction.
+- **Browse** — Spotify-style Home and Search with local history, top tracks/artists, artist pages, album pages, category shelves and catalog search powered by Apple's public metadata API.
+- **Local playback** — scans mp3/flac/ogg/m4a/aac/wav, queues files and plays them through the in-app rodio engine with seek, volume, speed, shuffle, repeat and crossfade.
+- **Noctbeat Bridge** — a small browser extension reports what is playing in the user's own YouTube/YouTube Music, Spotify, SoundCloud, Apple Music, Tidal or Amazon Music tab, and sends transport controls back to that tab. No OAuth and no stream extraction.
+- **Premium visual surfaces** — fullscreen Stage with immersive synced lyrics and video backdrop, floating glass HUD, and a desktop lyrics overlay. Free users keep Browse, library, playlists and local playback.
+- **Lyrics** — LRCLIB lookup with a local cache, line and karaoke presentations, and multiple lyric animations.
+- **Playlists** — reorder and remove queue items, save as `.m3u8`, import `.m3u/.pls/.xspf`, rename/delete playlists and drag & drop local files or folders.
+- **Listen with friends** — host a LAN or web-relay session and share a short code; followers mirror track, position and play/pause when they have the song available. No accounts.
+- **Library + stats** — liked tracks, play history, top tracks/artists, recent plays and a monthly Wrapped page, all stored locally.
+- **Desktop integration** — global media keys where supported, MPRIS2 on Linux, tray transport controls with a live cover icon, notifications, resume-on-launch and consented auto-updates.
+- **Sound + personalization** — 5-band EQ presets, sound effects, output-device picker, crossfade, sleep timer, themes/accent colors and nine UI languages.
+- **Portability + support** — versioned settings backup/export-import and a privacy-redacted diagnostics copy. License keys, emails, file paths and session bearer material are not included in diagnostics.
 
 ## Content and third-party services
 
-Noctbeat is a player, library and visual experience. It does not host or own music, lyrics, artwork or videos. Catalog metadata and artwork come from public services such as Apple/iTunes Search, lyrics from LRCLIB, browser playback stays in the user's own provider tab, and the immersive video backdrop uses the exact YouTube/YouTube Music video when that provider supplies it or a public music-video preview asset exposed by Apple's catalog when available. All third-party content belongs to its respective rights holders and remains subject to the provider's terms.
+Noctbeat is a player, library and visual experience. It does not host or own music, lyrics, artwork or videos. Catalog metadata and artwork come from public services such as Apple/iTunes Search, lyrics from LRCLIB, browser playback stays in the user's own provider tab, and the immersive video backdrop uses the exact YouTube/YouTube Music video when that provider supplies it or a public music-video preview asset exposed by Apple's catalog when confidently matched. All third-party content belongs to its respective rights holders and remains subject to the provider's terms.
 
-The embedded-YouTube presentation is a documented platform risk, not a compliance claim; see [docs/PRODUCT-RISKS.md](docs/PRODUCT-RISKS.md).
+The embedded-YouTube presentation is a documented platform risk, not a compliance claim; see [docs/PRODUCT-RISKS.md](docs/PRODUCT-RISKS.md). Provider support is not uniform; see the honest compatibility matrix in [docs/PROVIDERS.md](docs/PROVIDERS.md).
 
 Commercial/legal pages live in `site/privacy.html`, `site/terms.html`, `site/refunds.html` and `site/support.html`.
 
 ## Browser extension
 
-Noctbeat can follow whatever plays in a browser tab — no OAuth, no app registration:
+For development, load `extension/` as an unpacked MV3 extension. Packaged browser-specific zips are produced by `pnpm build` in `dist/` and by release builds as `Noctbeat-Bridge-Chromium.zip` and `Noctbeat-Bridge-Firefox.zip`.
 
-1. Open `chrome://extensions` (or `edge://extensions`), enable **Developer mode**.
-2. **Load unpacked** → pick the `extension/` folder of this repo.
-3. Open music.youtube.com, open.spotify.com, soundcloud.com, music.apple.com, listen.tidal.com or music.amazon.* and press play.
+Chromium/Brave/Edge:
 
-The extension reports title, artist, artwork and position to the app on `127.0.0.1:17893` (loopback only). While a tab is fresh it's the Now Playing source; transport controls (play/pause/next/previous) are delivered back to that tab. Firefox/Safari are supported via the same MV3 manifest (temporary add-on in `about:debugging`).
+1. Unzip the Chromium package.
+2. Open `chrome://extensions` or `edge://extensions` and enable **Developer mode**.
+3. **Load unpacked** → choose the unpacked folder.
+
+Firefox:
+
+1. Unzip the Firefox package.
+2. Open `about:debugging` → **This Firefox** → **Load Temporary Add-on**.
+3. Choose the unpacked folder's `manifest.json`.
+
+The extension talks only to the app on `127.0.0.1:17893`. Browser stores require explicit user confirmation; fully silent extension installation is not possible.
 
 ## Run
 
@@ -50,20 +51,23 @@ pnpm install
 NOCTBEAT_DEMO=1 pnpm tauri dev      # demo source, no real player needed
 ```
 
-Without `NOCTBEAT_DEMO` it talks to the OS media APIs (see above).
+Without `NOCTBEAT_DEMO` it talks to the browser bridge and OS media APIs.
 
 ## Test
 
 ```bash
-cargo test --workspace             # 100+ unit tests, headless
-pnpm test                          # vitest (bridge + lyrics + pulse logic)
-pnpm test:site                     # Playwright landing tests (EN/ES)
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+pnpm test
+pnpm build
+pnpm test:site                     # Playwright landing + built-app tests; run pnpm build first
 xvfb-run node e2e/app.test.mjs     # tauri-driver smoke in demo mode
 ```
 
 ## Honest status
 
-Verified locally: all core unit tests, frontend build/tests, landing Playwright tests, `cargo check` of the Tauri shell on Linux. macOS (`osascript`) and Windows (SMTC) sources compile-gate on their OSes in CI — real-device validation pending. The visualizer spectrum comes from a PCM tap on the local playback path (a documented synthetic grid in demo mode); external-source capture is not wired yet. Selling builds requires signing + a Lemon Squeezy store; see `RELEASING.md`.
+The repository has CI coverage for Rust, frontend, static site, built-app Playwright flows and the Tauri shell. Real-device validation is still required for clean macOS/Windows/Linux installs, packaged extension installation, updater upgrades and each music provider with real browser profiles/accounts. Selling builds requires a real checkout/product configuration and OS signing decisions; see `RELEASING.md` for the current launch gates.
 
 ## Rename
 
