@@ -27,6 +27,11 @@ pub(crate) struct AppState {
     pub(crate) source: Mutex<Box<dyn NowPlayingSource>>,
     /// In-app player for local files; wins over `source` while active.
     pub(crate) player: Mutex<LocalPlayer>,
+    /// Latest scrub/volume request awaiting application. Scrubbing emits a
+    /// stream of commands; workers drain the newest target so an older
+    /// worker can never win merely by reaching the player lock last.
+    pub(crate) pending_seek: Mutex<Option<u64>>,
+    pub(crate) pending_volume: Mutex<Option<f32>>,
     /// Serializes playlist read-modify-write commands now that they run on
     /// parallel blocking workers instead of the main thread.
     pub(crate) playlist_ops: Mutex<()>,
@@ -597,15 +602,36 @@ async fn media_control(app: tauri::AppHandle, cmd: Control) -> Result<(), String
 
 #[tauri::command]
 async fn seek(app: tauri::AppHandle, position_ms: u64) -> Result<(), String> {
+    // Record the user's newest target before scheduling the worker. A stream
+    // of scrub events can otherwise complete out of order on the blocking pool.
+    if let Ok(mut pending) = app.state::<AppState>().pending_seek.lock() {
+        *pending = Some(position_ms);
+    }
     state_blocking(&app, move |state| {
         if !local_active(state) {
+            if let Ok(mut pending) = state.pending_seek.lock() {
+                if *pending == Some(position_ms) {
+                    *pending = None;
+                }
+            }
             return Err("seek is only supported for local playback".into());
         }
-        state
-            .player
-            .lock()
-            .map_err(|e| e.to_string())?
-            .seek(position_ms)
+        let mut player = state.player.lock().map_err(|e| e.to_string())?;
+        let target = state.pending_seek.lock().map(|p| *p).unwrap_or(None);
+        let Some(target) = target else {
+            // A worker that reached the lock earlier already applied this
+            // (or a newer) position.
+            return Ok(());
+        };
+        let out = player.seek(target);
+        if out.is_ok() {
+            if let Ok(mut pending) = state.pending_seek.lock() {
+                if *pending == Some(target) {
+                    *pending = None;
+                }
+            }
+        }
+        out
     })
     .await
 }
@@ -625,12 +651,21 @@ async fn set_speed(app: tauri::AppHandle, speed: f32) -> Result<(), String> {
 
 #[tauri::command]
 async fn set_volume(app: tauri::AppHandle, volume: f32) -> Result<(), String> {
+    if let Ok(mut pending) = app.state::<AppState>().pending_volume.lock() {
+        *pending = Some(volume);
+    }
     state_blocking(&app, move |state| {
-        state
-            .player
-            .lock()
-            .map_err(|e| e.to_string())?
-            .set_volume(volume);
+        let mut player = state.player.lock().map_err(|e| e.to_string())?;
+        let target = state.pending_volume.lock().map(|p| *p).unwrap_or(None);
+        let Some(target) = target else {
+            return Ok(());
+        };
+        player.set_volume(target);
+        if let Ok(mut pending) = state.pending_volume.lock() {
+            if (*pending).map(f32::to_bits) == Some(target.to_bits()) {
+                *pending = None;
+            }
+        }
         Ok(())
     })
     .await
@@ -2665,6 +2700,8 @@ pub fn run() {
         .manage(AppState {
             source: Mutex::new(source),
             player: Mutex::new(local_player),
+            pending_seek: Mutex::new(None),
+            pending_volume: Mutex::new(None),
             playlist_ops: Mutex::new(()),
             settings: settings_arc,
             playlist_backups: Mutex::new(std::collections::HashMap::new()),
