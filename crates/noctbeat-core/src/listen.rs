@@ -593,8 +593,12 @@ impl Follower {
         self.shared.lock().unwrap().host_name.clone()
     }
 
-    /// Names the host currently broadcast for recent listeners.
+    /// Names the host currently broadcast for recent listeners. Once the
+    /// session is lost they are historical residue, not a live roster.
     pub fn peer_names(&self) -> Vec<String> {
+        if self.connection() == ListenConnection::Lost {
+            return Vec::new();
+        }
         self.shared.lock().unwrap().peer_names.clone()
     }
 
@@ -1413,13 +1417,16 @@ mod tests {
                 host_name: None,
                 last_live: Some(Instant::now() - Duration::from_secs(age_secs)),
                 last_error: None,
-                peer_names: Vec::new(),
+                peer_names: vec!["Ana".to_string()],
             })),
             alive: Arc::new(AtomicBool::new(false)),
             addr: "test".into(),
         };
         assert_eq!(follower_at(1).connection(), ListenConnection::Connected);
+        assert_eq!(follower_at(1).peer_names(), vec!["Ana".to_string()]);
         assert_eq!(follower_at(5).connection(), ListenConnection::Reconnecting);
+        assert_eq!(follower_at(5).peer_names(), vec!["Ana".to_string()]);
         assert_eq!(follower_at(21).connection(), ListenConnection::Lost);
+        assert!(follower_at(21).peer_names().is_empty());
     }
 }
