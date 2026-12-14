@@ -1,5 +1,5 @@
 import type { Wrapped } from "./bridge";
-import { formatDuration } from "./lib";
+import { canonicalLocale, formatDuration } from "./lib";
 import { t as translate } from "./i18n";
 import { ellipsize } from "./share";
 
@@ -8,9 +8,11 @@ export function monthLabel(month: string, lang = "en"): string {
   const [y, m] = month.split("-").map(Number);
   if (!y || !m) return month;
   try {
-    return new Intl.DateTimeFormat(lang, { month: "long", year: "numeric" }).format(
-      new Date(Date.UTC(y, m - 1, 1)),
-    );
+    return new Intl.DateTimeFormat(canonicalLocale(lang), {
+      month: "long",
+      year: "numeric",
+      timeZone: "UTC",
+    }).format(new Date(Date.UTC(y, m - 1, 1)));
   } catch {
     return month;
   }

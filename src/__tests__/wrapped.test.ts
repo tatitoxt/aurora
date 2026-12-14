@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { monthLabel, wrappedModel } from "../wrapped";
 import type { Wrapped } from "../bridge";
 import { canonicalLocale, formatDuration } from "../lib";
@@ -22,6 +22,14 @@ describe("monthLabel", () => {
   });
   it("falls back on malformed input", () => {
     expect(monthLabel("nope")).toBe("nope");
+  });
+  it("keeps the UTC month in western time zones", () => {
+    vi.stubEnv("TZ", "America/Argentina/Buenos_Aires");
+    try {
+      expect(monthLabel("2026-01")).toBe("January 2026");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
   it("accepts underscore locales and falls back for invalid ones", () => {
     expect(canonicalLocale("es_ES")).toBe("es-ES");
