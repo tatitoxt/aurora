@@ -117,7 +117,7 @@ const ko: Record<keyof typeof en, string> = {
   "set.export": "내보내기",
   "set.import": "가져오기",
   "set.backup": "설정 백업",
-  "set.backupNote": "환경 설정을 내보내거나 복원합니다. 라이선스 키와 창 위치는 포함되지 않습니다.",
+  "set.backupNote": "환경 설정을 내보내거나 복원합니다. 라이선스 키, 오디오 출력, 창 위치는 포함되지 않습니다.",
   "set.backupDone": "설정 백업 완료",
   "set.backupFailed": "해당 설정 백업을 사용할 수 없습니다",
   "set.diagnostics": "진단",

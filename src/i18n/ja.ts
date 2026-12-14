@@ -117,7 +117,7 @@ const ja: Record<keyof typeof en, string> = {
   "set.export": "エクスポート",
   "set.import": "インポート",
   "set.backup": "設定のバックアップ",
-  "set.backupNote": "設定をエクスポートまたは復元します。ライセンスキーとウィンドウ位置は含まれません。",
+  "set.backupNote": "設定をエクスポートまたは復元します。ライセンスキー、音声出力、ウィンドウ位置は含まれません。",
   "set.backupDone": "設定のバックアップが完了しました",
   "set.backupFailed": "その設定バックアップを使用できませんでした",
   "set.diagnostics": "診断",

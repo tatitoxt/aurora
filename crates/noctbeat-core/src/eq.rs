@@ -36,13 +36,18 @@ impl EqState {
         }
     }
 
-    /// Set band gains in dB (clamped to ±18 dB).
+    /// Set band gains in dB (clamped to ±18 dB). Identical writes do not
+    /// bump the generation: rebuilding the biquads would clear their state
+    /// and can glitch playing audio for no audible change.
     pub fn set(&self, bands: &[f32]) {
+        let mut changed = false;
         for (i, g) in self.gains.iter().enumerate() {
             let db = bands.get(i).copied().unwrap_or(0.0).clamp(-18.0, 18.0);
-            g.store(db.to_bits(), Ordering::Relaxed);
+            changed |= g.swap(db.to_bits(), Ordering::Relaxed) != db.to_bits();
         }
-        self.generation.fetch_add(1, Ordering::Release);
+        if changed {
+            self.generation.fetch_add(1, Ordering::Release);
+        }
     }
 
     pub fn bands(&self) -> [f32; EQ_BANDS] {
@@ -224,6 +229,15 @@ mod tests {
         assert_eq!(b[1], 18.0);
         assert_eq!(b[2], -18.0);
         assert_eq!(b[4], 0.0); // missing -> flat
+    }
+
+    #[test]
+    fn identical_eq_write_does_not_bump_generation() {
+        let s = EqState::new();
+        s.set(&[6.0; EQ_BANDS]);
+        let gen = s.generation();
+        s.set(&[6.0; EQ_BANDS]);
+        assert_eq!(s.generation(), gen);
     }
 
     #[test]

@@ -56,7 +56,7 @@ const en = {
   "set.export": "Export",
   "set.import": "Import",
   "set.backup": "Settings backup",
-  "set.backupNote": "Export or restore preferences. License keys and window positions are not included.",
+  "set.backupNote": "Export or restore preferences. License keys, audio output and window positions are not included.",
   "set.backupDone": "Settings backup complete",
   "set.backupFailed": "Could not use that settings backup",
   "set.diagnostics": "Diagnostics",
