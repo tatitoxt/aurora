@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{IpAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -19,6 +19,10 @@ const ROOM_TTL: Duration = Duration::from_secs(90);
 /// Broadcasts are small metadata JSON. Keeping the body cap tight bounds
 /// memory abuse of the unauthenticated public relay (1024 rooms × 32 KiB).
 const MAX_BODY: usize = 32 * 1024;
+/// Listen metadata needs only a handful of small ASCII headers. Cap incomplete
+/// header blocks independently so slow/header-only attackers cannot force the
+/// larger body allocation.
+const MAX_HEAD: usize = 8 * 1024;
 /// Hard cap on live rooms — the relay is unauthenticated, so without a
 /// bound an uploader could allocate memory until the process dies.
 const MAX_ROOMS: usize = 1024;
@@ -28,6 +32,51 @@ const PEER_FRESH: Duration = Duration::from_secs(15);
 /// when there's no trusted edge, so unbounded keys would let one client
 /// inflate the count and grow the map forever.
 const MAX_PEERS: usize = 256;
+/// Fixed-window application rate limits for the unauthenticated public
+/// relay. Render sets the first X-Forwarded-For value to the real client IP;
+/// using the socket peer would rate-limit Cloudflare/Render instead.
+const RATE_WINDOW: Duration = Duration::from_secs(10);
+/// Legit playing hosts POST about 1.4 times/sec; 20 per window leaves room
+/// for startup bursts while bounding upload bandwidth abuse.
+const MAX_POSTS_PER_WINDOW: usize = 20;
+/// Each follower GETs about 1.25 times/sec. 50 allows several friends behind
+/// one NAT while making room-code scanning impractical.
+const MAX_GETS_PER_WINDOW: usize = 50;
+const MAX_OTHER_REQUESTS_PER_WINDOW: usize = 20;
+/// Buckets expire after one window, but cap the map as well: client IPs are
+/// input-controlled outside a trusted edge and must not grow memory forever.
+const MAX_RATE_KEYS: usize = 4096;
+
+#[derive(Debug)]
+struct RateBucket {
+    started_at: Instant,
+    count: usize,
+}
+
+#[derive(Debug, Default)]
+struct RateLimiter {
+    buckets: HashMap<(&'static str, String), RateBucket>,
+}
+
+impl RateLimiter {
+    fn allow(&mut self, kind: &'static str, client: &str, max: usize, now: Instant) -> bool {
+        self.buckets
+            .retain(|_, b| now.saturating_duration_since(b.started_at) < RATE_WINDOW);
+        let key = (kind, client.to_string());
+        if !self.buckets.contains_key(&key) && self.buckets.len() >= MAX_RATE_KEYS {
+            return false;
+        }
+        let bucket = self.buckets.entry(key).or_insert(RateBucket {
+            started_at: now,
+            count: 0,
+        });
+        if bucket.count >= max {
+            return false;
+        }
+        bucket.count += 1;
+        true
+    }
+}
 
 struct Room {
     body: Vec<u8>,
@@ -74,15 +123,18 @@ impl Relay {
         listener.set_nonblocking(true).ok()?;
         let addr = listener.local_addr().ok()?.to_string();
         let rooms: Arc<Mutex<HashMap<String, Room>>> = Arc::new(Mutex::new(HashMap::new()));
+        let rate_limiter = Arc::new(Mutex::new(RateLimiter::default()));
         let alive = Arc::new(AtomicBool::new(true));
         let r = Arc::clone(&rooms);
+        let rl = Arc::clone(&rate_limiter);
         let a = Arc::clone(&alive);
         std::thread::spawn(move || {
             while a.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((stream, peer)) => {
                         let r2 = Arc::clone(&r);
-                        std::thread::spawn(move || serve(stream, peer.ip().to_string(), &r2));
+                        let rl2 = Arc::clone(&rl);
+                        std::thread::spawn(move || serve(stream, peer.ip().to_string(), &r2, &rl2));
                     }
                     Err(_) => std::thread::sleep(Duration::from_millis(40)),
                 }
@@ -103,45 +155,28 @@ impl Drop for Relay {
     }
 }
 
-fn serve(mut stream: TcpStream, ip: String, rooms: &Arc<Mutex<HashMap<String, Room>>>) {
+fn serve(
+    mut stream: TcpStream,
+    ip: String,
+    rooms: &Arc<Mutex<HashMap<String, Room>>>,
+    rate_limiter: &Arc<Mutex<RateLimiter>>,
+) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
     let mut buf = Vec::with_capacity(16 * 1024);
     let mut chunk = [0u8; 8192];
-    // Read until the head is complete plus the declared body.
-    let (head_end, content_len) = loop {
+    // Read only until the head is complete. Rate limiting happens before the
+    // body is consumed so quota-dodging large uploads cannot bypass it.
+    let head_end = loop {
         match stream.read(&mut chunk) {
             Ok(0) | Err(_) => return,
             Ok(n) => {
                 buf.extend_from_slice(&chunk[..n]);
-                if buf.len() > MAX_BODY + 8192 {
+                if buf.len() > MAX_HEAD {
                     return;
                 }
                 if let Some(end) = find(&buf, b"\r\n\r\n") {
-                    let head = String::from_utf8_lossy(&buf[..end]);
-                    let len = head
-                        .lines()
-                        .find_map(|l| {
-                            l.to_ascii_lowercase()
-                                .strip_prefix("content-length:")
-                                .map(|v| v.trim().parse::<usize>().unwrap_or(0))
-                        })
-                        .unwrap_or(0);
-                    // Reject oversized declarations up front — otherwise
-                    // `end + 4 + len` can wrap usize and panic on the slice.
-                    if len > MAX_BODY {
-                        // Reject explicitly instead of closing mid-request:
-                        // otherwise the edge reports a confusing 502 for a
-                        // predictable client error.
-                        let _ = reply(&mut stream, 400, b"{}");
-                        return;
-                    }
-                    if buf.len() >= end + 4 + len {
-                        break (end, len);
-                    }
-                    if len == 0 {
-                        break (end, 0);
-                    }
+                    break end;
                 }
             }
         }
@@ -150,7 +185,14 @@ fn serve(mut stream: TcpStream, ip: String, rooms: &Arc<Mutex<HashMap<String, Ro
     let mut parts = head.split_whitespace();
     let method = parts.next().unwrap_or("");
     let path = parts.next().unwrap_or("").trim_matches('/');
-    let body = buf[head_end + 4..head_end + 4 + content_len].to_vec();
+    let content_len = head
+        .lines()
+        .find_map(|l| {
+            l.to_ascii_lowercase()
+                .strip_prefix("content-length:")
+                .map(|v| v.trim().parse::<usize>().unwrap_or(0))
+        })
+        .unwrap_or(0);
     let header = |name: &str| -> Option<String> {
         head.lines().find_map(|l| {
             l.to_ascii_lowercase()
@@ -158,17 +200,50 @@ fn serve(mut stream: TcpStream, ip: String, rooms: &Arc<Mutex<HashMap<String, Ro
                 .map(|v| v.trim().to_string())
         })
     };
+    let client_ip = header("x-forwarded-for")
+        .and_then(|v| {
+            v.split(',')
+                .next()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .and_then(|s| s.parse::<IpAddr>().ok().map(|_| s.to_string()))
+        })
+        .unwrap_or_else(|| ip.clone());
+    let (rate_kind, rate_max) = match method {
+        "PUT" | "POST" => ("post", MAX_POSTS_PER_WINDOW),
+        "GET" => ("get", MAX_GETS_PER_WINDOW),
+        _ => ("other", MAX_OTHER_REQUESTS_PER_WINDOW),
+    };
+    if !rate_limiter
+        .lock()
+        .unwrap()
+        .allow(rate_kind, &client_ip, rate_max, Instant::now())
+    {
+        let _ = reply(&mut stream, 429, b"{}");
+        return;
+    }
+    // Reject oversized declarations explicitly instead of closing
+    // mid-request; otherwise the edge reports a confusing 502 for a
+    // predictable client error.
+    if content_len > MAX_BODY {
+        let _ = reply(&mut stream, 400, b"{}");
+        return;
+    }
+    let body_start = head_end + 4;
+    let body_end = body_start + content_len;
+    while buf.len() < body_end {
+        match stream.read(&mut chunk) {
+            Ok(0) | Err(_) => return,
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+        }
+    }
+    let body = buf[body_start..body_end].to_vec();
     // Listener IDs distinguish friends sharing one NAT/IP. Without one
     // (older clients), fall back to the forwarded/IP identity used before.
     let peer_key = header("x-listener-id")
         .as_deref()
         .and_then(crate::listen::clean_listener_id)
-        .unwrap_or_else(|| {
-            header("x-forwarded-for")
-                .and_then(|v| v.split(',').next().map(|s| s.trim().to_string()))
-                .filter(|s| !s.is_empty())
-                .unwrap_or(ip)
-        });
+        .unwrap_or(client_ip);
     let host_secret = header("x-host-secret");
     let listener_name = header("x-listener-name")
         .as_deref()
@@ -284,6 +359,94 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
 mod tests {
     use super::*;
     use std::io::{Read, Write};
+
+    fn request(addr: &str, text: &str) -> String {
+        let mut stream = TcpStream::connect(addr).unwrap();
+        stream.write_all(text.as_bytes()).unwrap();
+        let mut out = String::new();
+        stream.read_to_string(&mut out).unwrap();
+        out
+    }
+
+    fn post_request(room: &str, secret: &str, client: &str) -> String {
+        format!(
+            "POST /{room} HTTP/1.1\r\nHost: relay\r\nContent-Length: 2\r\nConnection: close\r\nX-Host-Secret: {secret}\r\nX-Forwarded-For: {client}\r\n\r\n{{}}"
+        )
+    }
+
+    #[test]
+    fn rate_limiter_windows_are_per_client_and_expire() {
+        let mut limiter = RateLimiter::default();
+        let now = Instant::now();
+        for _ in 0..3 {
+            assert!(limiter.allow("post", "198.51.100.1", 3, now));
+        }
+        assert!(!limiter.allow("post", "198.51.100.1", 3, now));
+        assert!(limiter.allow("post", "198.51.100.2", 3, now));
+        assert!(limiter.allow("get", "198.51.100.1", 3, now));
+        assert!(limiter.allow("post", "198.51.100.1", 3, now + RATE_WINDOW));
+    }
+
+    #[test]
+    fn posts_are_rate_limited_per_forwarded_client() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let relay = Relay::on(listener).unwrap();
+        for _ in 0..MAX_POSTS_PER_WINDOW {
+            let out = request(
+                &relay.addr,
+                &post_request("rate-room", "secret", "203.0.113.10"),
+            );
+            assert!(out.starts_with("HTTP/1.1 200 OK"), "{out}");
+        }
+        let out = request(
+            &relay.addr,
+            &post_request("rate-room", "secret", "203.0.113.10"),
+        );
+        assert!(out.starts_with("HTTP/1.1 429 Too Many Requests"), "{out}");
+
+        let other = request(
+            &relay.addr,
+            &post_request("rate-room", "secret", "203.0.113.11"),
+        );
+        assert!(other.starts_with("HTTP/1.1 200 OK"), "{other}");
+    }
+
+    #[test]
+    fn gets_are_rate_limited_even_when_scanning_missing_rooms() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let relay = Relay::on(listener).unwrap();
+        for i in 0..MAX_GETS_PER_WINDOW {
+            let out = request(
+                &relay.addr,
+                &format!(
+                    "GET /missing{i} HTTP/1.1\r\nHost: relay\r\nConnection: close\r\nX-Forwarded-For: 203.0.113.20\r\n\r\n"
+                ),
+            );
+            assert!(out.starts_with("HTTP/1.1 404 Not Found"), "{out}");
+        }
+        let out = request(
+            &relay.addr,
+            "GET /missing-final HTTP/1.1\r\nHost: relay\r\nConnection: close\r\nX-Forwarded-For: 203.0.113.20\r\n\r\n",
+        );
+        assert!(out.starts_with("HTTP/1.1 429 Too Many Requests"), "{out}");
+    }
+
+    #[test]
+    fn fragmented_post_body_is_read_before_replying() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let relay = Relay::on(listener).unwrap();
+        let mut stream = TcpStream::connect(&relay.addr).unwrap();
+        stream
+            .write_all(
+                b"POST /fragmented HTTP/1.1\r\nHost: relay\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{",
+            )
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        stream.write_all(b"}").unwrap();
+        let mut out = String::new();
+        stream.read_to_string(&mut out).unwrap();
+        assert!(out.starts_with("HTTP/1.1 200 OK"), "{out}");
+    }
 
     #[test]
     fn oversized_post_is_rejected_with_http_400() {
