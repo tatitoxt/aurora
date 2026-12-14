@@ -6,6 +6,12 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 pub const GRACE_MS: u64 = 72 * 3_600_000; // 72h offline grace
+/// Fresh validations are trusted for a day so player/HUD windows don't each
+/// wait on the vendor during startup. Revocation still uses the 72h grace
+/// envelope already accepted by the offline licensing model.
+pub const REVALIDATE_MS: u64 = 24 * 3_600_000;
+
+static LICENSE_WRITE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -113,8 +119,8 @@ impl<'a> LicenseClient<'a> {
         }
     }
 
-    /// Current state: check the stored license without contacting the vendor
-    /// unless `revalidate` is set.
+    /// Current cached state without contacting the vendor. Startup callers
+    /// normally want `refresh_if_stale`; this is the raw file snapshot.
     pub fn state(&self) -> LicenseState {
         let Some(stored) = self.read() else {
             return LicenseState::Unlicensed;
@@ -182,6 +188,22 @@ impl<'a> LicenseClient<'a> {
             },
             Err(net) => self.offline_or_invalid(&net),
         }
+    }
+
+    /// Startup-friendly re-check: trust a validation newer than
+    /// `REVALIDATE_MS` without a network wait, otherwise force `refresh`.
+    /// `refresh` remains available for explicit vendor verification.
+    pub fn refresh_if_stale(&self) -> LicenseState {
+        let Some(stored) = self.read() else {
+            return LicenseState::Unlicensed;
+        };
+        if (self.now_ms)().saturating_sub(stored.last_validated_ms) < REVALIDATE_MS {
+            return LicenseState::Valid {
+                customer_email: stored.customer_email,
+                last_validated_ms: stored.last_validated_ms,
+            };
+        }
+        self.refresh()
     }
 
     /// Periodic re-check: refresh grace when online, keep grace when offline.
@@ -292,7 +314,28 @@ impl<'a> LicenseClient<'a> {
         if let Some(dir) = self.state_path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        std::fs::write(&self.state_path, serde_json::to_string(st)?)
+        let file_name = self
+            .state_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("license.json");
+        let seq = LICENSE_WRITE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = self
+            .state_path
+            .with_file_name(format!(".{file_name}.tmp-{}-{seq}", std::process::id()));
+        let write = (|| {
+            std::fs::write(&tmp, serde_json::to_string(st)?)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+            }
+            std::fs::rename(&tmp, &self.state_path)
+        })();
+        if write.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        write
     }
 }
 
@@ -537,6 +580,61 @@ mod tests {
         assert!(parse_validate(ACT, 0)
             .unwrap_err()
             .contains("product is not configured"));
+    }
+
+    #[test]
+    fn startup_refresh_reuses_fresh_validation_without_vendor_call() {
+        let http = RecordingHttp::ok(ACT);
+        let dir = tmp("fresh");
+        let path = dir.join("license.json");
+        let c = configured_client(&http, &path);
+        c.activate("KEY");
+        match c.refresh_if_stale() {
+            LicenseState::Valid { customer_email, .. } => {
+                assert_eq!(customer_email.as_deref(), Some("a@b.c"))
+            }
+            s => panic!("expected Valid, got {s:?}"),
+        }
+        assert_eq!(http.posts.borrow().len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn startup_refresh_revalidates_stale_license() {
+        let http = RecordingHttp::ok(ACT);
+        let dir = tmp("stale");
+        let path = dir.join("license.json");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            &path,
+            r#"{"key":"KEY","customer_email":"a@b.c","last_validated_ms":1,"instance_id":"inst1"}"#,
+        )
+        .unwrap();
+        let c = configured_client(&http, &path);
+        assert!(matches!(c.refresh_if_stale(), LicenseState::Valid { .. }));
+        let posts = http.posts.borrow();
+        assert_eq!(posts.len(), 1);
+        assert!(posts[0].0.ends_with("/v1/licenses/validate"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stored_license_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let http = RecordingHttp::ok(ACT);
+        let dir = tmp("mode");
+        let path = dir.join("license.json");
+        let c = configured_client(&http, &path);
+        c.activate("KEY");
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        assert!(!std::fs::read_dir(&dir).unwrap().any(|entry| entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .contains(".tmp-")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

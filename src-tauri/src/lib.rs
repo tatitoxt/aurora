@@ -1369,7 +1369,7 @@ async fn get_license_state(state: State<'_, AppState>) -> Result<LicenseState, S
     let path = state.license_path.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let http = UreqHttp;
-        LicenseClient::new(&http, path).refresh()
+        LicenseClient::new(&http, path).refresh_if_stale()
     })
     .await
     .map_err(|e| e.to_string())
