@@ -12,10 +12,19 @@ interface Item {
   run: () => void;
 }
 
+const foldSearchText = (value: string) =>
+  value
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[ßæœøđłþð]/g, (ch) =>
+      ({ ß: "ss", æ: "ae", œ: "oe", ø: "o", đ: "d", ł: "l", þ: "th", ð: "d" })[ch] ?? ch,
+    );
+
 /** Loose subsequence match; returns a score (higher is better) or -1. */
-function fuzzy(query: string, text: string): number {
-  const q = query.toLowerCase();
-  const t = text.toLowerCase();
+export function fuzzy(query: string, text: string): number {
+  const q = foldSearchText(query);
+  const t = foldSearchText(text);
   let score = 0;
   let ti = 0;
   let streak = 0;

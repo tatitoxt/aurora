@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import Palette, { openPalette } from "../Palette";
+import Palette, { fuzzy, openPalette } from "../Palette";
 
 afterEach(cleanup);
 
@@ -20,5 +20,17 @@ describe("Palette keyboard input", () => {
 
     fireEvent.keyDown(input, { key: "Enter", isComposing: false });
     expect(screen.queryByPlaceholderText("Type a command or search tracks…")).not.toBeInTheDocument();
+  });
+});
+
+describe("palette fuzzy search", () => {
+  it("matches localized commands without requiring accents", () => {
+    expect(fuzzy("bibliotheque", "Ouvrir la bibliothèque")).toBeGreaterThanOrEqual(0);
+    expect(fuzzy("configuracoes", "Abrir configurações")).toBeGreaterThanOrEqual(0);
+    expect(fuzzy("cancion", "canción")).toBeGreaterThanOrEqual(0);
+  });
+
+  it("still rejects unrelated text", () => {
+    expect(fuzzy("settings", "bibliothèque")).toBe(-1);
   });
 });
