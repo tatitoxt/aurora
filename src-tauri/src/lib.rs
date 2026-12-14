@@ -2986,7 +2986,9 @@ pub fn run() {
             license_path: dir.join("license.json"),
             license_refreshing: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             license_ops: std::sync::Arc::new(Mutex::new(())),
-            tag_cache: Mutex::new(noctbeat_core::library::TagCache::default()),
+            tag_cache: Mutex::new(noctbeat_core::library::TagCache::persistent(
+                &dir.join("tag-cache.json"),
+            )),
             history: Mutex::new(History::load(&dir.join("history.json"))),
             history_path: dir.join("history.json"),
             session_path: dir.join("session.json"),
