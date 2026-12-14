@@ -66,6 +66,24 @@ test("command palette follows the selected language", async ({ page }) => {
   await expect(page.locator(".palette")).toContainText("Abrir ajustes");
 });
 
+test("browse chrome has no blank Japanese or Chinese strings", async ({ page }) => {
+  await page.goto(`${APP}/#/settings`);
+  for (const [locale, welcome] of [
+    ["ja", "ようこそ"],
+    ["zh", "欢迎来到"],
+  ] as const) {
+    await page.evaluate(() => {
+      window.location.hash = "/settings";
+    });
+    await page.locator('[data-setgrp="windows"] select').selectOption(locale);
+    await page.evaluate(() => {
+      window.location.hash = "/browse";
+    });
+    await expect(page.locator(".brw__greetlabel")).toHaveText(welcome);
+    await expect(page.locator(`button[title="${locale === "ja" ? "歌詞" : "歌词"}"]`).first()).toBeAttached();
+  }
+});
+
 test("stats and recap follow the selected language", async ({ page }) => {
   await page.goto(`${APP}/#/settings`);
   await page.locator('[data-setgrp="windows"] select').selectOption("es");

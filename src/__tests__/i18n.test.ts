@@ -30,4 +30,20 @@ describe("locale dictionaries", () => {
     expect(t("pt-BR", "pal.playPause")).toBe("Reproduzir / Pausar");
     expect(t("!!", "pal.playPause")).toBe("Play / Pause");
   });
+
+  it("does not leave translated values blank or as punctuation placeholders", () => {
+    for (const [lang, dict] of Object.entries(LOCALES)) {
+      for (const [key, value] of Object.entries(dict)) {
+        expect(value.trim(), `${lang}:${key}`).not.toBe("");
+        expect(value.trim(), `${lang}:${key}`).not.toBe("ー");
+      }
+    }
+  });
+
+  it("localizes compact-player and browse chrome in Japanese and Chinese", () => {
+    expect(t("ja", "fs.connected")).toBe("接続済み");
+    expect(t("ja", "brw.noLyrics")).toBe("この曲の同期歌詞はありません");
+    expect(t("zh", "fs.searchSongs")).toBe("搜索歌曲");
+    expect(t("zh", "brw.noLyrics")).toBe("此歌曲没有同步歌词");
+  });
 });
