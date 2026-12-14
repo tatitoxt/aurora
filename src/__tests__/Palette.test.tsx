@@ -30,6 +30,20 @@ describe("palette fuzzy search", () => {
     expect(fuzzy("cancion", "canción")).toBeGreaterThanOrEqual(0);
   });
 
+  it("prefers exact accented words over unrelated accent-folded matches", () => {
+    const desktopLyrics = fuzzy("área", "Alternar letras na área de trabalho");
+    const stats = fuzzy("área", "Abrir estatísticas de audição");
+    expect(desktopLyrics).toBeGreaterThanOrEqual(0);
+    expect(desktopLyrics).toBeGreaterThan(stats);
+  });
+
+  it("does not decompose Korean syllables into false matches", () => {
+    const exact = fuzzy("사랑해", "사랑해");
+    const longer = fuzzy("사랑해", "사랑했나봐");
+    expect(exact).toBeGreaterThanOrEqual(0);
+    expect(longer).toBe(-1);
+  });
+
   it("still rejects unrelated text", () => {
     expect(fuzzy("settings", "bibliothèque")).toBe(-1);
   });

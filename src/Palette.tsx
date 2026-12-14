@@ -12,30 +12,50 @@ interface Item {
   run: () => void;
 }
 
-const foldSearchText = (value: string) =>
-  value
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[ßæœøđłþð]/g, (ch) =>
-      ({ ß: "ss", æ: "ae", œ: "oe", ø: "o", đ: "d", ł: "l", þ: "th", ð: "d" })[ch] ?? ch,
-    );
+const SEARCH_LETTER_FOLDS: Record<string, string> = {
+  ß: "ss",
+  æ: "ae",
+  œ: "oe",
+  ø: "o",
+  đ: "d",
+  ł: "l",
+  þ: "th",
+  ð: "d",
+};
 
-/** Loose subsequence match; returns a score (higher is better) or -1. */
-export function fuzzy(query: string, text: string): number {
-  const q = foldSearchText(query);
-  const t = foldSearchText(text);
+/* Fold Latin accents without decomposing Hangul: Unicode NFD would split
+   Korean syllables into jamo and make 해 appear inside unrelated syllables
+   such as 했. Non-Latin writing systems stay byte-for-byte intact here. */
+const foldSearchText = (value: string) =>
+  Array.from(value.toLowerCase(), (ch) =>
+    /[\u00e0-\u024f\u1e00-\u1eff]/.test(ch)
+      ? ch.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+      : ch,
+  )
+    .join("")
+    .replace(/[ßæœøđłþð]/g, (ch) => SEARCH_LETTER_FOLDS[ch] ?? ch);
+
+function fuzzyRaw(query: string, text: string): number {
   let score = 0;
   let ti = 0;
   let streak = 0;
-  for (const ch of q) {
-    const at = t.indexOf(ch, ti);
+  for (const ch of query) {
+    const at = text.indexOf(ch, ti);
     if (at < 0) return -1;
     streak = at === ti ? streak + 1 : 0;
     score += 1 + streak * 2 - (at - ti) * 0.01;
     ti = at + 1;
   }
   return score;
+}
+
+/** Loose subsequence match; returns a score (higher is better) or -1.
+    Exact case-insensitive matches outrank accent-folded approximations so
+    typing an accented word cannot promote an unrelated accented label. */
+export function fuzzy(query: string, text: string): number {
+  const exact = fuzzyRaw(query.toLowerCase(), text.toLowerCase());
+  if (exact >= 0) return exact + 1_000;
+  return fuzzyRaw(foldSearchText(query), foldSearchText(text));
 }
 
 export const PALETTE_EVENT = "noctbeat:palette";
