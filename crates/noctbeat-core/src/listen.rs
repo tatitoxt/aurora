@@ -532,10 +532,13 @@ impl Follower {
         let shown = ep.display();
         let listener_name = listener_name.and_then(clean_listener_name);
         let listener_id = listener_id();
-        // Probe without identity headers: a typo or malicious link must not
-        // receive the saved display name when the join ultimately fails.
-        // The background poll starts sharing it only after this validation.
-        let outcome = ep.fetch(None, None).map_err(|e| format!("{shown}: {e}"))?;
+        // Probe without the display name: a typo or malicious link must not
+        // receive it when the join ultimately fails. The random listener id
+        // is safe to send here and keeps the validated follow-up poll from
+        // counting the same listener twice.
+        let outcome = ep
+            .fetch(Some(&listener_id), None)
+            .map_err(|e| format!("{shown}: {e}"))?;
         if !outcome.live {
             return Err(format!("{shown}: host is offline"));
         }
@@ -1327,6 +1330,7 @@ mod tests {
         }
         assert!(host.peer_names().contains(&"Relay Ana ♥".to_string()));
         assert!(follower.peer_names().contains(&"Relay Ana ♥".to_string()));
+        assert_eq!(host.peers(), 1);
     }
 
     #[test]
@@ -1406,7 +1410,6 @@ mod tests {
         assert!(err.contains("host is offline"), "{err}");
         let head = heads.lock().unwrap().join("\n").to_lowercase();
         assert!(!head.contains("x-listener-name"), "{head}");
-        assert!(!head.contains("x-listener-id"), "{head}");
     }
 
     #[test]
