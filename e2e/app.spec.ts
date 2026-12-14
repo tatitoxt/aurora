@@ -49,7 +49,8 @@ test("listen-along web sessions expose a typeable code and accept typed codes", 
   await page.keyboard.type("Z");
   await expect(nameInput).toHaveValue(fullName);
   await nameInput.fill("🎧".repeat(32));
-  expect(await nameInput.evaluate((el) => Array.from((el as HTMLInputElement).value).length)).toBe(32);
+  expect(await nameInput.evaluate((el) => Array.from((el as HTMLInputElement).value).length)).toBe(16);
+  expect(await nameInput.evaluate((el) => (el as HTMLInputElement).value.length)).toBe(32);
   await nameInput.fill("Fausto P");
   await page.getByRole("button", { name: "Host on web" }).click();
   await expect(page.locator(".listen__codebox")).toContainText("K7M4-Q2XA");

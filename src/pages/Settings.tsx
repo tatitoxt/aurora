@@ -11,7 +11,7 @@ import {
   Waveform,
 } from "@phosphor-icons/react";
 import { branding } from "../branding";
-import { insertLimitedText, isLinux } from "../lib";
+import { isLinux } from "../lib";
 import { LANG_NAMES, useT, type MsgKey } from "../i18n";
 import { LYRIC_ANIMS } from "../lyricanim";
 import {
@@ -278,14 +278,6 @@ export default function Settings() {
     void bridge.updateSettings(next);
   };
   const patch = (p: Partial<Settings>) => save({ ...s, ...p });
-  const insertListenName = (input: HTMLInputElement, insert: string) => {
-    const start = input.selectionStart ?? input.value.length;
-    const end = input.selectionEnd ?? start;
-    const next = insertLimitedText(input.value, start, end, insert, 32);
-    input.value = next.text;
-    input.setSelectionRange(next.caret, next.caret);
-    patch({ listenName: next.text || null });
-  };
 
   if (!loaded) return <div className="glass" />;
 
@@ -659,27 +651,9 @@ export default function Settings() {
                 <input
                   type="text"
                   aria-label={t("set.listenName")}
+                  maxLength={32}
                   placeholder={t("set.listenNamePh")}
                   value={s.listenName ?? ""}
-                  onBeforeInput={(e) => {
-                    const input = e.currentTarget;
-                    const data =
-                      (e as unknown as { data?: string | null }).data ??
-                      (e.nativeEvent as InputEvent).data;
-                    if (data == null) return;
-                    const start = input.selectionStart ?? input.value.length;
-                    const end = input.selectionEnd ?? start;
-                    const next = insertLimitedText(input.value, start, end, data, 32);
-                    const inserted = input.value.slice(0, start) + data + input.value.slice(end);
-                    if (next.text !== inserted) {
-                      e.preventDefault();
-                      if (next.accepted) insertListenName(input, data);
-                    }
-                  }}
-                  onPaste={(e) => {
-                    e.preventDefault();
-                    insertListenName(e.currentTarget, e.clipboardData.getData("text"));
-                  }}
                   onChange={(e) => patch({ listenName: e.target.value || null })}
                 />
               </div>

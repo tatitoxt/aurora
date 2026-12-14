@@ -2035,14 +2035,25 @@ fn listen_status(state: State<AppState>) -> listen::ListenStatus {
     listen_status_of(&state)
 }
 
-/// Normalize the name followers see. It is intentionally capped: broadcast
-/// JSON stays small and a pasted paragraph cannot break compact session UI.
+/// Normalize the name followers see. It is intentionally capped in UTF-16
+/// units, matching the browser input's maxLength: broadcast JSON stays small
+/// and a pasted paragraph cannot break compact session UI.
 fn clean_listen_name(name: String) -> Option<String> {
     let trimmed = name.trim();
     if trimmed.is_empty() {
         return None;
     }
-    Some(trimmed.chars().take(32).collect())
+    let mut units = 0;
+    let mut end = 0;
+    for (idx, ch) in trimmed.char_indices() {
+        let len = ch.len_utf16();
+        if units + len > 32 {
+            break;
+        }
+        units += len;
+        end = idx + ch.len_utf8();
+    }
+    Some(trimmed[..end].to_string())
 }
 
 fn configured_listen_name(state: &State<AppState>) -> Option<String> {
@@ -2868,6 +2879,9 @@ mod tests {
                 .count(),
             32
         );
+        let emoji = clean_listen_name("🎧".repeat(20)).unwrap();
+        assert_eq!(emoji.chars().count(), 16);
+        assert_eq!(emoji.encode_utf16().count(), 32);
     }
 
     #[test]
