@@ -286,32 +286,6 @@ body {
 }
 .share__row button:hover { background: rgba(255,255,255,0.13); }
 .share__note { color: var(--dim); font-size: 11px; }
-.profiles { display: flex; flex-wrap: wrap; gap: 6px; }
-.profile {
-  display: flex; align-items: center;
-  border: 1px solid var(--line); border-radius: 999px;
-  background: rgba(255, 255, 255, 0.04); overflow: hidden;
-}
-.profile.on { border-color: var(--accent); }
-.profile__name {
-  background: none; border: none; color: var(--text); cursor: pointer;
-  font: inherit; font-size: 12px; padding: 6px 8px 6px 10px;
-}
-.profile__name:hover { color: var(--accent); }
-.profile__del {
-  background: none; border: none; color: var(--dim); cursor: pointer;
-  font-size: 13px; padding: 6px 8px;
-}
-.profile__del:hover { color: #f87171; }
-.profile__save { display: flex; gap: 6px; margin-top: 6px; }
-.profile__save input { flex: 1; min-width: 0; }
-.profile__save button {
-  border: 1px solid var(--line); border-radius: 999px;
-  background: rgba(255, 255, 255, 0.06); color: var(--text);
-  font: inherit; font-size: 12px; padding: 6px 10px; cursor: pointer;
-}
-.profile__save button:hover:not(:disabled) { border-color: var(--accent); }
-.profile__save button:disabled { opacity: 0.4; cursor: default; }
 
 /* ---------- library ---------- */
 [data-libsec] { scroll-margin-top: 44px; }
@@ -518,32 +492,6 @@ body {
 .setgroup > .field + .row, .setgroup > .field + .field {
   border-top: 1px solid rgba(255,255,255,0.07); padding-top: 10px;
 }
-/* Section jump rail: sticky glass pill strip across the top of the page —
-   liquid-glass nav like the Dribbble smart-home shots. */
-.setnav {
-  position: sticky; top: 0; z-index: 5;
-  display: flex; gap: 5px; overflow-x: auto; scrollbar-width: none;
-  margin: 0 -18px; padding: 10px 18px 12px;
-  background: linear-gradient(180deg, rgba(12,12,16,0.82), rgba(12,12,16,0.55) 70%, transparent);
-  backdrop-filter: blur(18px) saturate(1.4);
-  -webkit-backdrop-filter: blur(18px) saturate(1.4);
-  -webkit-mask-image: linear-gradient(90deg, #000 92%, transparent);
-  mask-image: linear-gradient(90deg, #000 92%, transparent);
-}
-.setnav::-webkit-scrollbar { display: none; }
-.setnav__pill {
-  flex: none; display: inline-flex; align-items: center; gap: 5px;
-  font: inherit; font-size: 10.5px; font-weight: 600; color: var(--dim);
-  padding: 5px 11px; border-radius: 999px; cursor: pointer;
-  border: 1px solid rgba(255,255,255,0.10);
-  background: rgba(255,255,255,0.05);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  transition: color .15s, background .15s, border-color .15s;
-}
-.setnav__pill svg { width: 12px; height: 12px; }
-.setnav__pill:hover { color: var(--text); background: rgba(255,255,255,0.11); border-color: rgba(255,255,255,0.2); }
-.setnav__pill:focus-visible { outline: none; border-color: var(--accent); }
 .setblock { display: flex; flex-direction: column; gap: 7px; scroll-margin-top: 44px; }
 /* Group kicker lives OUTSIDE the card (iOS/liquid pattern): icon + label
    floating above the glass card, not inside it. */
@@ -1798,32 +1746,6 @@ button.fs__extdl { padding: 0; border: 0; background: none; font: inherit; font-
 @keyframes srcpulse { 50% { opacity: 0.55; } }
 @media (prefers-reduced-motion: reduce) { .srcdot { animation: none; } }
 
-/* Theme gallery: marketplace-style swatch chips in Settings. */
-.themegal {
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(78px, 1fr));
-  gap: 8px;
-}
-.themechip {
-  position: relative; display: block; overflow: hidden;
-  height: 58px; padding: 0; border-radius: 18px; cursor: pointer;
-  background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.10);
-  color: var(--text); font-size: 10.5px; font-weight: 600; font-family: inherit;
-  transition: border-color .15s, transform .15s, box-shadow .15s;
-}
-.themechip:hover { transform: translateY(-1px); border-color: rgba(255,255,255,0.24); }
-.themechip.on { border-color: rgba(255,255,255,0.55); box-shadow: 0 0 0 1px rgba(255,255,255,0.25), 0 8px 20px -10px rgba(0,0,0,0.6); }
-.themechip__sw {
-  position: absolute; inset: 0; display: block;
-}
-.themechip__nm {
-  position: absolute; left: 10px; bottom: 7px; z-index: 1;
-  text-shadow: 0 1px 6px rgba(0,0,0,0.7);
-  padding: 0; pointer-events: none;
-}
-.themechip::after {
-  content: ""; position: absolute; inset: auto 0 0 0; height: 30px;
-  background: linear-gradient(180deg, transparent, rgba(0,0,0,0.5));
-}
 
 /* Compact stage for the small player window: same layout, tighter pill —
    optional controls fold into the "…" menu, meta keeps only the hairline. */
@@ -1927,24 +1849,6 @@ button, input, select, textarea { font-family: var(--ui); }
 }
 .pagehead__link:hover, .art__back:hover { color: var(--text); background: var(--surface-hover); border-color: var(--hair-strong); }
 
-/* Sticky section rail: no tinted band and no nested backdrop blur (a child
-   blur inside the window glass samples only the dark panel tint). The pills
-   carry their own surface so scrolled content stays legible beneath them. */
-.setnav {
-  /* Near-opaque strip: rows scrolling under the sticky pills read as
-     duplicated buttons when the bar is see-through. */
-  background: linear-gradient(180deg, rgba(11, 11, 14, 0.97) 78%, rgba(11, 11, 14, 0));
-  backdrop-filter: none; -webkit-backdrop-filter: none;
-  padding: 8px 18px 12px; gap: 4px;
-}
-.setnav__pill {
-  font-size: var(--fs-xs); font-weight: 500; color: var(--dim);
-  padding: 6px 12px; border: 1px solid var(--hair);
-  background: color-mix(in srgb, var(--panel-strong) 92%, #fff 8%);
-  backdrop-filter: none; -webkit-backdrop-filter: none;
-}
-.setnav__pill:hover { background: var(--surface-hover); border-color: var(--hair); }
-.setnav__pill:focus-visible { border-color: rgba(255, 255, 255, 0.5); }
 
 /* Cards: flat translucent surface + hairline, no diagonal sheen. */
 .setgroup {
@@ -2013,14 +1917,6 @@ button, input, select, textarea { font-family: var(--ui); }
 .art__albumName { font-size: var(--fs-sm); font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .art__albumSub { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* Theme gallery: flat swatch of the theme base with a thin tone bar. */
-.themegal { grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: var(--sp-2); }
-.themechip { height: 52px; border-radius: var(--r-md); border-color: var(--hair-strong); font-size: var(--fs-xs); font-weight: 500; }
-.themechip:hover { transform: none; border-color: rgba(255, 255, 255, 0.3); }
-.themechip.on { border-color: #fff; box-shadow: 0 0 0 1px #fff; }
-.themechip::after { display: none; }
-.themechip__sw::after { content: ""; position: absolute; right: 10px; bottom: 10px; width: 18px; height: 3px; border-radius: 2px; background: var(--sw-tone, #fff); }
-.themechip__nm { left: 10px; bottom: 7px; text-shadow: none; }
 
 /* Headers without artwork: no dark scrim band. */
 .art__heroScrim:first-child { display: none; }
@@ -2028,7 +1924,7 @@ button, input, select, textarea { font-family: var(--ui); }
 /* Active icons / links: white, never the art-tinted accent. */
 .fs__icon--on, .fs__morebtn--on, .hud__lyrswap.on { color: #fff; }
 .lib__artist:hover { color: var(--text); }
-.setnav__pill:focus-visible, .lib__add:hover, .stats__clear:hover, .profile.on { border-color: rgba(255, 255, 255, 0.5); }
+.lib__add:hover, .stats__clear:hover { border-color: rgba(255, 255, 255, 0.5); }
 
 /* ---------- Design system v2.1: tabs, numbered rows, spacing ---------- */
 .settings > .stat-cards, .settings > .panel, .settings > .stats__clear { margin-top: var(--sp-3); }
@@ -2081,9 +1977,7 @@ button, input, select, textarea { font-family: var(--ui); }
 .glass:has(> .artbg) { background: rgba(10, 10, 12, 0.55); }
 .glass:has(> .artbg) > :not(.artbg) { position: relative; z-index: 1; }
 .settings > .setblock { margin-top: var(--sp-5); }
-.settings > .setnav + .setblock { margin-top: var(--sp-2); }
 .settings > .setblock { scroll-margin-top: 80px; }
-.setnav { mask-image: linear-gradient(90deg, #000 90%, transparent); -webkit-mask-image: linear-gradient(90deg, #000 90%, transparent); }
 .art__hero:not(:has(.art__playAll)) > .art__back { position: absolute; top: 16px; right: 18px; z-index: 2; }
 .glass:has(> .artbg) .art__heroBg, .glass:has(> .artbg) .art__heroScrim { display: none; }
 .glass:has(> .artbg) .art__hero { min-height: 0; padding: 20px 18px 8px; }
@@ -2185,10 +2079,6 @@ button, input, select, textarea { font-family: var(--ui); }
   backdrop-filter: blur(22px) saturate(1.5); -webkit-backdrop-filter: blur(22px) saturate(1.5);
   border-color: rgba(255, 255, 255, 0.12);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 12px 32px -14px rgba(0, 0, 0, 0.55);
-}
-.glass:has(> .artbg) .setnav__pill {
-  background: rgba(255, 255, 255, 0.07); border-color: rgba(255, 255, 255, 0.12);
-  backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
 }
 
 /* ---------- v3.1: clearer glass, OS accent, outlined text ---------- */
@@ -3693,17 +3583,6 @@ select { color-scheme: dark; }
   font-size: 9px;
 }
 .settings-shell .eq-band em { font-size: 9px; opacity: 0.75; }
-.settings-shell .profiles { gap: 5px; }
-.settings-shell .profile {
-  border-radius: 9px;
-  overflow: hidden;
-}
-.settings-shell .profile__save {
-  display: flex;
-  gap: 7px;
-}
-.settings-shell .profile__save input { flex: 1; min-width: 0; }
-.settings-shell .profile__save button,
 .settings-shell .license-note + .seg button,
 .settings-shell .field > .seg button {
   white-space: nowrap;
