@@ -27,6 +27,22 @@ pub(crate) struct AppState {
     pub(crate) source: Mutex<Box<dyn NowPlayingSource>>,
     /// In-app player for local files; wins over `source` while active.
     pub(crate) player: Mutex<LocalPlayer>,
+    /// Latest scrub/volume request awaiting application. Scrubbing emits a
+    /// stream of commands; workers drain the newest target so an older
+    /// worker can never win merely by reaching the player lock last.
+    pub(crate) pending_seek: Mutex<Option<u64>>,
+    pub(crate) pending_volume: Mutex<Option<f32>>,
+    /// Serializes playlist read-modify-write commands now that they run on
+    /// parallel blocking workers instead of the main thread.
+    pub(crate) playlist_ops: Mutex<()>,
+    /// Serializes device switching across both the playback swap and the
+    /// settings write, so the persisted output cannot belong to an older switch.
+    pub(crate) output_ops: Mutex<()>,
+    /// Monotonic output-switch generations. Workers can reach the blocking
+    /// pool out of invocation order; a superseded switch must not reapply
+    /// its older device after a newer one completed.
+    pub(crate) output_generation: std::sync::atomic::AtomicU64,
+    pub(crate) output_applied: std::sync::atomic::AtomicU64,
     /// Arc-shared with the player's path resolver so settings edits reach it.
     pub(crate) settings: std::sync::Arc<Mutex<Settings>>,
     /// Exact pre-edit playlist bytes for the undo toast. Kept only in
@@ -80,6 +96,22 @@ pub(crate) struct AppState {
     /// Arc-shared so the artwork fetch thread can store into it.
     pub(crate) tray_dyn: std::sync::Arc<Mutex<TrayDyn>>,
     pub(crate) demo: bool,
+}
+
+/// Run synchronous work that can wait on player/source locks or touch the
+/// filesystem outside both the webview main thread and Tokio's async workers.
+pub(crate) async fn state_blocking<T, F>(app: &tauri::AppHandle, f: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce(&AppState) -> Result<T, String> + Send + 'static,
+{
+    let task_app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = task_app.state::<AppState>();
+        f(state.inner())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Accumulates wall-clock listening per track; on change/stop the stretch
@@ -204,8 +236,8 @@ fn poll_np(state: &AppState) -> NowPlaying {
 }
 
 #[tauri::command]
-fn get_now_playing(state: State<AppState>) -> Result<NowPlaying, String> {
-    Ok(poll_np(&state))
+async fn get_now_playing(app: tauri::AppHandle) -> Result<NowPlaying, String> {
+    state_blocking(&app, |state| Ok(poll_np(state))).await
 }
 
 /// Browser-extension bridge status for the provider picker: how many
@@ -282,14 +314,17 @@ fn read_system_accent() -> Option<String> {
 }
 
 #[tauri::command]
-fn get_ext_status(state: State<AppState>) -> Result<Option<ExtStatus>, String> {
-    let s = state.source.lock().map_err(|e| e.to_string())?;
-    let providers = s.ext_providers();
-    Ok(s.ext_status().map(|(tabs, provider)| ExtStatus {
-        tabs,
-        provider,
-        providers,
-    }))
+async fn get_ext_status(app: tauri::AppHandle) -> Result<Option<ExtStatus>, String> {
+    state_blocking(&app, |state| {
+        let s = state.source.lock().map_err(|e| e.to_string())?;
+        let providers = s.ext_providers();
+        Ok(s.ext_status().map(|(tabs, provider)| ExtStatus {
+            tabs,
+            provider,
+            providers,
+        }))
+    })
+    .await
 }
 
 /// Search `query` in the user's open `provider` tab and play the first hit.
@@ -392,17 +427,20 @@ async fn catalog_collection(collection_id: u64) -> Result<Vec<CatalogSong>, Stri
 /// Official YouTube embed of the video playing in the user's tab, for the
 /// stage backdrop. None for other providers and local files.
 #[tauri::command]
-fn ext_video(
-    state: State<AppState>,
+async fn ext_video(
+    app: tauri::AppHandle,
     artist: String,
     title: String,
 ) -> Result<Option<String>, String> {
-    let id = state
-        .source
-        .lock()
-        .map_err(|e| e.to_string())?
-        .ext_video_id(&artist, &title);
-    Ok(id.map(|id| youtube_embed_url(&id)))
+    state_blocking(&app, move |state| {
+        let id = state
+            .source
+            .lock()
+            .map_err(|e| e.to_string())?
+            .ext_video_id(&artist, &title);
+        Ok(id.map(|id| youtube_embed_url(&id)))
+    })
+    .await
 }
 
 fn youtube_embed_url(id: &str) -> String {
@@ -478,22 +516,25 @@ async fn catalog_video(artist: String, title: String) -> Result<Option<String>, 
 }
 
 #[tauri::command]
-fn ext_play(state: State<AppState>, provider: String, query: String) -> Result<bool, String> {
-    let sent = state
-        .source
-        .lock()
-        .map_err(|e| e.to_string())?
-        .play_in_tab(&provider, &query);
-    // The tab takes over: silence the local player so audio and transport
-    // don't stay attached to the local queue.
-    if sent {
-        if let Ok(mut p) = state.player.lock() {
-            if p.status() != PlaybackStatus::Stopped {
-                p.stop();
+async fn ext_play(app: tauri::AppHandle, provider: String, query: String) -> Result<bool, String> {
+    state_blocking(&app, move |state| {
+        let sent = state
+            .source
+            .lock()
+            .map_err(|e| e.to_string())?
+            .play_in_tab(&provider, &query);
+        // The tab takes over: silence the local player so audio and transport
+        // don't stay attached to the local queue.
+        if sent {
+            if let Ok(mut p) = state.player.lock() {
+                if p.status() != PlaybackStatus::Stopped {
+                    p.stop();
+                }
             }
         }
-    }
-    Ok(sent)
+        Ok(sent)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -564,44 +605,78 @@ fn media_control_inner(state: &AppState, cmd: Control) -> Result<(), String> {
 /// thread; the player mutex still serializes the transport operation itself.
 #[tauri::command]
 async fn media_control(app: tauri::AppHandle, cmd: Control) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<AppState>();
-        media_control_inner(state.inner(), cmd)
+    state_blocking(&app, move |state| media_control_inner(state, cmd)).await
+}
+
+#[tauri::command]
+async fn seek(app: tauri::AppHandle, position_ms: u64) -> Result<(), String> {
+    // Record the user's newest target before scheduling the worker. A stream
+    // of scrub events can otherwise complete out of order on the blocking pool.
+    if let Ok(mut pending) = app.state::<AppState>().pending_seek.lock() {
+        *pending = Some(position_ms);
+    }
+    state_blocking(&app, move |state| {
+        if !local_active(state) {
+            if let Ok(mut pending) = state.pending_seek.lock() {
+                if *pending == Some(position_ms) {
+                    *pending = None;
+                }
+            }
+            return Err("seek is only supported for local playback".into());
+        }
+        let mut player = state.player.lock().map_err(|e| e.to_string())?;
+        let target = state.pending_seek.lock().map(|p| *p).unwrap_or(None);
+        let Some(target) = target else {
+            // A worker that reached the lock earlier already applied this
+            // (or a newer) position.
+            return Ok(());
+        };
+        let out = player.seek(target);
+        if out.is_ok() {
+            if let Ok(mut pending) = state.pending_seek.lock() {
+                if *pending == Some(target) {
+                    *pending = None;
+                }
+            }
+        }
+        out
     })
     .await
-    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn seek(state: State<AppState>, position_ms: u64) -> Result<(), String> {
-    if !local_active(&state) {
-        return Err("seek is only supported for local playback".into());
+async fn set_speed(app: tauri::AppHandle, speed: f32) -> Result<(), String> {
+    state_blocking(&app, move |state| {
+        state
+            .player
+            .lock()
+            .map_err(|e| e.to_string())?
+            .set_speed(speed);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn set_volume(app: tauri::AppHandle, volume: f32) -> Result<(), String> {
+    if let Ok(mut pending) = app.state::<AppState>().pending_volume.lock() {
+        *pending = Some(volume);
     }
-    state
-        .player
-        .lock()
-        .map_err(|e| e.to_string())?
-        .seek(position_ms)
-}
-
-#[tauri::command]
-fn set_speed(state: State<AppState>, speed: f32) -> Result<(), String> {
-    state
-        .player
-        .lock()
-        .map_err(|e| e.to_string())?
-        .set_speed(speed);
-    Ok(())
-}
-
-#[tauri::command]
-fn set_volume(state: State<AppState>, volume: f32) -> Result<(), String> {
-    state
-        .player
-        .lock()
-        .map_err(|e| e.to_string())?
-        .set_volume(volume);
-    Ok(())
+    state_blocking(&app, move |state| {
+        let mut player = state.player.lock().map_err(|e| e.to_string())?;
+        let target = state.pending_volume.lock().map(|p| *p).unwrap_or(None);
+        let Some(target) = target else {
+            return Ok(());
+        };
+        player.set_volume(target);
+        if let Ok(mut pending) = state.pending_volume.lock() {
+            if (*pending).map(f32::to_bits) == Some(target.to_bits()) {
+                *pending = None;
+            }
+        }
+        Ok(())
+    })
+    .await
 }
 
 #[derive(Serialize, Clone)]
@@ -679,17 +754,20 @@ fn restore_session(state: &AppState) {
 }
 
 #[tauri::command]
-fn get_queue(state: State<AppState>) -> Result<QueueOut, String> {
-    let p = state.player.lock().map_err(|e| e.to_string())?;
-    Ok(QueueOut {
-        items: p.queue().to_vec(),
-        current_index: p.current_index(),
+async fn get_queue(app: tauri::AppHandle) -> Result<QueueOut, String> {
+    state_blocking(&app, |state| {
+        let p = state.player.lock().map_err(|e| e.to_string())?;
+        Ok(QueueOut {
+            items: p.queue().to_vec(),
+            current_index: p.current_index(),
+        })
     })
+    .await
 }
 
 /// Push the current queue to every window after a mutation, so panels
 /// like the fullscreen "Continue Playing" list stay live.
-pub(crate) fn emit_queue(app: &tauri::AppHandle, state: &State<AppState>) {
+pub(crate) fn emit_queue(app: &tauri::AppHandle, state: &AppState) {
     if let Ok(p) = state.player.lock() {
         let _ = app.emit(
             "queue",
@@ -703,33 +781,33 @@ pub(crate) fn emit_queue(app: &tauri::AppHandle, state: &State<AppState>) {
 
 #[tauri::command]
 async fn play_queue_index(app: tauri::AppHandle, index: usize) -> Result<(), String> {
-    let task_app = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let state = task_app.state::<AppState>();
-        let out = state
+    let emit_app = app.clone();
+    state_blocking(&app, move |state| {
+        state
             .player
             .lock()
             .map_err(|e| e.to_string())?
-            .play_index(index);
-        out
+            .play_index(index)?;
+        emit_queue(&emit_app, state);
+        Ok(())
     })
     .await
-    .map_err(|e| e.to_string())??;
-    let state = app.state::<AppState>();
-    emit_queue(&app, &state);
-    Ok(())
 }
 
 /// Remove a queued track; removing the selected one is rejected.
 #[tauri::command]
-fn queue_remove(app: tauri::AppHandle, state: State<AppState>, index: usize) -> Result<(), String> {
-    state
-        .player
-        .lock()
-        .map_err(|e| e.to_string())?
-        .remove(index)?;
-    emit_queue(&app, &state);
-    Ok(())
+async fn queue_remove(app: tauri::AppHandle, index: usize) -> Result<(), String> {
+    let emit_app = app.clone();
+    state_blocking(&app, move |state| {
+        state
+            .player
+            .lock()
+            .map_err(|e| e.to_string())?
+            .remove(index)?;
+        emit_queue(&emit_app, state);
+        Ok(())
+    })
+    .await
 }
 
 /// Append local files (from a webview drag & drop) to the queue,
@@ -738,8 +816,8 @@ fn queue_remove(app: tauri::AppHandle, state: State<AppState>, index: usize) -> 
 /// tracks were added.
 #[tauri::command]
 async fn enqueue_files(app: tauri::AppHandle, paths: Vec<String>) -> Result<u32, String> {
-    let task_app = app.clone();
-    let added = tauri::async_runtime::spawn_blocking(move || {
+    let emit_app = app.clone();
+    state_blocking(&app, move |state| {
         let mut files: Vec<PathBuf> = Vec::new();
         for raw in &paths {
             let p = PathBuf::from(raw);
@@ -757,7 +835,6 @@ async fn enqueue_files(app: tauri::AppHandle, paths: Vec<String>) -> Result<u32,
                 files.push(p);
             }
         }
-        let state = task_app.state::<AppState>();
         let mut added = 0u32;
         {
             let mut player = state.player.lock().map_err(|e| e.to_string())?;
@@ -774,86 +851,101 @@ async fn enqueue_files(app: tauri::AppHandle, paths: Vec<String>) -> Result<u32,
                 added += 1;
             }
         }
-        Ok::<u32, String>(added)
+        emit_queue(&emit_app, state);
+        Ok(added)
     })
     .await
-    .map_err(|e| e.to_string())??;
-    let state = app.state::<AppState>();
-    emit_queue(&app, &state);
-    Ok(added)
 }
 
 /// Reorder the queue, keeping the cursor on the same track.
 #[tauri::command]
-fn queue_move(
-    app: tauri::AppHandle,
-    state: State<AppState>,
-    from: usize,
-    to: usize,
-) -> Result<(), String> {
-    state
-        .player
-        .lock()
-        .map_err(|e| e.to_string())?
-        .move_item(from, to)?;
-    emit_queue(&app, &state);
-    Ok(())
+async fn queue_move(app: tauri::AppHandle, from: usize, to: usize) -> Result<(), String> {
+    let emit_app = app.clone();
+    state_blocking(&app, move |state| {
+        state
+            .player
+            .lock()
+            .map_err(|e| e.to_string())?
+            .move_item(from, to)?;
+        emit_queue(&emit_app, state);
+        Ok(())
+    })
+    .await
 }
 
 /// Toggle queue shuffle; applies to explicit Next and auto-advance.
 #[tauri::command]
-fn set_shuffle(state: State<AppState>, on: bool) -> Result<bool, String> {
-    let mut p = state.player.lock().map_err(|e| e.to_string())?;
-    p.set_shuffle(on);
-    Ok(p.shuffle())
+async fn set_shuffle(app: tauri::AppHandle, on: bool) -> Result<bool, String> {
+    state_blocking(&app, move |state| {
+        let mut p = state.player.lock().map_err(|e| e.to_string())?;
+        p.set_shuffle(on);
+        Ok(p.shuffle())
+    })
+    .await
 }
 
 #[tauri::command]
-fn get_shuffle(state: State<AppState>) -> bool {
-    state.player.lock().map(|p| p.shuffle()).unwrap_or(false)
+async fn get_shuffle(app: tauri::AppHandle) -> bool {
+    state_blocking(&app, |state| {
+        Ok(state.player.lock().map(|p| p.shuffle()).unwrap_or(false))
+    })
+    .await
+    .unwrap_or(false)
 }
 
 /// Queue repeat: "off" | "all" | "one".
 #[tauri::command]
-fn set_repeat(state: State<AppState>, mode: String) -> Result<String, String> {
+async fn set_repeat(app: tauri::AppHandle, mode: String) -> Result<String, String> {
     let m = match mode.as_str() {
         "off" => RepeatMode::Off,
         "all" => RepeatMode::All,
         "one" => RepeatMode::One,
         other => return Err(format!("unknown repeat mode {other}")),
     };
-    let mut p = state.player.lock().map_err(|e| e.to_string())?;
-    p.set_repeat(m);
-    Ok(format!("{:?}", p.repeat()).to_lowercase())
+    state_blocking(&app, move |state| {
+        let mut p = state.player.lock().map_err(|e| e.to_string())?;
+        p.set_repeat(m);
+        Ok(format!("{:?}", p.repeat()).to_lowercase())
+    })
+    .await
 }
 
 #[tauri::command]
-fn get_repeat(state: State<AppState>) -> String {
-    state
-        .player
-        .lock()
-        .map(|p| format!("{:?}", p.repeat()).to_lowercase())
-        .unwrap_or_else(|_| "off".into())
+async fn get_repeat(app: tauri::AppHandle) -> String {
+    state_blocking(&app, |state| {
+        Ok(state
+            .player
+            .lock()
+            .map(|p| format!("{:?}", p.repeat()).to_lowercase())
+            .unwrap_or_else(|_| "off".into()))
+    })
+    .await
+    .unwrap_or_else(|_| "off".into())
 }
 
 #[tauri::command]
-fn get_volume(state: State<AppState>) -> f32 {
-    state.player.lock().map(|p| p.volume()).unwrap_or(1.0)
+async fn get_volume(app: tauri::AppHandle) -> f32 {
+    state_blocking(&app, |state| {
+        Ok(state.player.lock().map(|p| p.volume()).unwrap_or(1.0))
+    })
+    .await
+    .unwrap_or(1.0)
 }
 
 #[tauri::command]
-fn clear_queue(app: tauri::AppHandle, state: State<AppState>) -> Result<(), String> {
-    state.player.lock().map_err(|e| e.to_string())?.clear();
-    emit_queue(&app, &state);
-    Ok(())
+async fn clear_queue(app: tauri::AppHandle) -> Result<(), String> {
+    let emit_app = app.clone();
+    state_blocking(&app, move |state| {
+        state.player.lock().map_err(|e| e.to_string())?.clear();
+        emit_queue(&emit_app, state);
+        Ok(())
+    })
+    .await
 }
 
 /// Resolve the music dir: explicit `dir`, else `settings.music_dir`,
 /// expanding a leading `~`. Error strings are shown to the user.
-pub(crate) fn resolve_music_dir(
-    state: &State<AppState>,
-    dir: Option<String>,
-) -> Result<String, String> {
+pub(crate) fn resolve_music_dir(state: &AppState, dir: Option<String>) -> Result<String, String> {
     let dir = dir.or_else(|| state.settings.lock().ok().and_then(|s| s.music_dir.clone()));
     // First-run zero-config: fall back to the conventional ~/Music folder so
     // scanning works before the user ever opens Settings.
@@ -886,41 +978,34 @@ fn default_music_dir() -> Option<String> {
 #[tauri::command]
 async fn scan_library(
     app: tauri::AppHandle,
-    state: State<'_, AppState>,
     dir: Option<String>,
 ) -> Result<Vec<QueueItem>, String> {
-    let dir = resolve_music_dir(&state, dir)?;
-    let task_app = app.clone();
-    let items = tauri::async_runtime::spawn_blocking(move || {
+    let emit_app = app.clone();
+    state_blocking(&app, move |state| {
+        let dir = resolve_music_dir(state, dir)?;
         let items = noctbeat_core::library::scan(std::path::Path::new(&dir));
-        let state = task_app.state::<AppState>();
         {
             let mut player = state.player.lock().map_err(|e| e.to_string())?;
             player.set_queue(items.clone());
         }
-        Ok::<Vec<QueueItem>, String>(items)
+        emit_queue(&emit_app, state);
+        Ok(items)
     })
     .await
-    .map_err(|e| e.to_string())??;
-    let state = app.state::<AppState>();
-    emit_queue(&app, &state);
-    Ok(items)
 }
 
 /// Read-only scan: returns the library without replacing the queue
 /// (artist/album views browse without clobbering playback).
 #[tauri::command]
 async fn library_tracks(
-    state: State<'_, AppState>,
+    app: tauri::AppHandle,
     dir: Option<String>,
 ) -> Result<Vec<QueueItem>, String> {
-    let dir = resolve_music_dir(&state, dir)?;
-    let items = tauri::async_runtime::spawn_blocking(move || {
-        noctbeat_core::library::scan(std::path::Path::new(&dir))
+    state_blocking(&app, move |state| {
+        let dir = resolve_music_dir(state, dir)?;
+        Ok(noctbeat_core::library::scan(std::path::Path::new(&dir)))
     })
     .await
-    .map_err(|e| e.to_string())?;
-    Ok(items)
 }
 
 /// Replace the queue with `items` and start playing `index`
@@ -931,8 +1016,8 @@ async fn play_items(
     items: Vec<QueueItem>,
     index: usize,
 ) -> Result<(), String> {
-    let task_app = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let emit_app = app.clone();
+    state_blocking(&app, move |state| {
         if index >= items.len() {
             return Err(format!("no item at index {index}"));
         }
@@ -945,16 +1030,15 @@ async fn play_items(
         {
             return Err(format!("track file is missing: {}", target.path));
         }
-        let state = task_app.state::<AppState>();
-        let mut p = state.player.lock().map_err(|e| e.to_string())?;
-        p.set_queue(items);
-        p.play_index(index)
+        {
+            let mut p = state.player.lock().map_err(|e| e.to_string())?;
+            p.set_queue(items);
+            p.play_index(index)?;
+        }
+        emit_queue(&emit_app, state);
+        Ok(())
     })
     .await
-    .map_err(|e| e.to_string())??;
-    let state = app.state::<AppState>();
-    emit_queue(&app, &state);
-    Ok(())
 }
 
 /// Retune the live EQ (dB per band) and persist the choice.
@@ -1145,32 +1229,57 @@ fn set_sleep_timer(app: tauri::AppHandle, minutes: Option<u64>) -> Result<(), St
 
 /// OS audio output device names for the settings picker.
 #[tauri::command]
-fn list_outputs() -> Vec<String> {
-    audio::RodioOut::list_outputs()
+async fn list_outputs() -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(audio::RodioOut::list_outputs)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// Switch the output device live: swap the sink, persist the choice, and
 /// re-open the current track so playback resumes where it was.
 #[tauri::command]
-fn set_output_device(app: tauri::AppHandle, name: Option<String>) -> Result<(), String> {
-    let state = app.state::<AppState>();
-    {
-        // Hold the player lock across the whole swap: the poller can never
-        // observe the empty stream and mistake it for a finished track.
-        let mut player = state.player.lock().map_err(|e| e.to_string())?;
-        if let Some(rodio) = &state.rodio {
-            // Read the position from the old stream before it is dropped.
-            let (pos, playing) = player.reopen_snapshot();
-            rodio.set_device(name.as_deref())?;
-            player.reopen_current(pos, playing)?;
+async fn set_output_device(app: tauri::AppHandle, name: Option<String>) -> Result<(), String> {
+    let generation = app
+        .state::<AppState>()
+        .output_generation
+        .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        + 1;
+    let updated = state_blocking(&app, move |state| {
+        let _ops = state.output_ops.lock().map_err(|e| e.to_string())?;
+        if generation
+            < state
+                .output_applied
+                .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            // A newer switch already finished. This older worker must not
+            // rewind playback and settings to the previous device.
+            return Ok(None);
         }
+        {
+            // Hold the player lock across the whole swap: the poller can never
+            // observe the empty stream and mistake it for a finished track.
+            let mut player = state.player.lock().map_err(|e| e.to_string())?;
+            if let Some(rodio) = &state.rodio {
+                // Read the position from the old stream before it is dropped.
+                let (pos, playing) = player.reopen_snapshot();
+                rodio.set_device(name.as_deref())?;
+                player.reopen_current(pos, playing)?;
+            }
+        }
+        // Persist after playback is already safe — a save failure must not
+        // strand the track on the new sink.
+        let mut s = state.settings.lock().map_err(|e| e.to_string())?;
+        s.audio_output = name;
+        s.save(&state.settings_path).map_err(|e| e.to_string())?;
+        state
+            .output_applied
+            .store(generation, std::sync::atomic::Ordering::SeqCst);
+        Ok::<Option<Settings>, String>(Some(s.clone()))
+    })
+    .await?;
+    if let Some(updated) = updated {
+        let _ = app.emit("settings", updated);
     }
-    // Persist after playback is already safe — a save failure must not
-    // strand the track on the new sink.
-    let mut s = state.settings.lock().map_err(|e| e.to_string())?;
-    s.audio_output = name;
-    s.save(&state.settings_path).map_err(|e| e.to_string())?;
-    let _ = app.emit("settings", s.clone());
     Ok(())
 }
 
@@ -2619,6 +2728,12 @@ pub fn run() {
         .manage(AppState {
             source: Mutex::new(source),
             player: Mutex::new(local_player),
+            pending_seek: Mutex::new(None),
+            pending_volume: Mutex::new(None),
+            playlist_ops: Mutex::new(()),
+            output_ops: Mutex::new(()),
+            output_generation: std::sync::atomic::AtomicU64::new(0),
+            output_applied: std::sync::atomic::AtomicU64::new(0),
             settings: settings_arc,
             playlist_backups: Mutex::new(std::collections::HashMap::new()),
             settings_path: settings_path.clone(),
