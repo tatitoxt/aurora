@@ -154,10 +154,6 @@ export default function Browse() {
   /* Serialized: a second remove before the first lands would hand
      playlist_remove_track an index that no longer exists in the file. */
   const plRemoving = useRef(false);
-  /* Artist catalog results are static for the session — cache by
-     artist so revisiting a page doesn't re-hit the extension. */
-  const arCatalogCache = useRef(new Map<string, CatalogSong[]>());
-  const alCatalogCache = useRef(new Map<string, CatalogSong[]>());
   /* Rail playlist item highlighted as a drop target while a track
      row is dragged over it. */
   const [plDrop, setPlDrop] = useState<string | null>(null);
@@ -607,40 +603,39 @@ export default function Browse() {
     setArLoading(true);
     setArSongs([]);
     setArLocal([]);
+    let live = true;
     /* Local library rows first: they play without a provider tab. */
     void bridge
       .libraryTracks()
-      .then((ts) =>
+      .then((ts) => {
+        if (!live) return;
         setArLocal(
           ts.filter(
             (t) =>
               t.track.artist.trim().toLowerCase() ===
               name.trim().toLowerCase(),
           ),
-        ),
-      )
+        );
+      })
       .catch(() => {});
-    const cached = arCatalogCache.current.get(name.trim().toLowerCase());
-    if (cached) {
-      setArSongs(cached);
-      setArLoading(false);
-      return;
-    }
     void bridge
       .catalogSearch(name)
       /* catalogSearch matches the term anywhere (title, album);
          an artist page must list that artist's own catalog — the
          same credit filter SearchPanel applies internally. */
       .then((r) => {
+        if (!live) return;
         const songs = r.filter((s) =>
           s.artist.toLowerCase().includes(name.trim().toLowerCase()),
         );
-        arCatalogCache.current.set(name.trim().toLowerCase(), songs);
         setArSongs(songs);
       })
-      .catch(fail)
-      .finally(() => setArLoading(false));
+      .catch((e) => live && fail(e))
+      .finally(() => live && setArLoading(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
+    return () => {
+      live = false;
+    };
   }, [view]);
 
   /* Catalog album page: iTunes exposes albums through song search
@@ -656,21 +651,16 @@ export default function Browse() {
     const collectionId = Number.isSafeInteger(maybeId) && maybeId > 0 ? maybeId : undefined;
     const artist = decodeURIComponent(payload.slice(0, sep));
     const album = decodeURIComponent(collectionId != null ? rest.slice(0, idSeparator) : rest);
-    const key = `${artist.toLowerCase()}:${album.toLowerCase()}:${collectionId ?? ""}`;
     setAlLoading(true);
     setAlSongs([]);
     setAlCollectionId(collectionId);
-    const cached = alCatalogCache.current.get(key);
-    if (cached) {
-      setAlSongs(cached);
-      setAlLoading(false);
-      return;
-    }
     const load = collectionId != null
       ? bridge.catalogCollection(collectionId)
       : bridge.catalogSearch(`${album} ${artist}`);
+    let live = true;
     void load
       .then((r) => {
+        if (!live) return;
         const byCollection = collectionId != null
           ? r.filter((s) => s.collectionId === collectionId)
           : [];
@@ -694,12 +684,14 @@ export default function Browse() {
             (a.discNumber ?? 1) - (b.discNumber ?? 1) ||
             (a.trackNumber ?? Number.MAX_SAFE_INTEGER) - (b.trackNumber ?? Number.MAX_SAFE_INTEGER),
           );
-        alCatalogCache.current.set(key, rows);
         setAlSongs(rows);
       })
-      .catch(fail)
-      .finally(() => setAlLoading(false));
+      .catch((e) => live && fail(e))
+      .finally(() => live && setAlLoading(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
+    return () => {
+      live = false;
+    };
   }, [view]);
 
   /* "Show all" pulls a longer history than the Home preview row. */

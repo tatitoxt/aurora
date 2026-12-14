@@ -25,6 +25,80 @@ describe("catalog album metadata", () => {
     }
   });
 
+  it("shares in-flight searches and reuses normalized results", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      json: async () => ({ results: [] }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      await Promise.all([
+        bridge.catalogSearch("Cache Artist"),
+        bridge.catalogSearch(" cache   artist "),
+      ]);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      await bridge.catalogSearch("CACHE ARTIST");
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("expires catalog search results instead of keeping them forever", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      json: async () => ({ results: [] }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+    try {
+      await bridge.catalogSearch("Expiring Artist");
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      now.mockReturnValue(1_000_000 + 31 * 60 * 1000);
+      await bridge.catalogSearch("expiring artist");
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      now.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("does not cache the browser demo fallback after a catalog failure", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce({
+        json: async () => ({
+          results: [{ trackName: "Real Track", artistName: "Fallback Artist" }],
+        }),
+      });
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const fallback = await bridge.catalogSearch("Fallback Artist");
+      expect(fallback.length).toBeGreaterThan(0);
+      const real = await bridge.catalogSearch("fallback artist");
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(real[0]?.title).toBe("Real Track");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("reuses repeated collection lookups", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      json: async () => ({ results: [
+        { wrapperType: "collection", collectionId: 77 },
+        { wrapperType: "track", collectionId: 77, trackName: "Track", artistName: "Artist" },
+      ] }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      await bridge.catalogCollection(77);
+      await bridge.catalogCollection(77);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("loads a selected collection from the iTunes lookup endpoint", async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       json: async () => ({ results: [
