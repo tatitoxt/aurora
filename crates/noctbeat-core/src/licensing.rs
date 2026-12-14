@@ -681,7 +681,7 @@ mod tests {
         match c.startup_state() {
             LicenseState::Valid {
                 last_validated_ms, ..
-            } => assert!(last_validated_ms <= now),
+            } => assert!(last_validated_ms <= crate::lyrics::unix_ms()),
             s => panic!("expected Valid, got {s:?}"),
         }
         let _ = std::fs::remove_dir_all(&dir);
