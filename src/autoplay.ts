@@ -53,7 +53,7 @@ const trackKey = (title: string, artist: string) =>
 
 /** Choose the next radio queue: fresh same-artist tracks first, then fresh
  * library tracks. Recently heard tracks only fill the remaining slots, and
- * the ended track is never eligible for immediate replay. */
+ * the exact ended library item is never eligible for immediate replay. */
 export function buildRadioQueue(
   items: QueueItem[],
   ended: Track,
@@ -61,10 +61,10 @@ export function buildRadioQueue(
   rand: () => number = Math.random,
 ): QueueItem[] {
   const artist = ended.artist.trim().toLowerCase();
-  const endedKey = trackKey(ended.title, ended.artist);
-  const seen = new Set([endedKey]);
+  const seen = new Set([ended.id]);
   const candidates = items.filter((it) => {
-    const key = trackKey(it.track.title, it.track.artist);
+    if (it.track.id === ended.id || it.path === ended.id) return false;
+    const key = it.path || it.track.id;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;

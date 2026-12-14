@@ -66,7 +66,24 @@ describe("buildRadioQueue", () => {
     expect(radio.map((it) => it.track.title)).toEqual(["Already heard"]);
   });
 
-  it("does not queue duplicate copies of the same title and artist", () => {
+  it("keeps distinct untagged files that share fallback metadata", () => {
+    const first = item("Song", "Unknown artist");
+    first.track.id = "/a/Song.mp3";
+    first.path = "/a/Song.mp3";
+    const second = item("Song", "Unknown artist");
+    second.track.id = "/b/Song.mp3";
+    second.path = "/b/Song.mp3";
+    const radio = buildRadioQueue(
+      [item("Ended", "Artist A"), first, second],
+      track("Ended", "Artist A"),
+      [],
+      rand,
+    );
+
+    expect(radio).toHaveLength(2);
+  });
+
+  it("does not queue the same library entry twice", () => {
     const radio = buildRadioQueue(
       [
         item("Ended", "Artist A"),
