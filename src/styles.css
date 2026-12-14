@@ -1743,6 +1743,15 @@ button.fs__extdl { padding: 0; border: 0; background: none; font: inherit; font-
   box-shadow: 0 0 8px rgba(52, 211, 153, 0.55);
   animation: srcpulse 2.4s ease-in-out infinite;
 }
+.srcdot--warn {
+  background: #fbbf24;
+  box-shadow: 0 0 8px rgba(251, 191, 36, 0.5);
+}
+.srcdot--lost {
+  background: #f87171;
+  box-shadow: none;
+  animation: none;
+}
 @keyframes srcpulse { 50% { opacity: 0.55; } }
 @media (prefers-reduced-motion: reduce) { .srcdot { animation: none; } }
 

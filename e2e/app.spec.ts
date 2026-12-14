@@ -44,6 +44,7 @@ test("listen-along web sessions expose a typeable code and accept typed codes", 
   await page.goto(`${APP}/#/settings`);
   await page.getByRole("button", { name: "Host on web" }).click();
   await expect(page.locator(".listen__codebox")).toContainText("K7M4-Q2XA");
+  await expect(page.locator('[data-setgrp="listen"]')).toContainText("Connected");
   await expect(page.getByRole("button", { name: "Copy code" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Copy link" })).toBeVisible();
   await page.getByRole("button", { name: "Copy code" }).click();
@@ -54,6 +55,7 @@ test("listen-along web sessions expose a typeable code and accept typed codes", 
   await page.getByPlaceholder("Friend's code or link").fill("k7m4-q2xa");
   await page.getByRole("button", { name: "Join" }).click();
   await expect(page.locator('[data-setgrp="listen"]')).toContainText("noctbeat-relay.onrender.com/K7M4Q2XA");
+  await expect(page.locator('[data-setgrp="listen"]')).toContainText("Connected");
 });
 
 test("command palette follows the selected language", async ({ page }) => {

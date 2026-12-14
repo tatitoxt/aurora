@@ -59,6 +59,14 @@ impl Broadcast {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ListenConnection {
+    Connected,
+    Reconnecting,
+    Lost,
+}
+
 #[derive(Debug, Clone, Default, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ListenStatus {
@@ -77,6 +85,8 @@ pub struct ListenStatus {
     pub following: Option<String>,
     /// Last host snapshot couldn't be matched in the local library.
     pub missing_track: Option<String>,
+    /// Live/reconnecting/lost health of the active host or follow session.
+    pub connection: Option<ListenConnection>,
     pub last_error: Option<String>,
 }
 
@@ -311,7 +321,18 @@ struct FollowShared {
     /// (When it arrived, what arrived). Expires via FOLLOW_STALE.
     latest: Option<(Instant, Broadcast)>,
     host_name: Option<String>,
+    /// Last time the host itself was confirmed live, even if it had not
+    /// published a track yet. Relay rooms use X-Room-Age-Ms for this.
+    last_live: Option<Instant>,
     last_error: Option<String>,
+}
+
+struct FetchOutcome {
+    broadcast: Option<Broadcast>,
+    /// Whether the host/room is still live. A stale relay room can answer
+    /// successfully while its host is already gone, so this is tracked
+    /// separately from the transport succeeding.
+    live: bool,
 }
 
 /// Polls a host's `/state` on a worker thread; the poller reads `latest()`.
@@ -341,9 +362,14 @@ impl Endpoint {
             Self::Tcp { addr: a, key: k }
         }
     }
-    fn fetch(&self) -> Result<Option<Broadcast>, String> {
+    fn fetch(&self) -> Result<FetchOutcome, String> {
         match self {
-            Self::Tcp { addr, key } => fetch_broadcast(addr, key.as_deref()),
+            Self::Tcp { addr, key } => {
+                fetch_broadcast(addr, key.as_deref()).map(|broadcast| FetchOutcome {
+                    broadcast,
+                    live: true,
+                })
+            }
             Self::Url(u) => fetch_broadcast_url(u),
         }
     }
@@ -363,10 +389,15 @@ impl Follower {
         let ep = Endpoint::parse(addr);
         let shown = ep.display();
         // One probe up front so join() can fail fast on a bad address.
-        let b = ep.fetch().map_err(|e| format!("{shown}: {e}"))?;
+        let outcome = ep.fetch().map_err(|e| format!("{shown}: {e}"))?;
+        if !outcome.live {
+            return Err(format!("{shown}: host is offline"));
+        }
+        let b = outcome.broadcast;
         let shared = Arc::new(Mutex::new(FollowShared {
             latest: b.clone().map(|b| (Instant::now(), b)),
             host_name: b.map(|x| x.host),
+            last_live: Some(Instant::now()),
             last_error: None,
         }));
         let alive = Arc::new(AtomicBool::new(true));
@@ -376,10 +407,13 @@ impl Follower {
             while a.load(Ordering::Relaxed) {
                 std::thread::sleep(Duration::from_millis(800));
                 match ep.fetch() {
-                    Ok(mut b) => {
+                    Ok(mut outcome) => {
                         let mut g = s.lock().unwrap();
                         g.last_error = None;
-                        if let Some(b) = b.take() {
+                        if outcome.live {
+                            g.last_live = Some(Instant::now());
+                        }
+                        if let Some(b) = outcome.broadcast.take() {
                             g.host_name = Some(b.host.clone());
                             g.latest = Some((Instant::now(), b));
                         }
@@ -411,6 +445,17 @@ impl Follower {
         self.shared.lock().unwrap().host_name.clone()
     }
 
+    /// Follower health: fresh host heartbeats are connected; a short gap
+    /// may recover, while a long silence means the session is effectively gone.
+    pub fn connection(&self) -> ListenConnection {
+        let last_live = self.shared.lock().unwrap().last_live;
+        match last_live {
+            Some(t) if t.elapsed() < FOLLOW_STALE => ListenConnection::Connected,
+            Some(t) if t.elapsed() < Duration::from_secs(20) => ListenConnection::Reconnecting,
+            _ => ListenConnection::Lost,
+        }
+    }
+
     pub fn last_error(&self) -> Option<String> {
         self.shared.lock().unwrap().last_error.clone()
     }
@@ -424,7 +469,7 @@ impl Drop for Follower {
 
 /// `GET <url>` through ureq — DNS, TLS and plain HTTP all handled. Used
 /// for relay room URLs and for `http://…` share links alike.
-fn fetch_broadcast_url(url: &str) -> Result<Option<Broadcast>, String> {
+fn fetch_broadcast_url(url: &str) -> Result<FetchOutcome, String> {
     let resp = ureq::get(url)
         .timeout(Duration::from_secs(4))
         .call()
@@ -435,14 +480,17 @@ fn fetch_broadcast_url(url: &str) -> Result<Option<Broadcast>, String> {
         })?;
     // Relays report how long ago the host last pushed; past the freshness
     // window the cached body is a dead session's leftover — treat it as no
-    // broadcast so followers release instead of rewinding into stale data.
-    if resp
+    // broadcast and mark the host offline so the UI can show a lost session.
+    let live = resp
         .header("x-room-age-ms")
         .and_then(|v| v.parse::<u64>().ok())
-        .map(|age| age > ROOM_PUSH_STALE_MS)
-        .unwrap_or(false)
-    {
-        return Ok(None);
+        .map(|age| age <= ROOM_PUSH_STALE_MS)
+        .unwrap_or(true);
+    if !live {
+        return Ok(FetchOutcome {
+            broadcast: None,
+            live: false,
+        });
     }
     let text = resp
         .into_string()
@@ -452,7 +500,10 @@ fn fetch_broadcast_url(url: &str) -> Result<Option<Broadcast>, String> {
     if let Some(b) = b.as_mut() {
         b.received_at = Some(Instant::now());
     }
-    Ok(b)
+    Ok(FetchOutcome {
+        broadcast: b,
+        live: true,
+    })
 }
 
 /// A relay room untouched for longer than this is a dead host's cache —
@@ -468,6 +519,8 @@ pub struct RelayHost {
     alive: Arc<AtomicBool>,
     peers: Arc<Mutex<usize>>,
     last_error: Arc<Mutex<Option<String>>>,
+    last_success: Arc<Mutex<Option<Instant>>>,
+    last_error_since: Arc<Mutex<Option<Instant>>>,
     /// `http(s)://relay/<key>` — what friends paste to join.
     pub url: String,
     pub key: String,
@@ -496,11 +549,15 @@ impl RelayHost {
         let alive = Arc::new(AtomicBool::new(true));
         let peers = Arc::new(Mutex::new(0usize));
         let last_error = Arc::new(Mutex::new(None::<String>));
+        let last_success = Arc::new(Mutex::new(None::<Instant>));
+        let last_error_since = Arc::new(Mutex::new(None::<Instant>));
         {
             let s = Arc::clone(&shared);
             let a = Arc::clone(&alive);
             let p = Arc::clone(&peers);
             let e = Arc::clone(&last_error);
+            let ok_at = Arc::clone(&last_success);
+            let err_since = Arc::clone(&last_error_since);
             let post = url.clone();
             std::thread::spawn(move || {
                 let mut posted_seq = 0u64;
@@ -537,6 +594,8 @@ impl RelayHost {
                             posted_seq = seq;
                             last_push = Instant::now();
                             *e.lock().unwrap() = None;
+                            *ok_at.lock().unwrap() = Some(Instant::now());
+                            *err_since.lock().unwrap() = None;
                             if let Ok(Ok(v)) = resp
                                 .into_string()
                                 .map(|s| serde_json::from_str::<serde_json::Value>(&s))
@@ -548,6 +607,10 @@ impl RelayHost {
                         }
                         Err(err) => {
                             *e.lock().unwrap() = Some(format!("relay unreachable: {err}"));
+                            let mut since = err_since.lock().unwrap();
+                            if since.is_none() {
+                                *since = Some(Instant::now());
+                            }
                         }
                     }
                 }
@@ -558,6 +621,8 @@ impl RelayHost {
             alive,
             peers,
             last_error,
+            last_success,
+            last_error_since,
             url,
             key,
         })
@@ -594,6 +659,23 @@ impl RelayHost {
     /// like an active session in the UI.
     pub fn last_error(&self) -> Option<String> {
         self.last_error.lock().unwrap().clone()
+    }
+
+    /// Web-host health. A fresh failure can recover, but twenty seconds
+    /// without a successful relay push means friends no longer see a live room.
+    pub fn connection(&self) -> ListenConnection {
+        let err_since = *self.last_error_since.lock().unwrap();
+        let Some(err_since) = err_since else {
+            return ListenConnection::Connected;
+        };
+        let ok_at = *self.last_success.lock().unwrap();
+        if ok_at.is_some_and(|t| t.elapsed() < Duration::from_secs(20))
+            || (ok_at.is_none() && err_since.elapsed() < Duration::from_secs(20))
+        {
+            ListenConnection::Reconnecting
+        } else {
+            ListenConnection::Lost
+        }
     }
 }
 
@@ -989,5 +1071,64 @@ mod tests {
     fn relay_host_rejects_bad_base() {
         assert!(RelayHost::start("not-a-url", "x").is_none());
         assert!(RelayHost::start("", "x").is_none());
+    }
+
+    fn response_server(response: &'static str) -> String {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        std::thread::spawn(move || {
+            while let Ok((mut stream, _)) = listener.accept() {
+                std::thread::spawn(move || {
+                    let mut buf = [0u8; 1024];
+                    let _ = stream.read(&mut buf);
+                    let _ = stream.write_all(response.as_bytes());
+                });
+            }
+        });
+        addr
+    }
+
+    #[test]
+    fn stale_relay_room_is_offline_not_connected() {
+        let addr = response_server(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nX-Room-Age-Ms: 9000\r\nContent-Length: 4\r\nConnection: close\r\n\r\nnull",
+        );
+        let url = format!("http://{addr}/K7M4Q2XA");
+        let outcome = fetch_broadcast_url(&url).unwrap();
+        assert!(!outcome.live);
+        assert!(outcome.broadcast.is_none());
+
+        let err = match Follower::join(&url) {
+            Err(err) => err,
+            Ok(_) => panic!("stale relay room must not be joinable"),
+        };
+        assert!(err.contains("host is offline"), "{err}");
+    }
+
+    #[test]
+    fn fresh_empty_relay_room_still_counts_as_live() {
+        let addr = response_server(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nX-Room-Age-Ms: 1000\r\nContent-Length: 4\r\nConnection: close\r\n\r\nnull",
+        );
+        let outcome = fetch_broadcast_url(&format!("http://{addr}/K7M4Q2XA")).unwrap();
+        assert!(outcome.live);
+        assert!(outcome.broadcast.is_none());
+    }
+
+    #[test]
+    fn follower_connection_degrades_connected_reconnecting_lost() {
+        let follower_at = |age_secs: u64| Follower {
+            shared: Arc::new(Mutex::new(FollowShared {
+                latest: None,
+                host_name: None,
+                last_live: Some(Instant::now() - Duration::from_secs(age_secs)),
+                last_error: None,
+            })),
+            alive: Arc::new(AtomicBool::new(false)),
+            addr: "test".into(),
+        };
+        assert_eq!(follower_at(1).connection(), ListenConnection::Connected);
+        assert_eq!(follower_at(5).connection(), ListenConnection::Reconnecting);
+        assert_eq!(follower_at(21).connection(), ListenConnection::Lost);
     }
 }

@@ -1990,6 +1990,12 @@ impl AnyHost {
             Self::Wan(h) => h.last_error(),
         }
     }
+    fn connection(&self) -> listen::ListenConnection {
+        match self {
+            Self::Lan(_) => listen::ListenConnection::Connected,
+            Self::Wan(h) => h.connection(),
+        }
+    }
 }
 
 fn listen_status_of(state: &AppState) -> listen::ListenStatus {
@@ -2002,6 +2008,7 @@ fn listen_status_of(state: &AppState) -> listen::ListenStatus {
             st.host_transport = Some(h.transport().to_string());
             st.host_name = Some(h.name());
             st.peers = h.peers();
+            st.connection = Some(h.connection());
             st.last_error = h.last_error();
         }
     }
@@ -2013,6 +2020,7 @@ fn listen_status_of(state: &AppState) -> listen::ListenStatus {
                 format!("http://{}", f.addr)
             });
             st.host_name = f.host_name().or(st.host_name);
+            st.connection = Some(f.connection());
             st.last_error = f.last_error();
         }
     }
