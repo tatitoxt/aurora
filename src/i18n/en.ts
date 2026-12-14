@@ -82,7 +82,6 @@ const en = {
   "set.minutes90": "90 min",
   "set.licensed": "Licensed",
   "set.licensedOffline": "Licensed (offline grace)",
-  "set.deleteProfile": "Delete profile",
   // premium
   "prem.title": "Noctbeat Premium",
   "prem.copy": "Fullscreen music video, synced karaoke lyrics, desktop lyrics and the floating HUD.",

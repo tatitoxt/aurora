@@ -143,7 +143,6 @@ const zh: Record<keyof typeof en, string> = {
   "set.minutes90": "90\u5206\u949f",
   "set.licensed": "\u5df2\u6388\u6743",
   "set.licensedOffline": "\u5df2\u6388\u6743\uff08\u79bb\u7ebf\u5bbd\u9650\uff09",
-  "set.deleteProfile": "\u5220\u9664\u914d\u7f6e\u6863",
   "prem.title": "Noctbeat Premium",
   "prem.copy": "全屏音乐视频、同步卡拉 OK 歌词、桌面歌词和浮动 HUD。",
   "prem.upgrade": "升级",
