@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { monthLabel, wrappedModel } from "../wrapped";
 import type { Wrapped } from "../bridge";
+import { canonicalLocale, formatDuration } from "../lib";
 
 const base: Wrapped = {
   month: "2026-01",
@@ -21,6 +22,11 @@ describe("monthLabel", () => {
   });
   it("falls back on malformed input", () => {
     expect(monthLabel("nope")).toBe("nope");
+  });
+  it("accepts underscore locales and falls back for invalid ones", () => {
+    expect(canonicalLocale("es_ES")).toBe("es-ES");
+    expect(formatDuration(65_000, "es_ES")).toBe("1 min");
+    expect(formatDuration(3_600_000, "!!")).toBe("1 hr");
   });
 });
 

@@ -5,10 +5,21 @@ export function formatTime(ms: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
+/** Canonical BCP-47 locale for Intl, accepting legacy underscore tags and
+ * falling back to English instead of throwing on imported settings. */
+export function canonicalLocale(lang: string): string {
+  try {
+    return Intl.getCanonicalLocales(lang.replace(/_/g, "-"))[0] ?? "en";
+  } catch {
+    return "en";
+  }
+}
+
 /** Compact localized duration for stats surfaces ("5 min", "2 h 5 min"). */
 export function formatDuration(ms: number, lang: string): string {
+  const locale = canonicalLocale(lang);
   const unit = (value: number, name: "second" | "minute" | "hour") =>
-    new Intl.NumberFormat(lang, {
+    new Intl.NumberFormat(locale, {
       style: "unit",
       unit: name,
       unitDisplay: "short",
