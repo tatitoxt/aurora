@@ -93,6 +93,11 @@ test("settings uses the neutral responsive shell instead of the muddy artwork wa
     await expect(page.locator('[data-setgrp="listen"]')).toContainText("Listen with friends");
     await expect(page.locator('[data-setgrp="license"]')).toContainText("Premium");
     await expect(page.locator('[data-setgrp="windows"]')).toContainText("Settings backup");
+    await expect(page.locator('[data-setgrp="windows"]')).toContainText("Diagnostics");
+    const diagnosticsButton = page.locator('[data-setgrp="windows"] button', { hasText: "Copy diagnostics" });
+    await expect(diagnosticsButton).toBeVisible();
+    await diagnosticsButton.click();
+    await expect(page.locator('[data-setgrp="windows"]')).toContainText("Diagnostics ready");
     await expect(page.locator(".settings-shell")).not.toContainText("GitHub");
     await expect(page.locator(".settings-shell")).not.toContainText("Live tray icon");
     await expect(page.locator(".settings-shell")).not.toContainText("Floating HUD");

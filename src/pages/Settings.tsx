@@ -33,6 +33,15 @@ function formatListenCode(code: string) {
   return code.length > 4 ? `${code.slice(0, 4)}-${code.slice(4)}` : code;
 }
 
+/** Remove bearer material before a support snapshot leaves the machine. */
+function redactSessionSecrets(text: string | null) {
+  if (!text) return null;
+  return text
+    .replace(/https?:\/\/\S+/gi, "<redacted-url>")
+    .replace(/\b[A-Z2-9]{4}-?[A-Z2-9]{4}\b/g, "<redacted-code>")
+    .replace(/\b[a-f0-9]{16}\b/gi, "<redacted-token>");
+}
+
 async function copyText(text: string) {
   try {
     await navigator.clipboard.writeText(text);
@@ -136,6 +145,79 @@ export default function Settings() {
         if (path) setBackupNote(t("set.backupDone"));
       })
       .catch(() => setBackupNote(t("set.backupFailed")));
+  };
+
+  const [diagNote, setDiagNote] = useState("");
+  const [diagJson, setDiagJson] = useState<string | null>(null);
+  const copyDiagnostics = () => {
+    setDiagNote("");
+    if (diagJson) {
+      void copyText(diagJson).then((ok) => {
+        if (ok) setDiagJson(null);
+        setDiagNote(t(ok ? "share.copied" : "share.copyUnavailable"));
+      });
+      return;
+    }
+    void Promise.all([
+      bridge.getSettings(),
+      bridge.getLicenseState(),
+      bridge.getExtStatus().catch(() => null),
+      bridge.getQueue().catch(() => ({ items: [], currentIndex: null })),
+      bridge.getNowPlaying().catch(() => null),
+    ])
+      .then(([st, lic, ext, queue, playing]) => {
+        const {
+          licenseKey: _licenseKey,
+          hudPosition: _hudPosition,
+          deskLyricsPosition: _deskLyricsPosition,
+          sleepTimerEndsMs: _sleepTimerEndsMs,
+          musicDir,
+          ...portable
+        } = st;
+        const diagnostics = {
+          generatedAt: new Date().toISOString(),
+          app: {
+            name: branding.productName,
+            version: branding.version,
+            platform: navigator.platform,
+            tauri: bridge.isTauri(),
+            language: st.language,
+          },
+          settings: {
+            ...portable,
+            musicDir: musicDir ? "<set>" : null,
+          },
+          license: {
+            state: lic.state,
+            reason: lic.state === "invalid" ? lic.reason : undefined,
+          },
+          bridge: ext && ext.tabs > 0
+            ? { connected: true, tabs: ext.tabs, providers: ext.providers ?? (ext.provider ? [ext.provider] : []) }
+            : { connected: false, tabs: 0, providers: [] },
+          playback: {
+            status: playing?.status ?? "unknown",
+            positionMs: playing?.positionMs ?? null,
+            queueLength: queue.items.length,
+            currentIndex: queue.currentIndex,
+            track: playing?.track
+              ? {
+                  title: playing.track.title,
+                  artist: playing.track.artist,
+                  durationMs: playing.track.durationMs,
+                }
+              : null,
+          },
+          listen: {
+            hosting: lst?.hosting ?? false,
+            following: Boolean(lst?.following),
+            peers: lst?.peers ?? 0,
+            lastError: redactSessionSecrets(lst?.lastError ?? null),
+          },
+        };
+        setDiagJson(JSON.stringify(diagnostics, null, 2));
+        setDiagNote(t("set.diagnosticsReady"));
+      })
+      .catch(() => setDiagNote(t("share.copyUnavailable")));
   };
 
   useEffect(() => {
@@ -603,6 +685,14 @@ export default function Settings() {
             <button onClick={importBackup}>{t("set.import")}</button>
           </div>
           {backupNote && <span className="share__note" role="status">{backupNote}</span>}
+        </div>
+        <div className="field">
+          <span>{t("set.diagnostics")}</span>
+          <span className="license-note">{t("set.diagnosticsNote")}</span>
+          <div className="seg seg--actions">
+            <button onClick={copyDiagnostics}>{t("set.copyDiagnostics")}</button>
+          </div>
+          {diagNote && <span className="share__note" role="status">{diagNote}</span>}
         </div>
 
         </div>
