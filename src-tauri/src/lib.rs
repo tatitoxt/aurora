@@ -87,6 +87,8 @@ pub(crate) struct AppState {
     /// Host track we already reported as unmatchable — avoids rescanning
     /// the library every sync tick.
     pub(crate) listen_missing: Mutex<Option<String>>,
+    /// Host track whose library scan is already running on a blocking worker.
+    pub(crate) listen_scanning: Mutex<Option<String>>,
     /// Last listen status emitted; the event only fires on change.
     pub(crate) listen_emitted: Mutex<String>,
     /// Tray icon handle for the live cover + beat ring (iBaila-style).
@@ -2325,6 +2327,7 @@ async fn listen_join(
     *state.listen_follower.lock().map_err(|e| e.to_string())? = Some(f);
     *state.listen_host.lock().map_err(|e| e.to_string())? = None;
     *state.listen_missing.lock().map_err(|e| e.to_string())? = None;
+    *state.listen_scanning.lock().map_err(|e| e.to_string())? = None;
     Ok(listen_status_of(&state))
 }
 
@@ -2336,7 +2339,31 @@ fn listen_leave(state: State<AppState>) -> listen::ListenStatus {
     if let Ok(mut m) = state.listen_missing.lock() {
         *m = None;
     }
+    if let Ok(mut scanning) = state.listen_scanning.lock() {
+        *scanning = None;
+    }
     listen_status_of(&state)
+}
+
+fn converge_listen_index(
+    player: &mut LocalPlayer,
+    index: usize,
+    current_track_id: &str,
+    position_ms: u64,
+    playing: bool,
+) {
+    let should_play = player
+        .queue()
+        .get(index)
+        .map(|it| it.track.id != current_track_id)
+        .unwrap_or(false);
+    if should_play {
+        let _ = player.play_index(index);
+    }
+    let _ = player.seek(position_ms);
+    if !playing && player.status() == PlaybackStatus::Playing {
+        let _ = player.control(Control::PlayPause);
+    }
 }
 
 /// Follower convergence, run at ~1Hz from the poller: locate the host's
@@ -2392,30 +2419,53 @@ fn apply_listen_sync(app: &tauri::AppHandle, state: &State<AppState>, local: &No
             playing,
         } => {
             let key = format!("{}|{}", title, artist);
-            // The queue is cheap; a full library scan only runs once per
-            // unmatched track (listens_missing caches the failure).
-            let mut player = match state.player.lock() {
-                Ok(p) => p,
-                Err(_) => return,
-            };
             let want = (listen::norm(&title), listen::norm(&artist));
-            let idx = player.queue().iter().position(|it| {
-                listen::norm(&it.track.title) == want.0 && listen::norm(&it.track.artist) == want.1
+            let current_track_id = local
+                .track
+                .as_ref()
+                .map(|t| t.id.clone())
+                .unwrap_or_default();
+            // The queue lookup is cheap and stays synchronous. A library scan
+            // is neither cheap nor lock-free, so it must not run while holding
+            // the player mutex nor on the 200ms poller thread.
+            let idx = state.player.lock().ok().and_then(|player| {
+                player.queue().iter().position(|it| {
+                    listen::norm(&it.track.title) == want.0
+                        && listen::norm(&it.track.artist) == want.1
+                })
             });
-            let idx = match idx {
-                Some(i) => Some(i),
-                None => {
-                    let already = state
-                        .listen_missing
-                        .lock()
-                        .map(|m| m.as_deref() == Some(key.as_str()))
-                        .unwrap_or(false);
-                    if already {
-                        None
-                    } else {
+            if let Some(i) = idx {
+                if let Ok(mut player) = state.player.lock() {
+                    converge_listen_index(&mut player, i, &current_track_id, position_ms, playing);
+                }
+                if let Ok(mut m) = state.listen_missing.lock() {
+                    if m.as_deref() == Some(key.as_str()) {
+                        *m = None;
+                    }
+                }
+            } else {
+                let already = state
+                    .listen_missing
+                    .lock()
+                    .map(|m| m.as_deref() == Some(key.as_str()))
+                    .unwrap_or(false);
+                let scan_busy = state
+                    .listen_scanning
+                    .lock()
+                    .map(|scanning| scanning.is_some())
+                    .unwrap_or(false);
+                if !already && !scan_busy {
+                    if let Ok(mut scanning) = state.listen_scanning.lock() {
+                        *scanning = Some(key.clone());
+                    }
+                    let scan_app = app.clone();
+                    let scan_key = key.clone();
+                    tauri::async_runtime::spawn_blocking(move || {
+                        let state = scan_app.state::<AppState>();
+                        let st = state.inner();
                         // One scan per unmatched track: the match is then
                         // enqueued so the follower's queue stays intact.
-                        let item = resolve_music_dir(state, None)
+                        let item = resolve_music_dir(st, None)
                             .ok()
                             .map(|d| noctbeat_core::library::scan(std::path::Path::new(&d)))
                             .unwrap_or_default()
@@ -2424,46 +2474,86 @@ fn apply_listen_sync(app: &tauri::AppHandle, state: &State<AppState>, local: &No
                                 listen::norm(&it.track.title) == want.0
                                     && listen::norm(&it.track.artist) == want.1
                             });
+                        let latest = st
+                            .listen_follower
+                            .lock()
+                            .ok()
+                            .and_then(|f| f.as_ref().and_then(|f| f.latest()));
+                        let still_wanted = latest
+                            .as_ref()
+                            .and_then(|b| b.np.track.as_ref())
+                            .is_some_and(|t| {
+                                listen::norm(&t.title) == want.0
+                                    && listen::norm(&t.artist) == want.1
+                            });
+                        let live_position_ms = latest
+                            .as_ref()
+                            .map(|b| b.position_ms())
+                            .unwrap_or(position_ms);
+                        let live_playing = latest
+                            .as_ref()
+                            .map(|b| b.np.status == PlaybackStatus::Playing)
+                            .unwrap_or(playing);
+                        let mut added = false;
                         match item {
-                            Some(it) => {
-                                player.add(it);
-                                Some(player.queue().len() - 1)
+                            Some(it) if still_wanted => {
+                                if let Ok(mut player) = st.player.lock() {
+                                    let existing = player.queue().iter().position(|q| {
+                                        listen::norm(&q.track.title) == want.0
+                                            && listen::norm(&q.track.artist) == want.1
+                                    });
+                                    let i = match existing {
+                                        Some(i) => i,
+                                        None => {
+                                            player.add(it);
+                                            added = true;
+                                            player.queue().len() - 1
+                                        }
+                                    };
+                                    // Re-read the current local item under the
+                                    // same lock: the scan can take seconds, so
+                                    // the poller's original snapshot is stale.
+                                    let current_id = player
+                                        .current_index()
+                                        .and_then(|current| player.queue().get(current))
+                                        .map(|it| it.track.id.clone())
+                                        .unwrap_or_default();
+                                    converge_listen_index(
+                                        &mut player,
+                                        i,
+                                        &current_id,
+                                        live_position_ms,
+                                        live_playing,
+                                    );
+                                    if let Ok(mut m) = st.listen_missing.lock() {
+                                        if m.as_deref() == Some(scan_key.as_str()) {
+                                            *m = None;
+                                        }
+                                    }
+                                }
+                            }
+                            Some(_) => {
+                                // The host moved on while the scan ran. Do not
+                                // overwrite newer sync state with stale work.
                             }
                             None => {
-                                if let Ok(mut m) = state.listen_missing.lock() {
-                                    *m = Some(key.clone());
+                                if still_wanted {
+                                    if let Ok(mut m) = st.listen_missing.lock() {
+                                        *m = Some(scan_key.clone());
+                                    }
+                                    let _ = scan_app.emit("listen", &listen_status_of(st));
                                 }
-                                let _ = app.emit("listen", &listen_status_of(state));
-                                None
                             }
                         }
-                    }
-                }
-            };
-            if let Some(i) = idx {
-                if player
-                    .queue()
-                    .get(i)
-                    .map(|it| {
-                        it.track.id
-                            != local
-                                .track
-                                .as_ref()
-                                .map(|t| t.id.clone())
-                                .unwrap_or_default()
-                    })
-                    .unwrap_or(false)
-                {
-                    let _ = player.play_index(i);
-                }
-                let _ = player.seek(position_ms);
-                if !playing && player.status() == PlaybackStatus::Playing {
-                    let _ = player.control(Control::PlayPause);
-                }
-                if let Ok(mut m) = state.listen_missing.lock() {
-                    if m.as_deref() == Some(key.as_str()) {
-                        *m = None;
-                    }
+                        if let Ok(mut scanning) = st.listen_scanning.lock() {
+                            if scanning.as_deref() == Some(scan_key.as_str()) {
+                                *scanning = None;
+                            }
+                        }
+                        if added {
+                            emit_queue(&scan_app, st);
+                        }
+                    });
                 }
             }
         }
@@ -2759,6 +2849,7 @@ pub fn run() {
             listen_host: Mutex::new(None),
             listen_follower: Mutex::new(None),
             listen_missing: Mutex::new(None),
+            listen_scanning: Mutex::new(None),
             listen_emitted: Mutex::new(String::new()),
             hud_pos_pending: Mutex::new(None),
             desk_lyrics_pos_pending: Mutex::new(None),
