@@ -3,9 +3,10 @@
 //! Rooms expire ~90 s after the host stops pushing.
 //!
 //! `PORT` env selects the port (default 8787). Runs behind a
-//! TLS-terminating edge in production. Forwarded client-IP headers are
-//! trusted automatically on Render; other reverse-proxy deployments must
-//! set `NOCTBEAT_RELAY_TRUST_PROXY=true` only when the edge overwrites them.
+//! TLS-terminating edge in production. Render deployments use Cloudflare's
+//! client-IP header automatically; other reverse-proxy deployments must set
+//! `NOCTBEAT_RELAY_TRUST_PROXY=true` only when the edge overwrites
+//! `X-Forwarded-For`.
 
 fn main() {
     let port: u16 = std::env::var("PORT")

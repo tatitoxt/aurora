@@ -100,11 +100,26 @@ fn env_flag(name: &str) -> bool {
         .unwrap_or(false)
 }
 
+#[derive(Clone, Copy)]
+enum ForwardedTrust {
+    Direct,
+    Cloudflare,
+    XForwardedFor,
+}
+
 /// Forwarded headers are safe only when every connection passes through an
-/// edge that overwrites them. Render web services always do and Render sets
-/// `RENDER=true`; other proxy deployments opt in explicitly.
-fn trust_forwarded_for() -> bool {
-    env_flag("NOCTBEAT_RELAY_TRUST_PROXY") || env_flag("RENDER")
+/// edge that overwrites them. Render fronts web services with Cloudflare and
+/// sets `RENDER=true`; other reverse proxies opt into X-Forwarded-For trust
+/// explicitly. These modes stay separate because a generic XFF proxy cannot
+/// be expected to sanitize Cloudflare-specific headers.
+fn forwarded_trust() -> ForwardedTrust {
+    if env_flag("RENDER") {
+        ForwardedTrust::Cloudflare
+    } else if env_flag("NOCTBEAT_RELAY_TRUST_PROXY") {
+        ForwardedTrust::XForwardedFor
+    } else {
+        ForwardedTrust::Direct
+    }
 }
 
 fn fresh_peer_names(peers: &HashMap<String, PeerSeen>) -> Vec<String> {
@@ -134,10 +149,13 @@ impl Relay {
 
     /// Serve on an already-bound listener (tests use port 0).
     pub fn on(listener: TcpListener) -> Option<Self> {
-        Self::on_with_forwarded_trust(listener, trust_forwarded_for())
+        Self::on_with_forwarded_trust(listener, forwarded_trust())
     }
 
-    fn on_with_forwarded_trust(listener: TcpListener, trust_forwarded_for: bool) -> Option<Self> {
+    fn on_with_forwarded_trust(
+        listener: TcpListener,
+        forwarded_trust: ForwardedTrust,
+    ) -> Option<Self> {
         listener.set_nonblocking(true).ok()?;
         let addr = listener.local_addr().ok()?.to_string();
         let rooms: Arc<Mutex<HashMap<String, Room>>> = Arc::new(Mutex::new(HashMap::new()));
@@ -153,13 +171,7 @@ impl Relay {
                         let r2 = Arc::clone(&r);
                         let rl2 = Arc::clone(&rl);
                         std::thread::spawn(move || {
-                            serve(
-                                stream,
-                                peer.ip().to_string(),
-                                &r2,
-                                &rl2,
-                                trust_forwarded_for,
-                            )
+                            serve(stream, peer.ip().to_string(), &r2, &rl2, forwarded_trust)
                         });
                     }
                     Err(_) => std::thread::sleep(Duration::from_millis(40)),
@@ -186,7 +198,7 @@ fn serve(
     ip: String,
     rooms: &Arc<Mutex<HashMap<String, Room>>>,
     rate_limiter: &Arc<Mutex<RateLimiter>>,
-    trust_forwarded_for: bool,
+    forwarded_trust: ForwardedTrust,
 ) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
@@ -222,23 +234,40 @@ fn serve(
                 .map(|v| v.trim().parse::<usize>().unwrap_or(0))
         })
         .unwrap_or(0);
-    let header = |name: &str| -> Option<String> {
-        head.lines().find_map(|l| {
-            l.to_ascii_lowercase()
-                .strip_prefix(&format!("{name}:"))
-                .map(|v| v.trim().to_string())
-        })
+    let header_values = |name: &str| -> Vec<String> {
+        head.lines()
+            .filter_map(|l| {
+                l.to_ascii_lowercase()
+                    .strip_prefix(&format!("{name}:"))
+                    .map(|v| v.trim().to_string())
+            })
+            .collect()
     };
-    let forwarded_ip = if trust_forwarded_for {
-        header("x-forwarded-for").and_then(|v| {
-            v.split(',')
-                .next()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .and_then(|s| s.parse::<IpAddr>().ok().map(|_| s.to_string()))
-        })
-    } else {
-        None
+    let header = |name: &str| header_values(name).into_iter().next();
+    let valid_ip = |v: String| {
+        v.split(',')
+            .next()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .and_then(|s| s.parse::<IpAddr>().ok().map(|_| s.to_string()))
+    };
+    let single_ip_header = |name: &str| {
+        match header_values(name).as_slice() {
+            // These Cloudflare headers carry one IP, not a proxy chain. Reject
+            // duplicates/comma-separated values rather than guessing which one
+            // the edge wrote.
+            [v] => v.parse::<IpAddr>().ok().map(|_| v.clone()),
+            _ => None,
+        }
+    };
+    let forwarded_ip = match forwarded_trust {
+        // Cloudflare overwrites these with the real client address. Do not
+        // fall back to XFF here: clients can supply their own XFF chain.
+        ForwardedTrust::Cloudflare => {
+            single_ip_header("cf-connecting-ip").or_else(|| single_ip_header("true-client-ip"))
+        }
+        ForwardedTrust::XForwardedFor => header("x-forwarded-for").and_then(valid_ip),
+        ForwardedTrust::Direct => None,
     };
     let client_ip = forwarded_ip.unwrap_or_else(|| ip.clone());
     let (rate_kind, rate_max) = match method {
@@ -406,6 +435,26 @@ mod tests {
         )
     }
 
+    fn post_request_with_cf(room: &str, secret: &str, client: &str, cf: &str) -> String {
+        format!(
+            "POST /{room} HTTP/1.1\r\nHost: relay\r\nContent-Length: 2\r\nConnection: close\r\nX-Host-Secret: {secret}\r\nCF-Connecting-IP: {cf}\r\nX-Forwarded-For: {client}\r\n\r\n{{}}"
+        )
+    }
+
+    fn assert_post_quota(addr: &str, make_request: impl Fn(usize) -> String) {
+        for i in 0..=MAX_POSTS_PER_WINDOW {
+            let out = request(addr, &make_request(i));
+            if i < MAX_POSTS_PER_WINDOW {
+                assert!(out.starts_with("HTTP/1.1 200 OK"), "{i}: {out}");
+            } else {
+                assert!(
+                    out.starts_with("HTTP/1.1 429 Too Many Requests"),
+                    "{i}: {out}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn rate_limiter_windows_are_per_client_and_expire() {
         let mut limiter = RateLimiter::default();
@@ -422,7 +471,8 @@ mod tests {
     #[test]
     fn posts_are_rate_limited_per_forwarded_client() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let relay = Relay::on_with_forwarded_trust(listener, true).unwrap();
+        let relay =
+            Relay::on_with_forwarded_trust(listener, ForwardedTrust::XForwardedFor).unwrap();
         for _ in 0..MAX_POSTS_PER_WINDOW {
             let out = request(
                 &relay.addr,
@@ -444,9 +494,45 @@ mod tests {
     }
 
     #[test]
+    fn cloudflare_ip_takes_precedence_over_spoofed_forwarded_for() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let relay = Relay::on_with_forwarded_trust(listener, ForwardedTrust::Cloudflare).unwrap();
+        assert_post_quota(&relay.addr, |i| {
+            post_request_with_cf(
+                "cf-room",
+                "secret",
+                &format!("203.0.113.{i}"),
+                "198.51.100.99",
+            )
+        });
+    }
+
+    #[test]
+    fn duplicate_cloudflare_ip_headers_are_not_trusted() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let relay = Relay::on_with_forwarded_trust(listener, ForwardedTrust::Cloudflare).unwrap();
+        assert_post_quota(&relay.addr, |i| {
+            let cf = format!("198.51.100.{i}");
+            format!(
+                "POST /duplicate-cf-room HTTP/1.1\r\nHost: relay\r\nContent-Length: 2\r\nConnection: close\r\nX-Host-Secret: secret\r\nCF-Connecting-IP: {cf}\r\nCF-Connecting-IP: {cf}\r\n\r\n{{}}"
+            )
+        });
+    }
+
+    #[test]
+    fn cloudflare_mode_never_falls_back_to_spoofed_forwarded_for() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let relay = Relay::on_with_forwarded_trust(listener, ForwardedTrust::Cloudflare).unwrap();
+        assert_post_quota(&relay.addr, |i| {
+            post_request("cf-fallback-room", "secret", &format!("203.0.113.{i}"))
+        });
+    }
+
+    #[test]
     fn gets_are_rate_limited_even_when_scanning_missing_rooms() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let relay = Relay::on_with_forwarded_trust(listener, true).unwrap();
+        let relay =
+            Relay::on_with_forwarded_trust(listener, ForwardedTrust::XForwardedFor).unwrap();
         for i in 0..MAX_GETS_PER_WINDOW {
             let out = request(
                 &relay.addr,
@@ -466,21 +552,10 @@ mod tests {
     #[test]
     fn forwarded_for_is_ignored_without_a_trusted_edge() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let relay = Relay::on_with_forwarded_trust(listener, false).unwrap();
-        for i in 0..=MAX_POSTS_PER_WINDOW {
-            let out = request(
-                &relay.addr,
-                &post_request("spoofed-room", "secret", &format!("203.0.113.{i}")),
-            );
-            if i < MAX_POSTS_PER_WINDOW {
-                assert!(out.starts_with("HTTP/1.1 200 OK"), "{i}: {out}");
-            } else {
-                assert!(
-                    out.starts_with("HTTP/1.1 429 Too Many Requests"),
-                    "{i}: {out}"
-                );
-            }
-        }
+        let relay = Relay::on_with_forwarded_trust(listener, ForwardedTrust::Direct).unwrap();
+        assert_post_quota(&relay.addr, |i| {
+            post_request("spoofed-room", "secret", &format!("203.0.113.{i}"))
+        });
     }
 
     #[test]
