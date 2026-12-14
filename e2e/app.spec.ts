@@ -56,6 +56,14 @@ test("listen-along web sessions expose a typeable code and accept typed codes", 
   await expect(page.locator('[data-setgrp="listen"]')).toContainText("noctbeat-relay.onrender.com/K7M4Q2XA");
 });
 
+test("premium activation explains an empty license key", async ({ page }) => {
+  await page.goto(`${APP}/#/settings`);
+  await page.getByRole("button", { name: "Activate" }).click();
+  await expect(page.getByRole("alert")).toContainText("Enter license key");
+  await page.getByPlaceholder("License key").fill("bad-key");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
 test("settings uses the neutral responsive shell instead of the muddy artwork wash", async ({ browser }) => {
   for (const viewport of [
     { width: 340, height: 560 },
@@ -205,6 +213,29 @@ test.describe("Free and premium tier boundaries", () => {
 });
 
 test.describe("Covers carousel", () => {
+  test("compact stage keeps a legible five-card carousel", async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width: 340, height: 560 } });
+    await context.addInitScript(() => {
+      localStorage.setItem("noctbeat.onboarded.v1", "1");
+      localStorage.setItem("noctbeat.tierPreview", "premium");
+    });
+    const page = await context.newPage();
+    await page.goto(`${APP}/#/`);
+    await expect(page.locator(".fs__covers")).toBeVisible();
+    await expect(page.locator(".fs__cover--on")).toBeVisible();
+    const m = await page.evaluate(() => ({
+      visible: [...document.querySelectorAll<HTMLElement>(".fs__cover")].filter((el) => getComputedStyle(el).visibility === "visible").length,
+      farHidden: [...document.querySelectorAll<HTMLElement>(".fs__cover--far")].every((el) => getComputedStyle(el).visibility === "hidden" && el.getBoundingClientRect().width > 0),
+      activeWidth: document.querySelector(".fs__cover--on")?.getBoundingClientRect().width ?? 0,
+      overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    }));
+    expect(m.visible).toBeLessThanOrEqual(5);
+    expect(m.farHidden).toBe(true);
+    expect(m.activeWidth).toBeGreaterThan(120);
+    expect(m.overflow).toBe(false);
+    await context.close();
+  });
+
   test("scrolling moves the highlight without changing the track", async ({ page }) => {
     await page.goto(`${APP}/#/`);
     const covers = page.locator(".fs__covers");

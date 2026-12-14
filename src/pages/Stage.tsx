@@ -547,6 +547,7 @@ export default function Stage() {
       artist: it.track.artist,
       on: i === focusIdx,
       playing: i === ci,
+      dist: Math.abs(slot(i) - slot(focusIdx)),
       side:
         slot(i) < slot(focusIdx) ? "l" : slot(i) > slot(focusIdx) ? "r" : "",
     }));
@@ -594,6 +595,7 @@ export default function Stage() {
     };
     s.raf = requestAnimationFrame(step);
   };
+  const suppressFocusUntil = useRef(0);
   const centerCover = (idx: number, gentle = false) => {
     const el = coversRef.current;
     const n = el?.querySelector<HTMLElement>(`[data-idx="${idx}"]`);
@@ -604,6 +606,7 @@ export default function Stage() {
     s.target = el.scrollLeft + (r.left + r.width / 2 - stripMid);
     s.set = true;
     s.snap = gentle;
+    suppressFocusUntil.current = performance.now() + 700;
     runCoversAnim();
   };
   useEffect(() => {
@@ -645,13 +648,16 @@ export default function Stage() {
     return best;
   };
   const onCoversScroll = () => {
-    const near = nearestCover();
-    if (near >= 0 && near !== focusIdxRef.current) {
-      focusIdxRef.current = near;
-      setFocusIdx(near);
+    if (performance.now() >= suppressFocusUntil.current) {
+      const near = nearestCover();
+      if (near >= 0 && near !== focusIdxRef.current) {
+        focusIdxRef.current = near;
+        setFocusIdx(near);
+      }
     }
     window.clearTimeout(focusTimer.current);
     focusTimer.current = window.setTimeout(() => {
+      if (performance.now() < suppressFocusUntil.current) return;
       const best = nearestCover();
       if (best >= 0) {
         focusIdxRef.current = best;
@@ -1066,6 +1072,7 @@ export default function Stage() {
               <button
                 key={c.key}
                 data-idx={c.i}
+                data-distance={c.dist}
                 className={`fs__cover fs__cover--on ${c.playing ? "fs__cover--live" : ""}`}
                 onClick={
                   c.playing ? undefined : () => void bridge.playQueueIndex(c.i)
@@ -1092,10 +1099,11 @@ export default function Stage() {
               <button
                 key={c.key}
                 data-idx={c.i}
-                className={`fs__cover fs__cover--${c.side} ${c.playing ? "fs__cover--live" : ""}`}
+                data-distance={c.dist}
+                className={`fs__cover fs__cover--${c.side} ${c.dist > 2 ? "fs__cover--far" : ""} ${c.playing ? "fs__cover--live" : ""}`}
                 style={
                   {
-                    "--i": Math.min(Math.abs(c.i - focusIdx), 4),
+                    "--i": Math.min(c.dist, 4),
                   } as CSSProperties
                 }
                 onClick={() => void bridge.playQueueIndex(c.i)}
