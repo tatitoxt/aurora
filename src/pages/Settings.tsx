@@ -138,6 +138,71 @@ export default function Settings() {
       .catch(() => setBackupNote(t("set.backupFailed")));
   };
 
+  const [diagNote, setDiagNote] = useState("");
+  const copyDiagnostics = () => {
+    setDiagNote("");
+    void Promise.all([
+      bridge.getSettings(),
+      bridge.getLicenseState(),
+      bridge.getExtStatus().catch(() => null),
+      bridge.getQueue().catch(() => ({ items: [], currentIndex: null })),
+      bridge.getNowPlaying().catch(() => null),
+    ])
+      .then(async ([st, lic, ext, queue, playing]) => {
+        const {
+          licenseKey: _licenseKey,
+          hudPosition: _hudPosition,
+          deskLyricsPosition: _deskLyricsPosition,
+          sleepTimerEndsMs: _sleepTimerEndsMs,
+          musicDir,
+          ...portable
+        } = st;
+        const diagnostics = {
+          generatedAt: new Date().toISOString(),
+          app: {
+            name: branding.productName,
+            version: branding.version,
+            platform: navigator.platform,
+            tauri: bridge.isTauri(),
+            language: st.language,
+          },
+          settings: {
+            ...portable,
+            musicDir: musicDir ? "<set>" : null,
+          },
+          license: {
+            state: lic.state,
+            reason: lic.state === "invalid" ? lic.reason : undefined,
+          },
+          bridge: ext
+            ? { connected: true, tabs: ext.tabs, providers: ext.providers ?? (ext.provider ? [ext.provider] : []) }
+            : { connected: false, tabs: 0, providers: [] },
+          playback: {
+            status: playing?.status ?? "unknown",
+            positionMs: playing?.positionMs ?? null,
+            queueLength: queue.items.length,
+            currentIndex: queue.currentIndex,
+            track: playing?.track
+              ? {
+                  title: playing.track.title,
+                  artist: playing.track.artist,
+                  durationMs: playing.track.durationMs,
+                }
+              : null,
+          },
+          listen: {
+            hosting: lst?.hosting ?? false,
+            following: Boolean(lst?.following),
+            peers: lst?.peers ?? 0,
+            lastError: lst?.lastError ?? null,
+          },
+        };
+        const ok = await copyText(JSON.stringify(diagnostics, null, 2));
+        setDiagNote(t(ok ? "share.copied" : "share.copyUnavailable"));
+      })
+      .catch(() => setDiagNote(t("share.copyUnavailable")));
+  };
+
   useEffect(() => {
     Promise.all([
       bridge.getSettings(),
@@ -603,6 +668,14 @@ export default function Settings() {
             <button onClick={importBackup}>{t("set.import")}</button>
           </div>
           {backupNote && <span className="share__note" role="status">{backupNote}</span>}
+        </div>
+        <div className="field">
+          <span>{t("set.diagnostics")}</span>
+          <span className="license-note">{t("set.diagnosticsNote")}</span>
+          <div className="seg seg--actions">
+            <button onClick={copyDiagnostics}>{t("set.copyDiagnostics")}</button>
+          </div>
+          {diagNote && <span className="share__note" role="status">{diagNote}</span>}
         </div>
 
         </div>
