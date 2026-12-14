@@ -560,10 +560,16 @@ fn media_control_inner(state: &AppState, cmd: Control) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-/// Async: opening/decoding the next file must not run on the IPC thread.
+/// Opening/decoding the next file must not run on the main or async-runtime
+/// thread; the player mutex still serializes the transport operation itself.
 #[tauri::command]
-async fn media_control(state: State<'_, AppState>, cmd: Control) -> Result<(), String> {
-    media_control_inner(&state, cmd)
+async fn media_control(app: tauri::AppHandle, cmd: Control) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        media_control_inner(state.inner(), cmd)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -696,16 +702,20 @@ pub(crate) fn emit_queue(app: &tauri::AppHandle, state: &State<AppState>) {
 }
 
 #[tauri::command]
-async fn play_queue_index(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-    index: usize,
-) -> Result<(), String> {
-    state
-        .player
-        .lock()
-        .map_err(|e| e.to_string())?
-        .play_index(index)?;
+async fn play_queue_index(app: tauri::AppHandle, index: usize) -> Result<(), String> {
+    let task_app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = task_app.state::<AppState>();
+        let out = state
+            .player
+            .lock()
+            .map_err(|e| e.to_string())?
+            .play_index(index);
+        out
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    let state = app.state::<AppState>();
     emit_queue(&app, &state);
     Ok(())
 }
@@ -727,44 +737,48 @@ fn queue_remove(app: tauri::AppHandle, state: State<AppState>, index: usize) -> 
 /// album folder should enqueue, not be skipped. Returns how many
 /// tracks were added.
 #[tauri::command]
-fn enqueue_files(
-    app: tauri::AppHandle,
-    state: State<AppState>,
-    paths: Vec<String>,
-) -> Result<u32, String> {
-    let mut files: Vec<PathBuf> = Vec::new();
-    for raw in &paths {
-        let p = PathBuf::from(raw);
-        if p.is_dir() {
-            if let Ok(rd) = std::fs::read_dir(&p) {
-                let mut dir_files: Vec<PathBuf> = rd
-                    .flatten()
-                    .map(|e| e.path())
-                    .filter(|f| f.is_file() && noctbeat_core::library::is_audio(f))
-                    .collect();
-                dir_files.sort();
-                files.extend(dir_files);
+async fn enqueue_files(app: tauri::AppHandle, paths: Vec<String>) -> Result<u32, String> {
+    let task_app = app.clone();
+    let added = tauri::async_runtime::spawn_blocking(move || {
+        let mut files: Vec<PathBuf> = Vec::new();
+        for raw in &paths {
+            let p = PathBuf::from(raw);
+            if p.is_dir() {
+                if let Ok(rd) = std::fs::read_dir(&p) {
+                    let mut dir_files: Vec<PathBuf> = rd
+                        .flatten()
+                        .map(|e| e.path())
+                        .filter(|f| f.is_file() && noctbeat_core::library::is_audio(f))
+                        .collect();
+                    dir_files.sort();
+                    files.extend(dir_files);
+                }
+            } else if p.is_file() && noctbeat_core::library::is_audio(&p) {
+                files.push(p);
             }
-        } else if p.is_file() && noctbeat_core::library::is_audio(&p) {
-            files.push(p);
         }
-    }
-    let mut added = 0u32;
-    {
-        let mut player = state.player.lock().map_err(|e| e.to_string())?;
-        for path in files {
-            let name = path.to_string_lossy().into_owned();
-            if player.queue().iter().any(|i| i.path == name) {
-                continue;
+        let state = task_app.state::<AppState>();
+        let mut added = 0u32;
+        {
+            let mut player = state.player.lock().map_err(|e| e.to_string())?;
+            for path in files {
+                let name = path.to_string_lossy().into_owned();
+                if player.queue().iter().any(|i| i.path == name) {
+                    continue;
+                }
+                let item = QueueItem {
+                    track: noctbeat_core::library::tag_track(&path),
+                    path: name,
+                };
+                player.add(item);
+                added += 1;
             }
-            let item = QueueItem {
-                track: noctbeat_core::library::tag_track(&path),
-                path: name,
-            };
-            player.add(item);
-            added += 1;
         }
-    }
+        Ok::<u32, String>(added)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    let state = app.state::<AppState>();
     emit_queue(&app, &state);
     Ok(added)
 }
@@ -870,29 +884,43 @@ fn default_music_dir() -> Option<String> {
 
 /// Scan `dir` (or the configured music dir) and replace the play queue.
 #[tauri::command]
-fn scan_library(
+async fn scan_library(
     app: tauri::AppHandle,
-    state: State<AppState>,
+    state: State<'_, AppState>,
     dir: Option<String>,
 ) -> Result<Vec<QueueItem>, String> {
-    let items =
-        noctbeat_core::library::scan(std::path::Path::new(&resolve_music_dir(&state, dir)?));
-    state
-        .player
-        .lock()
-        .map_err(|e| e.to_string())?
-        .set_queue(items.clone());
+    let dir = resolve_music_dir(&state, dir)?;
+    let task_app = app.clone();
+    let items = tauri::async_runtime::spawn_blocking(move || {
+        let items = noctbeat_core::library::scan(std::path::Path::new(&dir));
+        let state = task_app.state::<AppState>();
+        {
+            let mut player = state.player.lock().map_err(|e| e.to_string())?;
+            player.set_queue(items.clone());
+        }
+        Ok::<Vec<QueueItem>, String>(items)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    let state = app.state::<AppState>();
     emit_queue(&app, &state);
     Ok(items)
 }
 
 /// Read-only scan: returns the library without replacing the queue
 /// (artist/album views browse without clobbering playback).
-#[tauri::command(async)]
-fn library_tracks(state: State<AppState>, dir: Option<String>) -> Result<Vec<QueueItem>, String> {
-    Ok(noctbeat_core::library::scan(std::path::Path::new(
-        &resolve_music_dir(&state, dir)?,
-    )))
+#[tauri::command]
+async fn library_tracks(
+    state: State<'_, AppState>,
+    dir: Option<String>,
+) -> Result<Vec<QueueItem>, String> {
+    let dir = resolve_music_dir(&state, dir)?;
+    let items = tauri::async_runtime::spawn_blocking(move || {
+        noctbeat_core::library::scan(std::path::Path::new(&dir))
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(items)
 }
 
 /// Replace the queue with `items` and start playing `index`
@@ -900,27 +928,31 @@ fn library_tracks(state: State<AppState>, dir: Option<String>) -> Result<Vec<Que
 #[tauri::command]
 async fn play_items(
     app: tauri::AppHandle,
-    state: State<'_, AppState>,
     items: Vec<QueueItem>,
     index: usize,
 ) -> Result<(), String> {
-    if index >= items.len() {
-        return Err(format!("no item at index {index}"));
-    }
-    /* Fail before replacing the queue: a moved/deleted file must not
-    wipe the listener's current queue and playback. */
-    let target = &items[index];
-    if !target.path.contains("://")
-        && !target.path.starts_with("remote:")
-        && !std::path::Path::new(&target.path).exists()
-    {
-        return Err(format!("track file is missing: {}", target.path));
-    }
-    {
+    let task_app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if index >= items.len() {
+            return Err(format!("no item at index {index}"));
+        }
+        /* Fail before replacing the queue: a moved/deleted file must not
+        wipe the listener's current queue and playback. */
+        let target = &items[index];
+        if !target.path.contains("://")
+            && !target.path.starts_with("remote:")
+            && !std::path::Path::new(&target.path).exists()
+        {
+            return Err(format!("track file is missing: {}", target.path));
+        }
+        let state = task_app.state::<AppState>();
         let mut p = state.player.lock().map_err(|e| e.to_string())?;
         p.set_queue(items);
-        p.play_index(index)?;
-    }
+        p.play_index(index)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    let state = app.state::<AppState>();
     emit_queue(&app, &state);
     Ok(())
 }
