@@ -115,6 +115,32 @@ struct PeerSeen {
     seen: Instant,
 }
 
+fn snapshot_dirty(old: &NowPlaying, new: &NowPlaying) -> bool {
+    old.source != new.source
+        || old.track != new.track
+        || old.status != new.status
+        || old.position_ms != new.position_ms
+}
+
+fn publish_shared(shared: &Arc<Mutex<HostShared>>, np: &NowPlaying) {
+    let mut np = np.clone();
+    if let Some(t) = np.track.as_mut() {
+        t.id = format!("{}:{}:{}", np.source, t.artist, t.title);
+        if !t.artwork_url.starts_with("http") {
+            t.artwork_url.clear();
+        }
+    }
+    let mut s = shared.lock().unwrap();
+    let dirty =
+        s.np.as_ref()
+            .map(|old| snapshot_dirty(old, &np))
+            .unwrap_or(true);
+    if dirty {
+        s.seq += 1;
+    }
+    s.np = Some(np);
+}
+
 fn fresh_peer_names(peers: &HashMap<String, PeerSeen>) -> Vec<String> {
     let mut names: Vec<String> = peers
         .values()
@@ -316,16 +342,7 @@ impl Host {
     /// Publish the latest now-playing snapshot for followers. Local file
     /// paths (track ids, cache artwork) are stripped before broadcast.
     pub fn publish(&self, np: &NowPlaying) {
-        let mut np = np.clone();
-        if let Some(t) = np.track.as_mut() {
-            t.id = format!("{}:{}:{}", np.source, t.artist, t.title);
-            if !t.artwork_url.starts_with("http") {
-                t.artwork_url.clear();
-            }
-        }
-        let mut s = self.shared.lock().unwrap();
-        s.np = Some(np);
-        s.seq += 1;
+        publish_shared(&self.shared, np);
     }
 
     /// How many distinct peers fetched state recently.
@@ -651,9 +668,10 @@ fn fetch_broadcast_url(
     // Relays report how long ago the host last pushed; past the freshness
     // window the cached body is a dead session's leftover — treat it as no
     // broadcast and mark the host offline so the UI can show a lost session.
-    let live = resp
+    let room_age_ms = resp
         .header("x-room-age-ms")
-        .and_then(|v| v.parse::<u64>().ok())
+        .and_then(|v| v.parse::<u64>().ok());
+    let live = room_age_ms
         .map(|age| age <= ROOM_PUSH_STALE_MS)
         .unwrap_or(true);
     if !live {
@@ -668,7 +686,14 @@ fn fetch_broadcast_url(
     let mut b: Option<Broadcast> =
         serde_json::from_str(&text).map_err(|_| "bad state payload".to_string())?;
     if let Some(b) = b.as_mut() {
-        b.received_at = Some(Instant::now());
+        // Relay bodies can be cached for a few seconds between host pushes.
+        // Backdate receipt by the relay-reported room age so extrapolated
+        // playback position starts at the push time, not the fetch time.
+        b.received_at = Some(
+            room_age_ms
+                .and_then(|age| Instant::now().checked_sub(Duration::from_millis(age)))
+                .unwrap_or_else(Instant::now),
+        );
     }
     Ok(FetchOutcome {
         broadcast: b,
@@ -677,11 +702,26 @@ fn fetch_broadcast_url(
 }
 
 /// A relay room untouched for longer than this is a dead host's cache —
-/// live hosts push every ~700ms (heartbeat at least every few seconds).
+/// live hosts push changes promptly and heartbeat at least every few seconds.
 const ROOM_PUSH_STALE_MS: u64 = 8_000;
 
-/// WAN host: pushes each Now Playing snapshot to `<relay>/<key>` on a
-/// `relay::Relay` room store (~1 Hz when dirty). Followers join the
+fn should_skip_relay_push(
+    status: Option<PlaybackStatus>,
+    seq: u64,
+    posted_seq: u64,
+    since_last_push: Duration,
+) -> bool {
+    // Playing bodies are time-sensitive: older followers treat every fetch as
+    // freshly captured, so caching one for seconds makes them seek backwards.
+    if status == Some(PlaybackStatus::Playing) {
+        return false;
+    }
+    seq == posted_seq && since_last_push < Duration::from_secs(3)
+}
+
+/// WAN host: pushes each playing snapshot to `<relay>/<key>` on a
+/// `relay::Relay` room store, with slower heartbeats while paused or idle.
+/// Followers join the
 /// share URL — the same path — so internet listeners work without port
 /// forwarding.
 pub struct RelayHost {
@@ -737,27 +777,37 @@ impl RelayHost {
                 let mut last_push = Instant::now() - Duration::from_secs(60);
                 while a.load(Ordering::Relaxed) {
                     std::thread::sleep(Duration::from_millis(700));
-                    let (seq, body) = {
+                    // Heartbeat: unchanged paused/idle hosts still keep the
+                    // room warm, while playing hosts stay on the fast cadence
+                    // for followers that cannot compensate cached relay age.
+                    // Build no JSON at all on skipped ticks.
+                    let Some((seq, body)) = ({
                         let s = s.lock().unwrap();
-                        let body = match &s.np {
-                            Some(np) => serde_json::to_string(&Broadcast {
-                                host: s.host_name.clone(),
-                                listeners: pn.lock().unwrap().clone(),
-                                np: np.clone(),
-                                sent_at_ms: now_ms(),
-                                seq: s.seq,
-                                received_at: None,
-                            })
-                            .unwrap_or_else(|_| "null".into()),
-                            None => "null".into(),
-                        };
-                        (s.seq, body)
-                    };
-                    // Heartbeat: a paused host's seq never changes, but the
-                    // room must stay warm or followers drop after the TTL.
-                    if seq == posted_seq && last_push.elapsed() < Duration::from_secs(3) {
+                        if should_skip_relay_push(
+                            s.np.as_ref().map(|np| np.status),
+                            s.seq,
+                            posted_seq,
+                            last_push.elapsed(),
+                        ) {
+                            None
+                        } else {
+                            let body = match &s.np {
+                                Some(np) => serde_json::to_string(&Broadcast {
+                                    host: s.host_name.clone(),
+                                    listeners: pn.lock().unwrap().clone(),
+                                    np: np.clone(),
+                                    sent_at_ms: now_ms(),
+                                    seq: s.seq,
+                                    received_at: None,
+                                })
+                                .unwrap_or_else(|_| "null".into()),
+                                None => "null".into(),
+                            };
+                            Some((s.seq, body))
+                        }
+                    }) else {
                         continue;
-                    }
+                    };
                     match ureq::post(&post)
                         .timeout(Duration::from_secs(4))
                         .set("Content-Type", "application/json")
@@ -817,16 +867,7 @@ impl RelayHost {
 
     /// Same local-path stripping as `Host::publish`.
     pub fn publish(&self, np: &NowPlaying) {
-        let mut np = np.clone();
-        if let Some(t) = np.track.as_mut() {
-            t.id = format!("{}:{}:{}", np.source, t.artist, t.title);
-            if !t.artwork_url.starts_with("http") {
-                t.artwork_url.clear();
-            }
-        }
-        let mut s = self.shared.lock().unwrap();
-        s.np = Some(np);
-        s.seq += 1;
+        publish_shared(&self.shared, np);
     }
 
     /// Follower count reported by the relay on the last push.
@@ -1075,6 +1116,84 @@ mod tests {
     }
 
     #[test]
+    fn relay_push_skip_protects_playing_position_freshness() {
+        assert!(!should_skip_relay_push(
+            Some(PlaybackStatus::Playing),
+            7,
+            7,
+            Duration::from_millis(100)
+        ));
+        assert!(should_skip_relay_push(
+            Some(PlaybackStatus::Paused),
+            7,
+            7,
+            Duration::from_millis(100)
+        ));
+        assert!(should_skip_relay_push(
+            None,
+            7,
+            7,
+            Duration::from_millis(100)
+        ));
+        assert!(!should_skip_relay_push(
+            Some(PlaybackStatus::Paused),
+            8,
+            7,
+            Duration::from_millis(100)
+        ));
+        assert!(!should_skip_relay_push(
+            Some(PlaybackStatus::Paused),
+            7,
+            7,
+            Duration::from_secs(4)
+        ));
+    }
+
+    #[test]
+    fn snapshot_positions_mark_listener_visible_changes_dirty() {
+        let old = np("A", "X", 10_000, PlaybackStatus::Playing);
+        assert!(!snapshot_dirty(&old, &old.clone()));
+
+        let mut moved = old.clone();
+        moved.position_ms = 10_200;
+        assert!(snapshot_dirty(&old, &moved));
+
+        let paused = np("A", "X", 10_000, PlaybackStatus::Paused);
+        assert!(!snapshot_dirty(&paused, &paused.clone()));
+        let mut scrubbed = paused.clone();
+        scrubbed.position_ms = 10_001;
+        assert!(snapshot_dirty(&paused, &scrubbed));
+
+        let mut next_track = old.clone();
+        next_track.track.as_mut().unwrap().title = "B".into();
+        assert!(snapshot_dirty(&old, &next_track));
+    }
+
+    #[test]
+    fn publish_sequence_tracks_positions_and_idle_snapshots_stay_quiet() {
+        let host = Host::start("test host", 0).unwrap();
+        host.publish(&np("A", "X", 10_000, PlaybackStatus::Playing));
+        assert_eq!(host.shared.lock().unwrap().seq, 1);
+
+        host.publish(&np("A", "X", 10_010, PlaybackStatus::Playing));
+        let s = host.shared.lock().unwrap();
+        assert_eq!(s.seq, 2, "position updates are listener-visible");
+        assert_eq!(s.np.as_ref().unwrap().position_ms, 10_010);
+        drop(s);
+
+        host.publish(&np("A", "X", 10_010, PlaybackStatus::Paused));
+        assert_eq!(host.shared.lock().unwrap().seq, 3);
+        host.publish(&np("A", "X", 10_010, PlaybackStatus::Paused));
+        assert_eq!(
+            host.shared.lock().unwrap().seq,
+            3,
+            "unchanged paused snapshots can use the slow heartbeat"
+        );
+        host.publish(&np("A", "X", 10_100, PlaybackStatus::Paused));
+        assert_eq!(host.shared.lock().unwrap().seq, 4);
+    }
+
+    #[test]
     fn different_track_requests_find() {
         let d = sync_decision(
             &b(np("A", "X", 5_000, PlaybackStatus::Playing)),
@@ -1314,7 +1433,7 @@ mod tests {
         // The app publishes every playback tick; do the same while the relay
         // reports the follower's name back to the host and the next broadcast
         // carries the room roster to followers.
-        for _ in 0..30 {
+        for _ in 0..60 {
             host.publish(&np(
                 "Relay Song",
                 "Relay Artist",
@@ -1339,11 +1458,13 @@ mod tests {
         assert!(RelayHost::start("", "x").is_none());
     }
 
-    fn response_server(response: &'static str) -> String {
+    fn response_server(response: impl Into<String>) -> String {
+        let response = response.into();
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let addr = listener.local_addr().unwrap().to_string();
         std::thread::spawn(move || {
             while let Ok((mut stream, _)) = listener.accept() {
+                let response = response.clone();
                 std::thread::spawn(move || {
                     let mut buf = [0u8; 1024];
                     let _ = stream.read(&mut buf);
@@ -1369,6 +1490,27 @@ mod tests {
             Ok(_) => panic!("stale relay room must not be joinable"),
         };
         assert!(err.contains("host is offline"), "{err}");
+    }
+
+    #[test]
+    fn relay_room_age_backdates_playback_extrapolation() {
+        let body =
+            serde_json::to_string(&b(np("A", "X", 10_000, PlaybackStatus::Playing))).unwrap();
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nX-Room-Age-Ms: 2000\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        let addr = response_server(response);
+        let outcome = fetch_broadcast_url(&format!("http://{addr}/K7M4Q2XA"), None, None).unwrap();
+        let broadcast = outcome.broadcast.unwrap();
+        assert!(outcome.live);
+        assert!(
+            broadcast.position_ms() >= 11_500,
+            "position {} did not include most of the 2s relay room age",
+            broadcast.position_ms()
+        );
+        assert!(broadcast.position_ms() < 14_000);
     }
 
     #[test]
