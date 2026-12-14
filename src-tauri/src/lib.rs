@@ -35,6 +35,14 @@ pub(crate) struct AppState {
     /// Serializes playlist read-modify-write commands now that they run on
     /// parallel blocking workers instead of the main thread.
     pub(crate) playlist_ops: Mutex<()>,
+    /// Serializes device switching across both the playback swap and the
+    /// settings write, so the persisted output cannot belong to an older switch.
+    pub(crate) output_ops: Mutex<()>,
+    /// Monotonic output-switch generations. Workers can reach the blocking
+    /// pool out of invocation order; a superseded switch must not reapply
+    /// its older device after a newer one completed.
+    pub(crate) output_generation: std::sync::atomic::AtomicU64,
+    pub(crate) output_applied: std::sync::atomic::AtomicU64,
     /// Arc-shared with the player's path resolver so settings edits reach it.
     pub(crate) settings: std::sync::Arc<Mutex<Settings>>,
     /// Exact pre-edit playlist bytes for the undo toast. Kept only in
@@ -1231,7 +1239,22 @@ async fn list_outputs() -> Result<Vec<String>, String> {
 /// re-open the current track so playback resumes where it was.
 #[tauri::command]
 async fn set_output_device(app: tauri::AppHandle, name: Option<String>) -> Result<(), String> {
+    let generation = app
+        .state::<AppState>()
+        .output_generation
+        .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        + 1;
     let updated = state_blocking(&app, move |state| {
+        let _ops = state.output_ops.lock().map_err(|e| e.to_string())?;
+        if generation
+            < state
+                .output_applied
+                .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            // A newer switch already finished. This older worker must not
+            // rewind playback and settings to the previous device.
+            return Ok(None);
+        }
         {
             // Hold the player lock across the whole swap: the poller can never
             // observe the empty stream and mistake it for a finished track.
@@ -1248,10 +1271,15 @@ async fn set_output_device(app: tauri::AppHandle, name: Option<String>) -> Resul
         let mut s = state.settings.lock().map_err(|e| e.to_string())?;
         s.audio_output = name;
         s.save(&state.settings_path).map_err(|e| e.to_string())?;
-        Ok::<Settings, String>(s.clone())
+        state
+            .output_applied
+            .store(generation, std::sync::atomic::Ordering::SeqCst);
+        Ok::<Option<Settings>, String>(Some(s.clone()))
     })
     .await?;
-    let _ = app.emit("settings", updated);
+    if let Some(updated) = updated {
+        let _ = app.emit("settings", updated);
+    }
     Ok(())
 }
 
@@ -2703,6 +2731,9 @@ pub fn run() {
             pending_seek: Mutex::new(None),
             pending_volume: Mutex::new(None),
             playlist_ops: Mutex::new(()),
+            output_ops: Mutex::new(()),
+            output_generation: std::sync::atomic::AtomicU64::new(0),
+            output_applied: std::sync::atomic::AtomicU64::new(0),
             settings: settings_arc,
             playlist_backups: Mutex::new(std::collections::HashMap::new()),
             settings_path: settings_path.clone(),
