@@ -20,21 +20,22 @@ const ROOM_TTL: Duration = Duration::from_secs(90);
 /// memory abuse of the unauthenticated public relay (1024 rooms × 32 KiB).
 const MAX_BODY: usize = 32 * 1024;
 /// Listen metadata needs only a handful of small ASCII headers. Cap incomplete
-/// header blocks independently so slow/header-only attackers cannot force the
-/// larger body allocation.
+/// header blocks independently so slow/header-only attackers cannot grow the
+/// per-connection buffer while offering no usable request.
 const MAX_HEAD: usize = 8 * 1024;
 /// Hard cap on live rooms — the relay is unauthenticated, so without a
 /// bound an uploader could allocate memory until the process dies.
 const MAX_ROOMS: usize = 1024;
 /// A follower that fetched within this window counts as listening.
 const PEER_FRESH: Duration = Duration::from_secs(15);
-/// Cap on tracked listeners per room — X-Forwarded-For is client-supplied
-/// when there's no trusted edge, so unbounded keys would let one client
-/// inflate the count and grow the map forever.
+/// Cap on tracked listeners per room — listener IDs are client-supplied, so
+/// unbounded keys would let one client inflate the count and grow the map
+/// forever.
 const MAX_PEERS: usize = 256;
 /// Fixed-window application rate limits for the unauthenticated public
-/// relay. Render sets the first X-Forwarded-For value to the real client IP;
-/// using the socket peer would rate-limit Cloudflare/Render instead.
+/// relay. Forwarded client IPs are trusted only behind a configured edge;
+/// direct connections use their socket peer so callers cannot rotate
+/// X-Forwarded-For values to evade quota.
 const RATE_WINDOW: Duration = Duration::from_secs(10);
 /// Legit playing hosts POST about 1.4 times/sec; 20 per window leaves room
 /// for startup bursts while bounding upload bandwidth abuse.
@@ -43,8 +44,8 @@ const MAX_POSTS_PER_WINDOW: usize = 20;
 /// one NAT while making room-code scanning impractical.
 const MAX_GETS_PER_WINDOW: usize = 50;
 const MAX_OTHER_REQUESTS_PER_WINDOW: usize = 20;
-/// Buckets expire after one window, but cap the map as well: client IPs are
-/// input-controlled outside a trusted edge and must not grow memory forever.
+/// Buckets expire after one window, but cap the map as well so a distributed
+/// client cannot grow memory without bound.
 const MAX_RATE_KEYS: usize = 4096;
 
 #[derive(Debug)]
@@ -93,6 +94,19 @@ struct PeerSeen {
     seen: Instant,
 }
 
+fn env_flag(name: &str) -> bool {
+    std::env::var(name)
+        .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+        .unwrap_or(false)
+}
+
+/// Forwarded headers are safe only when every connection passes through an
+/// edge that overwrites them. Render web services always do and Render sets
+/// `RENDER=true`; other proxy deployments opt in explicitly.
+fn trust_forwarded_for() -> bool {
+    env_flag("NOCTBEAT_RELAY_TRUST_PROXY") || env_flag("RENDER")
+}
+
 fn fresh_peer_names(peers: &HashMap<String, PeerSeen>) -> Vec<String> {
     let mut names: Vec<String> = peers
         .values()
@@ -120,6 +134,10 @@ impl Relay {
 
     /// Serve on an already-bound listener (tests use port 0).
     pub fn on(listener: TcpListener) -> Option<Self> {
+        Self::on_with_forwarded_trust(listener, trust_forwarded_for())
+    }
+
+    fn on_with_forwarded_trust(listener: TcpListener, trust_forwarded_for: bool) -> Option<Self> {
         listener.set_nonblocking(true).ok()?;
         let addr = listener.local_addr().ok()?.to_string();
         let rooms: Arc<Mutex<HashMap<String, Room>>> = Arc::new(Mutex::new(HashMap::new()));
@@ -134,7 +152,15 @@ impl Relay {
                     Ok((stream, peer)) => {
                         let r2 = Arc::clone(&r);
                         let rl2 = Arc::clone(&rl);
-                        std::thread::spawn(move || serve(stream, peer.ip().to_string(), &r2, &rl2));
+                        std::thread::spawn(move || {
+                            serve(
+                                stream,
+                                peer.ip().to_string(),
+                                &r2,
+                                &rl2,
+                                trust_forwarded_for,
+                            )
+                        });
                     }
                     Err(_) => std::thread::sleep(Duration::from_millis(40)),
                 }
@@ -160,6 +186,7 @@ fn serve(
     ip: String,
     rooms: &Arc<Mutex<HashMap<String, Room>>>,
     rate_limiter: &Arc<Mutex<RateLimiter>>,
+    trust_forwarded_for: bool,
 ) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
@@ -202,15 +229,18 @@ fn serve(
                 .map(|v| v.trim().to_string())
         })
     };
-    let client_ip = header("x-forwarded-for")
-        .and_then(|v| {
+    let forwarded_ip = if trust_forwarded_for {
+        header("x-forwarded-for").and_then(|v| {
             v.split(',')
                 .next()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .and_then(|s| s.parse::<IpAddr>().ok().map(|_| s.to_string()))
         })
-        .unwrap_or_else(|| ip.clone());
+    } else {
+        None
+    };
+    let client_ip = forwarded_ip.unwrap_or_else(|| ip.clone());
     let (rate_kind, rate_max) = match method {
         "PUT" | "POST" => ("post", MAX_POSTS_PER_WINDOW),
         "GET" => ("get", MAX_GETS_PER_WINDOW),
@@ -392,7 +422,7 @@ mod tests {
     #[test]
     fn posts_are_rate_limited_per_forwarded_client() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let relay = Relay::on(listener).unwrap();
+        let relay = Relay::on_with_forwarded_trust(listener, true).unwrap();
         for _ in 0..MAX_POSTS_PER_WINDOW {
             let out = request(
                 &relay.addr,
@@ -416,7 +446,7 @@ mod tests {
     #[test]
     fn gets_are_rate_limited_even_when_scanning_missing_rooms() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let relay = Relay::on(listener).unwrap();
+        let relay = Relay::on_with_forwarded_trust(listener, true).unwrap();
         for i in 0..MAX_GETS_PER_WINDOW {
             let out = request(
                 &relay.addr,
@@ -431,6 +461,26 @@ mod tests {
             "GET /missing-final HTTP/1.1\r\nHost: relay\r\nConnection: close\r\nX-Forwarded-For: 203.0.113.20\r\n\r\n",
         );
         assert!(out.starts_with("HTTP/1.1 429 Too Many Requests"), "{out}");
+    }
+
+    #[test]
+    fn forwarded_for_is_ignored_without_a_trusted_edge() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let relay = Relay::on_with_forwarded_trust(listener, false).unwrap();
+        for i in 0..=MAX_POSTS_PER_WINDOW {
+            let out = request(
+                &relay.addr,
+                &post_request("spoofed-room", "secret", &format!("203.0.113.{i}")),
+            );
+            if i < MAX_POSTS_PER_WINDOW {
+                assert!(out.starts_with("HTTP/1.1 200 OK"), "{i}: {out}");
+            } else {
+                assert!(
+                    out.starts_with("HTTP/1.1 429 Too Many Requests"),
+                    "{i}: {out}"
+                );
+            }
+        }
     }
 
     #[test]
