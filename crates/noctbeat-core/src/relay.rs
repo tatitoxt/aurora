@@ -235,18 +235,24 @@ impl Drop for Relay {
 }
 
 fn read_chunk(stream: &mut TcpStream, chunk: &mut [u8], deadline: Instant) -> Option<usize> {
-    let now = Instant::now();
-    if now >= deadline {
-        return None;
-    }
-    let _ = stream.set_read_timeout(Some(
-        deadline
-            .saturating_duration_since(now)
-            .min(Duration::from_millis(500)),
-    ));
-    match stream.read(chunk) {
-        Ok(0) | Err(_) => None,
-        Ok(n) => Some(n),
+    loop {
+        let now = Instant::now();
+        if now >= deadline {
+            return None;
+        }
+        let _ = stream.set_read_timeout(Some(deadline.saturating_duration_since(now)));
+        match stream.read(chunk) {
+            Ok(0) => return None,
+            Ok(n) => return Some(n),
+            // A read timeout can fire marginally before `Instant` observes the
+            // deadline; loop once more so the absolute deadline is authoritative.
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) => {}
+            Err(_) => return None,
+        }
     }
 }
 
@@ -681,7 +687,9 @@ mod tests {
                 b"POST /fragmented HTTP/1.1\r\nHost: relay\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{",
             )
             .unwrap();
-        std::thread::sleep(Duration::from_millis(100));
+        // A fragment delayed for hundreds of milliseconds must still be read
+        // while the absolute body deadline has not elapsed.
+        std::thread::sleep(Duration::from_millis(600));
         stream.write_all(b"}").unwrap();
         let mut out = String::new();
         stream.read_to_string(&mut out).unwrap();
