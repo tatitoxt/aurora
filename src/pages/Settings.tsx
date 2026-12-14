@@ -174,7 +174,7 @@ export default function Settings() {
             state: lic.state,
             reason: lic.state === "invalid" ? lic.reason : undefined,
           },
-          bridge: ext
+          bridge: ext && ext.tabs > 0
             ? { connected: true, tabs: ext.tabs, providers: ext.providers ?? (ext.provider ? [ext.provider] : []) }
             : { connected: false, tabs: 0, providers: [] },
           playback: {
