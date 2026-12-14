@@ -223,6 +223,20 @@ test.describe("Noctbeat stage", () => {
     await expect(page.locator(".glass")).toBeVisible();
   });
 
+  test("playlist delete is undoable without a native confirm", async ({ page }) => {
+    await page.goto(`${APP}/#/library`);
+    await page.locator(".libtabs button").nth(2).click();
+    const row = page.locator(".lib__row", { hasText: "Favorites" });
+    await expect(row).toHaveCount(1);
+
+    await row.locator('button[title="Delete"]').click();
+    await expect(row).toHaveCount(0);
+    await expect(page.locator(".note__undo")).toHaveText("Undo");
+
+    await page.locator(".note__undo").click();
+    await expect(row).toHaveCount(1);
+  });
+
   test("services tab lists the six bridged providers", async ({ page }) => {
     await page.goto(`${APP}/#/library`);
     await page.locator(".libtabs button").last().click();

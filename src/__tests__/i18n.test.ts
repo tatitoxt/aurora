@@ -46,4 +46,14 @@ describe("locale dictionaries", () => {
     expect(t("zh", "fs.searchSongs")).toBe("搜索歌曲");
     expect(t("zh", "brw.noLyrics")).toBe("此歌曲没有同步歌词");
   });
+
+  it("interpolates legacy library import/export notes", () => {
+    expect(t("es", "lib.importedMany", { n: 2 })).toBe("2 temas agregados");
+    expect(t("fr", "lib.addedToPlaylistOne", { n: 1, name: "Favoris" })).toBe(
+      "1 titre ajouté à « Favoris »",
+    );
+    expect(t("zh", "lib.exportedMany", { n: 3, file: "mix.m3u8" })).toBe(
+      "已将 3 首曲目保存到 mix.m3u8",
+    );
+  });
 });
