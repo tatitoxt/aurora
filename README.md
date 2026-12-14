@@ -34,7 +34,7 @@ Chromium/Brave/Edge:
 
 1. Unzip the Chromium package.
 2. Open `chrome://extensions` or `edge://extensions` and enable **Developer mode**.
-3. **Load unpacked** → choose the unpacked folder's `manifest.json`.
+3. **Load unpacked** → choose the unpacked folder.
 
 Firefox:
 
