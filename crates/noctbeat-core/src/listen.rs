@@ -532,10 +532,10 @@ impl Follower {
         let shown = ep.display();
         let listener_name = listener_name.and_then(clean_listener_name);
         let listener_id = listener_id();
-        // One probe up front so join() can fail fast on a bad address.
-        let outcome = ep
-            .fetch(Some(&listener_id), listener_name.as_deref())
-            .map_err(|e| format!("{shown}: {e}"))?;
+        // Probe without identity headers: a typo or malicious link must not
+        // receive the saved display name when the join ultimately fails.
+        // The background poll starts sharing it only after this validation.
+        let outcome = ep.fetch(None, None).map_err(|e| format!("{shown}: {e}"))?;
         if !outcome.live {
             return Err(format!("{shown}: host is offline"));
         }
@@ -1371,6 +1371,38 @@ mod tests {
         let outcome = fetch_broadcast_url(&format!("http://{addr}/K7M4Q2XA"), None, None).unwrap();
         assert!(outcome.live);
         assert!(outcome.broadcast.is_none());
+    }
+
+    #[test]
+    fn failed_join_probe_does_not_share_listener_name() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let heads = Arc::new(Mutex::new(Vec::<String>::new()));
+        let h = Arc::clone(&heads);
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                h.lock()
+                    .unwrap()
+                    .push(String::from_utf8_lossy(&buf[..n]).to_string());
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nX-Room-Age-Ms: 9000\r\nContent-Length: 4\r\nConnection: close\r\n\r\nnull",
+                );
+            }
+        });
+
+        let err = match Follower::join_with_name(
+            &format!("http://{addr}/K7M4Q2XA"),
+            Some("Private Name"),
+        ) {
+            Err(err) => err,
+            Ok(_) => panic!("stale room must not be joinable"),
+        };
+        assert!(err.contains("host is offline"), "{err}");
+        let head = heads.lock().unwrap().join("\n").to_lowercase();
+        assert!(!head.contains("x-listener-name"), "{head}");
+        assert!(!head.contains("x-listener-id"), "{head}");
     }
 
     #[test]
