@@ -5,6 +5,27 @@ export function formatTime(ms: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
+/** Insert text into an input value without deleting the existing suffix when
+ * the result reaches `limit` Unicode code points. Selection offsets and the
+ * returned caret remain in the UTF-16 units used by HTML inputs. */
+export function insertLimitedText(
+  value: string,
+  start: number,
+  end: number,
+  insert: string,
+  limit: number,
+): { text: string; caret: number; accepted: string } {
+  const before = value.slice(0, start);
+  const after = value.slice(end);
+  const room = Math.max(
+    0,
+    limit - Array.from(before).length - Array.from(after).length,
+  );
+  const accepted = Array.from(insert).slice(0, room).join("");
+  const head = before + accepted;
+  return { text: head + after, caret: head.length, accepted };
+}
+
 /** Canonical BCP-47 locale for Intl, accepting legacy underscore tags and
  * falling back to English instead of throwing on imported settings. */
 export function canonicalLocale(lang: string): string {

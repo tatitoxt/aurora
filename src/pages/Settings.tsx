@@ -11,7 +11,7 @@ import {
   Waveform,
 } from "@phosphor-icons/react";
 import { branding } from "../branding";
-import { isLinux } from "../lib";
+import { insertLimitedText, isLinux } from "../lib";
 import { LANG_NAMES, useT, type MsgKey } from "../i18n";
 import { LYRIC_ANIMS } from "../lyricanim";
 import {
@@ -44,10 +44,6 @@ function listenDotClass(connection: ListenStatus["connection"]) {
   if (connection === "reconnecting") return "srcdot srcdot--warn";
   if (connection === "lost") return "srcdot srcdot--lost";
   return "srcdot";
-}
-
-function capListenName(value: string) {
-  return Array.from(value).slice(0, 32).join("");
 }
 
 /** Remove bearer material before a support snapshot leaves the machine. */
@@ -282,6 +278,14 @@ export default function Settings() {
     void bridge.updateSettings(next);
   };
   const patch = (p: Partial<Settings>) => save({ ...s, ...p });
+  const insertListenName = (input: HTMLInputElement, insert: string) => {
+    const start = input.selectionStart ?? input.value.length;
+    const end = input.selectionEnd ?? start;
+    const next = insertLimitedText(input.value, start, end, insert, 32);
+    input.value = next.text;
+    input.setSelectionRange(next.caret, next.caret);
+    patch({ listenName: next.text || null });
+  };
 
   if (!loaded) return <div className="glass" />;
 
@@ -657,10 +661,26 @@ export default function Settings() {
                   aria-label={t("set.listenName")}
                   placeholder={t("set.listenNamePh")}
                   value={s.listenName ?? ""}
-                  onChange={(e) => {
-                    const value = capListenName(e.target.value);
-                    patch({ listenName: value || null });
+                  onBeforeInput={(e) => {
+                    const input = e.currentTarget;
+                    const data =
+                      (e as unknown as { data?: string | null }).data ??
+                      (e.nativeEvent as InputEvent).data;
+                    if (data == null) return;
+                    const start = input.selectionStart ?? input.value.length;
+                    const end = input.selectionEnd ?? start;
+                    const next = insertLimitedText(input.value, start, end, data, 32);
+                    const inserted = input.value.slice(0, start) + data + input.value.slice(end);
+                    if (next.text !== inserted) {
+                      e.preventDefault();
+                      if (next.accepted) insertListenName(input, data);
+                    }
                   }}
+                  onPaste={(e) => {
+                    e.preventDefault();
+                    insertListenName(e.currentTarget, e.clipboardData.getData("text"));
+                  }}
+                  onChange={(e) => patch({ listenName: e.target.value || null })}
                 />
               </div>
               <div className="listen__row">

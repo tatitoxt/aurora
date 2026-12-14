@@ -43,6 +43,11 @@ test("listen-along web sessions expose a typeable code and accept typed codes", 
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: APP });
   await page.goto(`${APP}/#/settings`);
   const nameInput = page.getByLabel("Display name");
+  const fullName = "a".repeat(32);
+  await nameInput.fill(fullName);
+  await nameInput.evaluate((el) => (el as HTMLInputElement).setSelectionRange(5, 5));
+  await page.keyboard.type("Z");
+  await expect(nameInput).toHaveValue(fullName);
   await nameInput.fill("🎧".repeat(32));
   expect(await nameInput.evaluate((el) => Array.from((el as HTMLInputElement).value).length)).toBe(32);
   await nameInput.fill("Fausto P");
