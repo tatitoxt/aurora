@@ -1006,6 +1006,16 @@ fn export_settings(app: tauri::AppHandle, path: String) -> Result<(), String> {
     .map_err(|e| e.to_string())
 }
 
+/// Machine-local and secret state is intentionally absent from portable
+/// backups. Keep the current device's values when applying one instead of
+/// erasing the license or remembered window placement.
+fn preserve_machine_settings(incoming: &mut Settings, current: &Settings) {
+    incoming.license_key = current.license_key.clone();
+    incoming.hud_position = current.hud_position;
+    incoming.desk_lyrics_position = current.desk_lyrics_position;
+    incoming.sleep_timer_ends_ms = current.sleep_timer_ends_ms;
+}
+
 /// Restore a settings backup through the normal `update_settings` path so
 /// windows, vibrancy, crossfade and listeners react exactly as they do for a
 /// manual settings save. Future-version files are rejected instead of being
@@ -1017,10 +1027,11 @@ fn import_settings(app: tauri::AppHandle, path: String) -> Result<(), String> {
     if incoming.version > noctbeat_core::settings::CURRENT_VERSION {
         return Err("settings file is from a newer Noctbeat version".into());
     }
-    incoming.license_key = None;
-    incoming.hud_position = None;
-    incoming.desk_lyrics_position = None;
-    incoming.sleep_timer_ends_ms = None;
+    {
+        let state = app.state::<AppState>();
+        let current = state.settings.lock().map_err(|e| e.to_string())?;
+        preserve_machine_settings(&mut incoming, &current);
+    }
     update_settings(app, incoming)
 }
 
@@ -2777,6 +2788,23 @@ mod tests {
         assert!(value.get("deskLyricsPosition").is_none());
         assert!(value.get("sleepTimerEndsMs").is_none());
         assert!(value.get("theme").is_some());
+    }
+
+    #[test]
+    fn importing_backup_preserves_machine_and_license_state() {
+        let current = Settings {
+            license_key: Some("current-license".into()),
+            hud_position: Some((10, 20)),
+            desk_lyrics_position: Some((30, 40)),
+            sleep_timer_ends_ms: Some(123),
+            ..Default::default()
+        };
+        let mut incoming = Settings::default();
+        preserve_machine_settings(&mut incoming, &current);
+        assert_eq!(incoming.license_key.as_deref(), Some("current-license"));
+        assert_eq!(incoming.hud_position, Some((10, 20)));
+        assert_eq!(incoming.desk_lyrics_position, Some((30, 40)));
+        assert_eq!(incoming.sleep_timer_ends_ms, Some(123));
     }
 
     #[test]
