@@ -143,7 +143,6 @@ const pt: Record<keyof typeof en, string> = {
   "set.minutes90": "90 min",
   "set.licensed": "Licenciado",
   "set.licensedOffline": "Licenciado (tolerância offline)",
-  "set.deleteProfile": "Excluir perfil",
   "prem.title": "Noctbeat Premium",
   "prem.copy": "Videoclipe em tela cheia, letras karaokê sincronizadas, letras na área de trabalho e o HUD flutuante.",
   "prem.upgrade": "Fazer upgrade",

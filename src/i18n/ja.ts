@@ -143,7 +143,6 @@ const ja: Record<keyof typeof en, string> = {
   "set.minutes90": "90\u5206",
   "set.licensed": "\u30e9\u30a4\u30bb\u30f3\u30b9\u6e08\u307f",
   "set.licensedOffline": "\u30e9\u30a4\u30bb\u30f3\u30b9\u6e08\u307f\uff08\u30aa\u30d5\u30e9\u30a4\u30f3\u7336\u4e88\uff09",
-  "set.deleteProfile": "\u30d7\u30ed\u30d5\u30a1\u30a4\u30eb\u3092\u524a\u9664",
   "prem.title": "Noctbeat Premium",
   "prem.copy": "フルスクリーンのミュージックビデオ、同期カラオケ歌詞、デスクトップ歌詞、フローティングHUD。",
   "prem.upgrade": "アップグレード",

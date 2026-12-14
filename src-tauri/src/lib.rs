@@ -17,7 +17,7 @@ mod discord;
 #[cfg(target_os = "linux")]
 mod mpris;
 mod playlists_cmds;
-use noctbeat_core::settings::{Profile, Settings};
+use noctbeat_core::settings::Settings;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -948,27 +948,6 @@ fn set_fx(app: tauri::AppHandle, mode: String) -> Result<(), String> {
     Ok(())
 }
 
-/// Capture the current look+sound as a named profile (same name upserts).
-#[tauri::command]
-fn save_profile(app: tauri::AppHandle, name: String) -> Result<Profile, String> {
-    let state = app.state::<AppState>();
-    let name = name.trim();
-    if name.is_empty() {
-        return Err("name required".into());
-    }
-    let mut s = state.settings.lock().map_err(|e| e.to_string())?;
-    let id = s.save_profile(name, now_ms());
-    s.save(&state.settings_path).map_err(|e| e.to_string())?;
-    let p = s
-        .profiles
-        .iter()
-        .find(|p| p.id == id)
-        .cloned()
-        .ok_or("profile vanished")?;
-    let _ = app.emit("settings", s.clone());
-    Ok(p)
-}
-
 /// Write the current theme (preset + manual accents + dynamic flag) as a
 /// shareable .nbtheme JSON — the seed of the theme marketplace.
 #[tauri::command]
@@ -999,35 +978,6 @@ fn import_theme(path: String) -> Result<noctbeat_core::settings::ThemeSettings, 
         return Err("invalid theme file".into());
     }
     Ok(t)
-}
-
-/// Apply a saved profile: theme, EQ, lyrics mode and video backdrop go
-/// live at once (theme via the settings event, EQ via the live chain).
-#[tauri::command]
-fn apply_profile(app: tauri::AppHandle, id: String) -> Result<(), String> {
-    let state = app.state::<AppState>();
-    let mut s = state.settings.lock().map_err(|e| e.to_string())?;
-    if !s.apply_profile(&id) {
-        return Err("unknown profile".into());
-    }
-    if let Some(rodio) = &state.rodio {
-        rodio.eq().set(&s.eq_bands);
-    }
-    s.save(&state.settings_path).map_err(|e| e.to_string())?;
-    let _ = app.emit("settings", s.clone());
-    Ok(())
-}
-
-#[tauri::command]
-fn delete_profile(app: tauri::AppHandle, id: String) -> Result<(), String> {
-    let state = app.state::<AppState>();
-    let mut s = state.settings.lock().map_err(|e| e.to_string())?;
-    if !s.delete_profile(&id) {
-        return Err("unknown profile".into());
-    }
-    s.save(&state.settings_path).map_err(|e| e.to_string())?;
-    let _ = app.emit("settings", s.clone());
-    Ok(())
 }
 
 /// Arm or clear the sleep timer. `minutes` sets an absolute deadline
@@ -2505,11 +2455,8 @@ pub fn run() {
             set_output_device,
             set_eq,
             set_fx,
-            save_profile,
-            apply_profile,
             export_theme,
             import_theme,
-            delete_profile,
             set_sleep_timer,
             playlists_cmds::import_playlist,
             playlists_cmds::export_playlist,
