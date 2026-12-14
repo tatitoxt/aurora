@@ -38,6 +38,12 @@ pub(crate) struct AppState {
     pub(crate) lyrics: Mutex<Option<(String, Vec<LrcLine>)>>,
     pub(crate) lyrics_cache: LyricsCache,
     pub(crate) license_path: PathBuf,
+    /// Guards the one authoritative vendor revalidation spawned after the
+    /// optimistic startup snapshot, shared by every webview window.
+    pub(crate) license_refreshing: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Serializes vendor/license-file mutations so the optimistic startup
+    /// refresh cannot overwrite a concurrent activation or deactivation.
+    pub(crate) license_ops: std::sync::Arc<Mutex<()>>,
     /// Latest HUD position reported by the Moved event, debounced before
     /// persisting so a drag does not write settings on every pixel.
     pub(crate) hud_pos_pending: Mutex<Option<((i32, i32), std::time::Instant)>>,
@@ -1365,14 +1371,44 @@ fn window_is_fullscreen(app: tauri::AppHandle) -> Result<bool, String> {
 }
 
 #[tauri::command]
-async fn get_license_state(state: State<'_, AppState>) -> Result<LicenseState, String> {
+async fn get_license_state(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<LicenseState, String> {
     let path = state.license_path.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let snapshot_path = path.clone();
+    let snapshot = tauri::async_runtime::spawn_blocking(move || {
         let http = UreqHttp;
-        LicenseClient::new(&http, path).refresh()
+        LicenseClient::new(&http, snapshot_path).startup_state()
     })
     .await
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+
+    // Return the optimistic snapshot immediately, then make the vendor
+    // authoritative in the background. HUD/desktop-lyrics windows all receive
+    // the emitted result, so a tampered or revoked cache cannot survive an
+    // online startup merely because the first paint was fast.
+    if !matches!(snapshot, LicenseState::Unlicensed) {
+        let refreshing = state.license_refreshing.clone();
+        let license_ops = state.license_ops.clone();
+        if !refreshing.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            let app_handle = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let refreshed = tauri::async_runtime::spawn_blocking(move || {
+                    let _guard = license_ops.lock().unwrap_or_else(|e| e.into_inner());
+                    let http = UreqHttp;
+                    LicenseClient::new(&http, path).refresh()
+                })
+                .await;
+                if let Ok(out) = refreshed {
+                    let _ = app_handle.emit("license", out);
+                }
+                refreshing.store(false, std::sync::atomic::Ordering::SeqCst);
+            });
+        }
+    }
+
+    Ok(snapshot)
 }
 
 #[tauri::command]
@@ -1382,7 +1418,9 @@ async fn activate_license(
     key: String,
 ) -> Result<LicenseState, String> {
     let path = state.license_path.clone();
+    let license_ops = state.license_ops.clone();
     let out = tauri::async_runtime::spawn_blocking(move || {
+        let _guard = license_ops.lock().unwrap_or_else(|e| e.into_inner());
         let http = UreqHttp;
         LicenseClient::new(&http, path).activate(&key)
     })
@@ -1400,7 +1438,9 @@ async fn deactivate_license(
     state: State<'_, AppState>,
 ) -> Result<LicenseState, String> {
     let path = state.license_path.clone();
+    let license_ops = state.license_ops.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let _guard = license_ops.lock().unwrap_or_else(|e| e.into_inner());
         let http = UreqHttp;
         LicenseClient::new(&http, path).deactivate()
     })
@@ -2550,6 +2590,8 @@ pub fn run() {
                 std::time::Duration::from_secs(7 * 24 * 3600),
             ),
             license_path: dir.join("license.json"),
+            license_refreshing: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            license_ops: std::sync::Arc::new(Mutex::new(())),
             history: Mutex::new(History::load(&dir.join("history.json"))),
             history_path: dir.join("history.json"),
             session_path: dir.join("session.json"),

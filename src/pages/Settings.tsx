@@ -236,6 +236,8 @@ export default function Settings() {
       .catch(() => setDiagNote(t("share.copyUnavailable")));
   };
 
+  useEffect(() => subscribe<LicenseState>("license", (lic) => setLicense(lic)), []);
+
   useEffect(() => {
     Promise.all([
       bridge.getSettings(),

@@ -6,6 +6,12 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 pub const GRACE_MS: u64 = 72 * 3_600_000; // 72h offline grace
+/// Fresh validations are trusted for a day so player/HUD windows don't each
+/// wait on the vendor during startup. Revocation still uses the 72h grace
+/// envelope already accepted by the offline licensing model.
+pub const REVALIDATE_MS: u64 = 24 * 3_600_000;
+
+static LICENSE_WRITE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -113,15 +119,36 @@ impl<'a> LicenseClient<'a> {
         }
     }
 
-    /// Current state: check the stored license without contacting the vendor
-    /// unless `revalidate` is set.
-    pub fn state(&self) -> LicenseState {
+    /// Optimistic startup snapshot, before the background vendor refresh
+    /// completes. Unlike the raw file snapshot this enforces product
+    /// configuration, clamps future timestamps, carries the offline grace
+    /// deadline for stale validations and refuses expired grace.
+    pub fn startup_state(&self) -> LicenseState {
         let Some(stored) = self.read() else {
             return LicenseState::Unlicensed;
         };
-        LicenseState::Valid {
-            customer_email: stored.customer_email,
-            last_validated_ms: stored.last_validated_ms,
+        if self.expected_product_id() == 0 {
+            return LicenseState::Invalid {
+                reason: "license product is not configured".into(),
+            };
+        }
+        let now = (self.now_ms)();
+        let validated_at = stored.last_validated_ms.min(now);
+        let grace_until = validated_at.saturating_add(GRACE_MS);
+        if now > grace_until {
+            return LicenseState::Invalid {
+                reason: "offline grace period (72h) expired".into(),
+            };
+        }
+        if now.saturating_sub(validated_at) < REVALIDATE_MS {
+            LicenseState::Valid {
+                customer_email: stored.customer_email,
+                last_validated_ms: validated_at,
+            }
+        } else {
+            LicenseState::Offline {
+                grace_until_ms: grace_until,
+            }
         }
     }
 
@@ -271,8 +298,10 @@ impl<'a> LicenseClient<'a> {
                 reason: "no network and no stored license".into(),
             };
         };
-        let grace_until = stored.last_validated_ms + GRACE_MS;
-        if (self.now_ms)() <= grace_until {
+        let now = (self.now_ms)();
+        let validated_at = stored.last_validated_ms.min(now);
+        let grace_until = validated_at.saturating_add(GRACE_MS);
+        if now <= grace_until {
             LicenseState::Offline {
                 grace_until_ms: grace_until,
             }
@@ -292,7 +321,33 @@ impl<'a> LicenseClient<'a> {
         if let Some(dir) = self.state_path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        std::fs::write(&self.state_path, serde_json::to_string(st)?)
+        let file_name = self
+            .state_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("license.json");
+        let seq = LICENSE_WRITE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = self
+            .state_path
+            .with_file_name(format!(".{file_name}.tmp-{}-{seq}", std::process::id()));
+        let write = (|| {
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            let mut file = options.open(&tmp)?;
+            use std::io::Write as _;
+            file.write_all(serde_json::to_string(st)?.as_bytes())?;
+            file.sync_all()?;
+            std::fs::rename(&tmp, &self.state_path)
+        })();
+        if write.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        write
     }
 }
 
@@ -443,6 +498,19 @@ mod tests {
         std::env::temp_dir().join(format!("noctbeat-lic-{}-{tag}", std::process::id()))
     }
 
+    fn write_stored(path: &std::path::Path, last_validated_ms: u64) {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(
+            path,
+            format!(
+                r#"{{"key":"KEY","customer_email":"a@b.c","last_validated_ms":{last_validated_ms},"instance_id":"inst1"}}"#
+            ),
+        )
+        .unwrap();
+    }
+
     /// `licenses/activate` response shape; `valid:true` is harmless extra so
     /// the same mock can answer a follow-up `licenses/validate`.
     const ACT: &str = r#"{"activated":true,"valid":true,"license_key":{"status":"active"},
@@ -471,7 +539,7 @@ mod tests {
             }
             s => panic!("expected Valid, got {s:?}"),
         }
-        assert!(matches!(c.state(), LicenseState::Valid { .. }));
+        assert!(matches!(c.startup_state(), LicenseState::Valid { .. }));
         let stored: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(dir.join("license.json")).unwrap())
                 .unwrap();
@@ -537,6 +605,105 @@ mod tests {
         assert!(parse_validate(ACT, 0)
             .unwrap_err()
             .contains("product is not configured"));
+    }
+
+    #[test]
+    fn startup_refresh_reuses_fresh_validation_without_vendor_call() {
+        let http = RecordingHttp::ok(ACT);
+        let dir = tmp("fresh");
+        let path = dir.join("license.json");
+        let c = configured_client(&http, &path);
+        c.activate("KEY");
+        match c.startup_state() {
+            LicenseState::Valid { customer_email, .. } => {
+                assert_eq!(customer_email.as_deref(), Some("a@b.c"))
+            }
+            s => panic!("expected Valid, got {s:?}"),
+        }
+        assert_eq!(http.posts.borrow().len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn startup_snapshot_marks_stale_cache_offline_with_grace_deadline() {
+        let http = RecordingHttp::ok(ACT);
+        let dir = tmp("stale");
+        let path = dir.join("license.json");
+        let validated_at = crate::lyrics::unix_ms() - REVALIDATE_MS - 1;
+        write_stored(&path, validated_at);
+        let c = configured_client(&http, &path);
+        match c.startup_state() {
+            LicenseState::Offline { grace_until_ms } => {
+                assert_eq!(grace_until_ms, validated_at + GRACE_MS)
+            }
+            s => panic!("expected Offline, got {s:?}"),
+        }
+        assert!(http.posts.borrow().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn startup_snapshot_rejects_expired_grace_without_vendor_call() {
+        let http = RecordingHttp::ok(ACT);
+        let dir = tmp("expired");
+        let path = dir.join("license.json");
+        write_stored(&path, crate::lyrics::unix_ms() - GRACE_MS - 1);
+        let c = configured_client(&http, &path);
+        assert!(
+            matches!(c.startup_state(), LicenseState::Invalid { ref reason } if reason.contains("expired"))
+        );
+        assert!(http.posts.borrow().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn startup_snapshot_rejects_fresh_cache_when_product_is_unconfigured() {
+        let http = RecordingHttp::ok(ACT);
+        let dir = tmp("unconfigured-startup");
+        let path = dir.join("license.json");
+        write_stored(&path, crate::lyrics::unix_ms());
+        let c = LicenseClient::new(&http, &path);
+        assert!(
+            matches!(c.startup_state(), LicenseState::Invalid { ref reason } if reason.contains("product is not configured"))
+        );
+        assert!(http.posts.borrow().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn startup_snapshot_does_not_trust_future_validation_timestamps() {
+        let http = RecordingHttp::ok(ACT);
+        let dir = tmp("future");
+        let path = dir.join("license.json");
+        let now = crate::lyrics::unix_ms();
+        write_stored(&path, now + GRACE_MS);
+        let c = configured_client(&http, &path);
+        match c.startup_state() {
+            LicenseState::Valid {
+                last_validated_ms, ..
+            } => assert!(last_validated_ms <= crate::lyrics::unix_ms()),
+            s => panic!("expected Valid, got {s:?}"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stored_license_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let http = RecordingHttp::ok(ACT);
+        let dir = tmp("mode");
+        let path = dir.join("license.json");
+        let c = configured_client(&http, &path);
+        c.activate("KEY");
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        assert!(!std::fs::read_dir(&dir).unwrap().any(|entry| entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .contains(".tmp-")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -704,9 +871,25 @@ mod tests {
     }
 
     #[test]
+    fn offline_refresh_clamps_future_validation_timestamps() {
+        let bad = MockHttp(Err("network down".into()));
+        let dir = tmp("future-offline");
+        let path = dir.join("license.json");
+        write_stored(&path, crate::lyrics::unix_ms() + 10 * GRACE_MS);
+        let c = configured_client(&bad, &path);
+        match c.refresh() {
+            LicenseState::Offline { grace_until_ms } => {
+                assert!(grace_until_ms <= crate::lyrics::unix_ms() + GRACE_MS)
+            }
+            s => panic!("expected Offline, got {s:?}"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn unlicensed_when_no_file() {
         let http = MockHttp(Err("net".into()));
         let c = LicenseClient::new(&http, tmp("u").join("license.json"));
-        assert_eq!(c.state(), LicenseState::Unlicensed);
+        assert_eq!(c.startup_state(), LicenseState::Unlicensed);
     }
 }
