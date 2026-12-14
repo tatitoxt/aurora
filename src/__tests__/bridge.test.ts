@@ -78,7 +78,9 @@ describe("browser mock bridge", () => {
   it("uses the configured listen host display name", async () => {
     const st = await bridge.listenHostStart("Fausto P", true);
     expect(st.hostName).toBe("Fausto P");
-    await bridge.listenHostStop();
+    expect(st.peerNames).toEqual(["Ana"]);
+    const stopped = await bridge.listenHostStop();
+    expect(stopped.peerNames).toEqual([]);
   });
 
   it("uses privacy-enhanced YouTube embeds without deprecated parameters", async () => {

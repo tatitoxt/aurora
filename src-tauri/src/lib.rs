@@ -2324,6 +2324,12 @@ impl AnyHost {
             Self::Wan(h) => h.peers(),
         }
     }
+    fn peer_names(&self) -> Vec<String> {
+        match self {
+            Self::Lan(h) => h.peer_names(),
+            Self::Wan(h) => h.peer_names(),
+        }
+    }
     fn last_error(&self) -> Option<String> {
         match self {
             Self::Lan(_) => None,
@@ -2348,6 +2354,7 @@ fn listen_status_of(state: &AppState) -> listen::ListenStatus {
             st.host_transport = Some(h.transport().to_string());
             st.host_name = Some(h.name());
             st.peers = h.peers();
+            st.peer_names = h.peer_names();
             st.connection = Some(h.connection());
             st.last_error = h.last_error();
         }
@@ -2360,6 +2367,7 @@ fn listen_status_of(state: &AppState) -> listen::ListenStatus {
                 format!("http://{}", f.addr)
             });
             st.host_name = f.host_name().or(st.host_name);
+            st.peer_names = f.peer_names();
             st.connection = Some(f.connection());
             st.last_error = f.last_error();
         }
@@ -2375,25 +2383,11 @@ fn listen_status(state: State<AppState>) -> listen::ListenStatus {
     listen_status_of(&state)
 }
 
-/// Normalize the name followers see. It is intentionally capped in UTF-16
-/// units, matching the browser input's maxLength: broadcast JSON stays small
-/// and a pasted paragraph cannot break compact session UI.
+/// Normalize the optional name shared when hosting or joining. It is capped
+/// in UTF-16 units, matching the browser input's maxLength: broadcast JSON
+/// stays small and a pasted paragraph cannot break compact session UI.
 fn clean_listen_name(name: String) -> Option<String> {
-    let trimmed = name.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let mut units = 0;
-    let mut end = 0;
-    for (idx, ch) in trimmed.char_indices() {
-        let len = ch.len_utf16();
-        if units + len > 32 {
-            break;
-        }
-        units += len;
-        end = idx + ch.len_utf8();
-    }
-    Some(trimmed[..end].to_string())
+    listen::clean_listener_name(&name)
 }
 
 fn configured_listen_name(state: &State<AppState>) -> Option<String> {
@@ -2467,9 +2461,12 @@ async fn listen_join(
         }
         None => addr,
     };
-    let f = tauri::async_runtime::spawn_blocking(move || listen::Follower::join(&addr))
-        .await
-        .map_err(|e| e.to_string())??;
+    let listener_name = configured_listen_name(&state);
+    let f = tauri::async_runtime::spawn_blocking(move || {
+        listen::Follower::join_with_name(&addr, listener_name.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     *state.listen_follower.lock().map_err(|e| e.to_string())? = Some(f);
     *state.listen_host.lock().map_err(|e| e.to_string())? = None;
     *state.listen_missing.lock().map_err(|e| e.to_string())? = None;
