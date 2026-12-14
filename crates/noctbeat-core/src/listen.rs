@@ -101,11 +101,6 @@ pub struct ListenStatus {
 
 struct HostShared {
     np: Option<NowPlaying>,
-    /// Last snapshot that justified a fast push. Normal playback advances
-    /// predictably from it; accumulated drift, seeks, status and track changes
-    /// advance the relay sequence while `np` itself always stays fresh.
-    push_anchor: Option<NowPlaying>,
-    push_anchor_at: Option<Instant>,
     host_name: String,
     /// Session token the share URL carries; /state rejects requests that
     /// don't present it.
@@ -120,15 +115,11 @@ struct PeerSeen {
     seen: Instant,
 }
 
-fn snapshot_dirty(old: &NowPlaying, new: &NowPlaying, elapsed: Duration) -> bool {
-    if old.source != new.source || old.track != new.track || old.status != new.status {
-        return true;
-    }
-    let mut expected = old.position_ms;
-    if old.status == PlaybackStatus::Playing {
-        expected = expected.saturating_add(elapsed.as_millis() as u64);
-    }
-    new.position_ms.abs_diff(expected) > DRIFT_MS
+fn snapshot_dirty(old: &NowPlaying, new: &NowPlaying) -> bool {
+    old.source != new.source
+        || old.track != new.track
+        || old.status != new.status
+        || old.position_ms != new.position_ms
 }
 
 fn publish_shared(shared: &Arc<Mutex<HostShared>>, np: &NowPlaying) {
@@ -140,14 +131,11 @@ fn publish_shared(shared: &Arc<Mutex<HostShared>>, np: &NowPlaying) {
         }
     }
     let mut s = shared.lock().unwrap();
-    let now = Instant::now();
-    let dirty = match (&s.push_anchor, s.push_anchor_at) {
-        (Some(old), Some(at)) => snapshot_dirty(old, &np, at.elapsed()),
-        _ => true,
-    };
+    let dirty =
+        s.np.as_ref()
+            .map(|old| snapshot_dirty(old, &np))
+            .unwrap_or(true);
     if dirty {
-        s.push_anchor = Some(np.clone());
-        s.push_anchor_at = Some(now);
         s.seq += 1;
     }
     s.np = Some(np);
@@ -309,8 +297,6 @@ impl Host {
         listener.set_nonblocking(true).ok()?;
         let shared = Arc::new(Mutex::new(HostShared {
             np: None,
-            push_anchor: None,
-            push_anchor_at: None,
             host_name: host_name.into(),
             key: session_key(),
             seq: 0,
@@ -719,8 +705,23 @@ fn fetch_broadcast_url(
 /// live hosts push changes promptly and heartbeat at least every few seconds.
 const ROOM_PUSH_STALE_MS: u64 = 8_000;
 
-/// WAN host: pushes each Now Playing snapshot to `<relay>/<key>` on a
-/// `relay::Relay` room store (~1 Hz when dirty). Followers join the
+fn should_skip_relay_push(
+    status: Option<PlaybackStatus>,
+    seq: u64,
+    posted_seq: u64,
+    since_last_push: Duration,
+) -> bool {
+    // Playing bodies are time-sensitive: older followers treat every fetch as
+    // freshly captured, so caching one for seconds makes them seek backwards.
+    if status == Some(PlaybackStatus::Playing) {
+        return false;
+    }
+    seq == posted_seq && since_last_push < Duration::from_secs(3)
+}
+
+/// WAN host: pushes each playing snapshot to `<relay>/<key>` on a
+/// `relay::Relay` room store, with slower heartbeats while paused or idle.
+/// Followers join the
 /// share URL — the same path — so internet listeners work without port
 /// forwarding.
 pub struct RelayHost {
@@ -751,8 +752,6 @@ impl RelayHost {
         let url = format!("{base}/{key}");
         let shared = Arc::new(Mutex::new(HostShared {
             np: None,
-            push_anchor: None,
-            push_anchor_at: None,
             host_name: host_name.into(),
             key: key.clone(),
             seq: 0,
@@ -778,12 +777,18 @@ impl RelayHost {
                 let mut last_push = Instant::now() - Duration::from_secs(60);
                 while a.load(Ordering::Relaxed) {
                     std::thread::sleep(Duration::from_millis(700));
-                    // Heartbeat: an unchanged host's seq never changes, but
-                    // the room must stay warm or followers drop after the TTL.
+                    // Heartbeat: unchanged paused/idle hosts still keep the
+                    // room warm, while playing hosts stay on the fast cadence
+                    // for followers that cannot compensate cached relay age.
                     // Build no JSON at all on skipped ticks.
                     let Some((seq, body)) = ({
                         let s = s.lock().unwrap();
-                        if s.seq == posted_seq && last_push.elapsed() < Duration::from_secs(3) {
+                        if should_skip_relay_push(
+                            s.np.as_ref().map(|np| np.status),
+                            s.seq,
+                            posted_seq,
+                            last_push.elapsed(),
+                        ) {
                             None
                         } else {
                             let body = match &s.np {
@@ -1111,65 +1116,81 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_positions_only_mark_real_drift_dirty() {
-        let old = np("A", "X", 10_000, PlaybackStatus::Playing);
-        let mut predictable = old.clone();
-        predictable.position_ms = 10_200;
-        assert!(!snapshot_dirty(
-            &old,
-            &predictable,
-            Duration::from_millis(200)
+    fn relay_push_skip_protects_playing_position_freshness() {
+        assert!(!should_skip_relay_push(
+            Some(PlaybackStatus::Playing),
+            7,
+            7,
+            Duration::from_millis(100)
         ));
-
-        let mut seeked = old.clone();
-        seeked.position_ms = 12_000;
-        assert!(snapshot_dirty(&old, &seeked, Duration::from_millis(200)));
-
-        let mut paused = np("A", "X", 10_000, PlaybackStatus::Paused);
-        assert!(!snapshot_dirty(
-            &paused,
-            &paused.clone(),
-            Duration::from_secs(5)
+        assert!(should_skip_relay_push(
+            Some(PlaybackStatus::Paused),
+            7,
+            7,
+            Duration::from_millis(100)
         ));
-        paused.position_ms = 12_500;
-        assert!(snapshot_dirty(
-            &np("A", "X", 10_000, PlaybackStatus::Paused),
-            &paused,
-            Duration::from_secs(5)
+        assert!(should_skip_relay_push(
+            None,
+            7,
+            7,
+            Duration::from_millis(100)
         ));
-
-        // Position frozen while the source still reports Playing is real
-        // playback drift once it accumulates past the follower tolerance.
-        assert!(snapshot_dirty(&old, &old.clone(), Duration::from_secs(2)));
-
-        let mut next_track = old.clone();
-        next_track.track.as_mut().unwrap().title = "B".into();
-        assert!(snapshot_dirty(
-            &old,
-            &next_track,
-            Duration::from_millis(200)
+        assert!(!should_skip_relay_push(
+            Some(PlaybackStatus::Paused),
+            8,
+            7,
+            Duration::from_millis(100)
+        ));
+        assert!(!should_skip_relay_push(
+            Some(PlaybackStatus::Paused),
+            7,
+            7,
+            Duration::from_secs(4)
         ));
     }
 
     #[test]
-    fn publish_keeps_snapshot_fresh_without_fast_dirty_sequence() {
+    fn snapshot_positions_mark_listener_visible_changes_dirty() {
+        let old = np("A", "X", 10_000, PlaybackStatus::Playing);
+        assert!(!snapshot_dirty(&old, &old.clone()));
+
+        let mut moved = old.clone();
+        moved.position_ms = 10_200;
+        assert!(snapshot_dirty(&old, &moved));
+
+        let paused = np("A", "X", 10_000, PlaybackStatus::Paused);
+        assert!(!snapshot_dirty(&paused, &paused.clone()));
+        let mut scrubbed = paused.clone();
+        scrubbed.position_ms = 10_001;
+        assert!(snapshot_dirty(&paused, &scrubbed));
+
+        let mut next_track = old.clone();
+        next_track.track.as_mut().unwrap().title = "B".into();
+        assert!(snapshot_dirty(&old, &next_track));
+    }
+
+    #[test]
+    fn publish_sequence_tracks_positions_and_idle_snapshots_stay_quiet() {
         let host = Host::start("test host", 0).unwrap();
         host.publish(&np("A", "X", 10_000, PlaybackStatus::Playing));
-        let seq1 = host.shared.lock().unwrap().seq;
-        assert_eq!(seq1, 1);
+        assert_eq!(host.shared.lock().unwrap().seq, 1);
 
         host.publish(&np("A", "X", 10_010, PlaybackStatus::Playing));
         let s = host.shared.lock().unwrap();
-        assert_eq!(s.seq, seq1, "normal playback must not force fast pushes");
-        assert_eq!(
-            s.np.as_ref().unwrap().position_ms,
-            10_010,
-            "the broadcast snapshot itself still has to stay fresh"
-        );
+        assert_eq!(s.seq, 2, "position updates are listener-visible");
+        assert_eq!(s.np.as_ref().unwrap().position_ms, 10_010);
         drop(s);
 
-        host.publish(&np("A", "X", 13_000, PlaybackStatus::Playing));
-        assert_eq!(host.shared.lock().unwrap().seq, seq1 + 1);
+        host.publish(&np("A", "X", 10_010, PlaybackStatus::Paused));
+        assert_eq!(host.shared.lock().unwrap().seq, 3);
+        host.publish(&np("A", "X", 10_010, PlaybackStatus::Paused));
+        assert_eq!(
+            host.shared.lock().unwrap().seq,
+            3,
+            "unchanged paused snapshots can use the slow heartbeat"
+        );
+        host.publish(&np("A", "X", 10_100, PlaybackStatus::Paused));
+        assert_eq!(host.shared.lock().unwrap().seq, 4);
     }
 
     #[test]
