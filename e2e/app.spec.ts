@@ -224,8 +224,8 @@ test.describe("Covers carousel", () => {
     await expect(page.locator(".fs__covers")).toBeVisible();
     await expect(page.locator(".fs__cover--on")).toBeVisible();
     const m = await page.evaluate(() => ({
-      visible: [...document.querySelectorAll<HTMLElement>(".fs__cover")].filter((el) => el.offsetParent !== null).length,
-      farHidden: [...document.querySelectorAll<HTMLElement>(".fs__cover--far")].every((el) => getComputedStyle(el).display === "none"),
+      visible: [...document.querySelectorAll<HTMLElement>(".fs__cover")].filter((el) => getComputedStyle(el).visibility === "visible").length,
+      farHidden: [...document.querySelectorAll<HTMLElement>(".fs__cover--far")].every((el) => getComputedStyle(el).visibility === "hidden" && el.getBoundingClientRect().width > 0),
       activeWidth: document.querySelector(".fs__cover--on")?.getBoundingClientRect().width ?? 0,
       overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
     }));

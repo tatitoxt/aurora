@@ -2158,7 +2158,7 @@ button, input, select, textarea { font-family: var(--ui); }
 @media (max-width: 560px) {
   .fs { --con: calc(clamp(148px, 30vh, 280px) * var(--cscale, 1)); }
   .fs .fs__covers { margin-bottom: 2vh; gap: 8px; }
-  .fs .fs__cover--far { display: none; }
+  .fs .fs__cover--far { visibility: hidden; pointer-events: none; }
 }
 
 /* Liquid glass: clear body, reflective rim — never a dark slab. */
