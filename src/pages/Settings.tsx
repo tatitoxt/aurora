@@ -33,6 +33,19 @@ function formatListenCode(code: string) {
   return code.length > 4 ? `${code.slice(0, 4)}-${code.slice(4)}` : code;
 }
 
+function listenConnectionKey(connection: ListenStatus["connection"]): MsgKey | null {
+  if (connection === "connected") return "set.listenStateConnected";
+  if (connection === "reconnecting") return "set.listenStateReconnecting";
+  if (connection === "lost") return "set.listenStateLost";
+  return null;
+}
+
+function listenDotClass(connection: ListenStatus["connection"]) {
+  if (connection === "reconnecting") return "srcdot srcdot--warn";
+  if (connection === "lost") return "srcdot srcdot--lost";
+  return "srcdot";
+}
+
 /** Remove bearer material before a support snapshot leaves the machine. */
 function redactSessionSecrets(text: string | null) {
   if (!text) return null;
@@ -126,6 +139,7 @@ export default function Settings() {
     setJoinErr("");
     bridge.listenJoin(addr).then(setLst).catch((e) => setJoinErr(String(e?.message ?? e)));
   };
+  const connectionKey = lst ? listenConnectionKey(lst.connection) : null;
 
   const [backupNote, setBackupNote] = useState("");
   const exportBackup = () => {
@@ -571,8 +585,9 @@ export default function Settings() {
           {lst?.hosting ? (
             <>
               <span className="share__note">
-                <span className="srcdot" /> {t("set.listenHosting")}
+                <span className={listenDotClass(lst.connection)} /> {t("set.listenHosting")}
                 {lst.peers > 0 ? ` · ${lst.peers} ${t("set.listenPeers")}` : ""}
+                {connectionKey ? ` · ${t(connectionKey)}` : ""}
               </span>
               {lst.hostTransport === "web" && lst.hostKey ? (
                 <div className="listen__share">
@@ -610,8 +625,9 @@ export default function Settings() {
           ) : lst?.following ? (
             <>
               <span className="share__note">
-                <span className="srcdot" /> {t("set.listenFollowing")}
+                <span className={listenDotClass(lst.connection)} /> {t("set.listenFollowing")}
                 {lst.hostName ? ` ${lst.hostName}` : ""} · {lst.following}
+                {connectionKey ? ` · ${t(connectionKey)}` : ""}
               </span>
               {lst.missingTrack && (
                 <span className="share__note">

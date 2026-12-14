@@ -205,6 +205,8 @@ export interface ListenStatus {
   peers: number;
   following: string | null;
   missingTrack: string | null;
+  /** Health of the active hosted or followed session. */
+  connection: "connected" | "reconnecting" | "lost" | null;
   lastError: string | null;
 }
 
@@ -433,6 +435,7 @@ let mockListen: ListenStatus = {
   peers: 0,
   following: null,
   missingTrack: null,
+  connection: null,
   lastError: null,
 };
 
@@ -1067,13 +1070,14 @@ export const bridge = {
       hostTransport: web ? "web" : "lan",
       hostName: name || "Fausto",
       following: null,
+      connection: "connected",
     };
     emitMock("listen", mockListen);
     return Promise.resolve(mockListen);
   },
   listenHostStop: (): Promise<ListenStatus> => {
     if (isTauri()) return invokeCmd<ListenStatus>("listen_host_stop");
-    mockListen = { ...mockListen, hosting: false, hostAddr: null, hostKey: null, hostTransport: null, peers: 0 };
+    mockListen = { ...mockListen, hosting: false, hostAddr: null, hostKey: null, hostTransport: null, peers: 0, connection: null };
     emitMock("listen", mockListen);
     return Promise.resolve(mockListen);
   },
@@ -1094,6 +1098,7 @@ export const bridge = {
       hostKey: null,
       hostTransport: null,
       hostName: "Friend's session",
+      connection: "connected",
       lastError: null,
     };
     emitMock("listen", mockListen);
@@ -1101,7 +1106,7 @@ export const bridge = {
   },
   listenLeave: (): Promise<ListenStatus> => {
     if (isTauri()) return invokeCmd<ListenStatus>("listen_leave");
-    mockListen = { ...mockListen, following: null, hostName: null, missingTrack: null };
+    mockListen = { ...mockListen, following: null, hostName: null, missingTrack: null, connection: null };
     emitMock("listen", mockListen);
     return Promise.resolve(mockListen);
   },
