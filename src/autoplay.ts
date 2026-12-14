@@ -1,5 +1,12 @@
 import { useEffect, useState } from "react";
-import { bridge, subscribe, type NowPlaying } from "./bridge";
+import {
+  bridge,
+  subscribe,
+  type NowPlaying,
+  type PlayRecord,
+  type QueueItem,
+  type Track,
+} from "./bridge";
 
 /** Shared autoplay/radio setting. Playback must outlive Browse, so the
  * listener is app-level while the playbar only edits this small store. */
@@ -32,13 +39,55 @@ export function useAutoplay(): [boolean, (next: boolean) => void] {
   return [on, setEnabled];
 }
 
-function shuffled<T>(items: T[]): T[] {
+function shuffled<T>(items: T[], rand: () => number): T[] {
   const out = [...items];
   for (let i = out.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
+    const j = Math.floor(rand() * (i + 1));
     [out[i], out[j]] = [out[j], out[i]];
   }
   return out;
+}
+
+const trackKey = (title: string, artist: string) =>
+  JSON.stringify([title.trim().toLowerCase(), artist.trim().toLowerCase()]);
+
+/** Choose the next radio queue: fresh same-artist tracks first, then fresh
+ * library tracks. Recently heard tracks only fill the remaining slots, and
+ * the ended track is never eligible for immediate replay. */
+export function buildRadioQueue(
+  items: QueueItem[],
+  ended: Track,
+  recent: Pick<PlayRecord, "title" | "artist">[] = [],
+  rand: () => number = Math.random,
+): QueueItem[] {
+  const artist = ended.artist.trim().toLowerCase();
+  const endedKey = trackKey(ended.title, ended.artist);
+  const seen = new Set([endedKey]);
+  const candidates = items.filter((it) => {
+    const key = trackKey(it.track.title, it.track.artist);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  const sameArtist = candidates.filter(
+    (it) => it.track.artist.trim().toLowerCase() === artist,
+  );
+  const otherArtists = candidates.filter(
+    (it) => it.track.artist.trim().toLowerCase() !== artist,
+  );
+  const recentKeys = new Set(recent.map((r) => trackKey(r.title, r.artist)));
+  const isRecent = (it: QueueItem) =>
+    recentKeys.has(trackKey(it.track.title, it.track.artist));
+  const freshSame = sameArtist.filter((it) => !isRecent(it));
+  const freshRest = otherArtists.filter((it) => !isRecent(it));
+  const staleSame = sameArtist.filter(isRecent);
+  const staleRest = otherArtists.filter(isRecent);
+  return [
+    ...shuffled(freshSame, rand),
+    ...shuffled(freshRest, rand),
+    ...shuffled(staleSame, rand),
+    ...shuffled(staleRest, rand),
+  ].slice(0, 30);
 }
 
 /** App-level radio listener: when a queue naturally runs out, continue
@@ -59,22 +108,13 @@ export function useRadioAutoplay(active = true) {
       const naturalEnd = n.positionMs > 1000;
       if (!naturalEnd || Date.now() - manualSeekAt < 1000) return;
       starting = true;
-      void bridge
-        .libraryTracks()
-        .then((items) => {
+      void Promise.all([
+        bridge.libraryTracks(),
+        bridge.recentPlays(30).catch((): PlayRecord[] => []),
+      ])
+        .then(([items, recent]) => {
           if (items.length === 0) return;
-          const artist = ended.artist.toLowerCase();
-          const sameArtist = items.filter(
-            (it) =>
-              it.track.artist.toLowerCase() === artist &&
-              it.track.title !== ended.title,
-          );
-          const rest = items.filter(
-            (it) =>
-              it.track.artist.toLowerCase() !== artist ||
-              it.track.title === ended.title,
-          );
-          const radio = [...shuffled(sameArtist), ...shuffled(rest)].slice(0, 30);
+          const radio = buildRadioQueue(items, ended, recent);
           if (radio.length === 0) return;
           return bridge.playItems(radio, 0).then(() => {
             window.dispatchEvent(new Event(EVENT));
