@@ -2,9 +2,8 @@
 //! .m3u/.m3u8 files in the music dir. Extracted from lib.rs — the
 //! commands stay registered in the same invoke_handler.
 
-use crate::{emit_queue, resolve_music_dir, AppState};
+use crate::{emit_queue, resolve_music_dir, state_blocking, AppState};
 use std::path::PathBuf;
-use tauri::State;
 
 #[derive(serde::Serialize)]
 pub(crate) struct ImportResult {
@@ -17,55 +16,59 @@ pub(crate) struct ImportResult {
 /// track it lists. Remote URLs are counted, not dropped silently — the UI
 /// reports them as needing provider support.
 #[tauri::command]
-pub(crate) fn import_playlist(
+pub(crate) async fn import_playlist(
     app: tauri::AppHandle,
-    state: State<AppState>,
     path: String,
 ) -> Result<ImportResult, String> {
-    let file = std::path::PathBuf::from(&path);
-    let content = std::fs::read_to_string(&file).map_err(|e| format!("read {path}: {e}"))?;
-    let entries = noctbeat_core::playlists::parse(&file, &content);
-    let mut player = state.player.lock().map_err(|e| e.to_string())?;
-    let mut res = ImportResult {
-        imported: 0,
-        remote: 0,
-        missing: 0,
-    };
-    for entry in entries {
-        match entry {
-            noctbeat_core::playlists::PlaylistEntry::File {
-                path,
-                title,
-                artist,
-                duration_ms,
-            } => {
-                if !path.is_file() {
-                    res.missing += 1;
-                    continue;
+    let emit_app = app.clone();
+    state_blocking(&app, move |state| {
+        let file = std::path::PathBuf::from(&path);
+        let content = std::fs::read_to_string(&file).map_err(|e| format!("read {path}: {e}"))?;
+        let entries = noctbeat_core::playlists::parse(&file, &content);
+        let mut res = ImportResult {
+            imported: 0,
+            remote: 0,
+            missing: 0,
+        };
+        {
+            let mut player = state.player.lock().map_err(|e| e.to_string())?;
+            for entry in entries {
+                match entry {
+                    noctbeat_core::playlists::PlaylistEntry::File {
+                        path,
+                        title,
+                        artist,
+                        duration_ms,
+                    } => {
+                        if !path.is_file() {
+                            res.missing += 1;
+                            continue;
+                        }
+                        let name = path.to_string_lossy().into_owned();
+                        // Tag probing fills duration/artist/album the playlist lacks,
+                        // so imported tracks stay seekable.
+                        let mut track = noctbeat_core::library::tag_track(&path);
+                        track.id = name.clone();
+                        if let Some(t) = title {
+                            track.title = t;
+                        }
+                        if let Some(a) = artist {
+                            track.artist = a;
+                        }
+                        if let Some(d) = duration_ms {
+                            track.duration_ms = d;
+                        }
+                        player.add(noctbeat_core::player::QueueItem { track, path: name });
+                        res.imported += 1;
+                    }
+                    noctbeat_core::playlists::PlaylistEntry::Remote(_) => res.remote += 1,
                 }
-                let name = path.to_string_lossy().into_owned();
-                // Tag probing fills duration/artist/album the playlist lacks,
-                // so imported tracks stay seekable.
-                let mut track = noctbeat_core::library::tag_track(&path);
-                track.id = name.clone();
-                if let Some(t) = title {
-                    track.title = t;
-                }
-                if let Some(a) = artist {
-                    track.artist = a;
-                }
-                if let Some(d) = duration_ms {
-                    track.duration_ms = d;
-                }
-                player.add(noctbeat_core::player::QueueItem { track, path: name });
-                res.imported += 1;
             }
-            noctbeat_core::playlists::PlaylistEntry::Remote(_) => res.remote += 1,
         }
-    }
-    drop(player);
-    emit_queue(&app, &state);
-    Ok(res)
+        emit_queue(&emit_app, state);
+        Ok(res)
+    })
+    .await
 }
 
 /// Outcome of `export_playlist`: where the .m3u8 landed, how many local
@@ -115,54 +118,57 @@ pub(crate) fn unique_playlist_path(dir: &str, name: &str) -> std::path::PathBuf 
 /// `-3`, … appended. Remote (not-yet-downloaded) items can't round-trip
 /// through a local playlist and are skipped.
 #[tauri::command]
-pub(crate) fn export_playlist(
-    state: State<AppState>,
+pub(crate) async fn export_playlist(
+    app: tauri::AppHandle,
     name: String,
 ) -> Result<ExportResult, String> {
-    let dir = resolve_music_dir(&state, None)?;
-    let file = unique_playlist_path(&dir, &name);
-    let player = state.player.lock().map_err(|e| e.to_string())?;
-    let mut items = Vec::new();
-    let mut skipped = 0u32;
-    for it in player.queue() {
-        if it.path.starts_with("remote:") {
-            skipped += 1;
-            continue;
-        }
-        // Playlists land in the music dir, but queue paths can be relative
-        // to the launch cwd — anchor them absolute so reimport resolves
-        // against the playlist's own directory-independent location.
-        let path = match std::fs::canonicalize(&it.path) {
-            Ok(p) => p.to_string_lossy().into_owned(),
-            Err(_) => {
-                let p = std::path::Path::new(&it.path);
-                if p.is_absolute() {
-                    it.path.clone()
-                } else {
-                    std::env::current_dir()
-                        .map(|cwd| cwd.join(p).to_string_lossy().into_owned())
-                        .unwrap_or_else(|_| it.path.clone())
-                }
+    state_blocking(&app, move |state| {
+        let dir = resolve_music_dir(state, None)?;
+        let file = unique_playlist_path(&dir, &name);
+        let player = state.player.lock().map_err(|e| e.to_string())?;
+        let mut items = Vec::new();
+        let mut skipped = 0u32;
+        for it in player.queue() {
+            if it.path.starts_with("remote:") {
+                skipped += 1;
+                continue;
             }
-        };
-        items.push(noctbeat_core::playlists::M3uItem {
-            path,
-            title: it.track.title.clone(),
-            artist: it.track.artist.clone(),
-            duration_ms: it.track.duration_ms,
-        });
-    }
-    if items.is_empty() {
-        return Err("nothing to export — the queue has no local tracks".into());
-    }
-    let exported = items.len() as u32;
-    std::fs::write(&file, noctbeat_core::playlists::write_m3u(&items))
-        .map_err(|e| format!("write {}: {e}", file.display()))?;
-    Ok(ExportResult {
-        path: file.to_string_lossy().into_owned(),
-        exported,
-        skipped_remote: skipped,
+            // Playlists land in the music dir, but queue paths can be relative
+            // to the launch cwd — anchor them absolute so reimport resolves
+            // against the playlist's own directory-independent location.
+            let path = match std::fs::canonicalize(&it.path) {
+                Ok(p) => p.to_string_lossy().into_owned(),
+                Err(_) => {
+                    let p = std::path::Path::new(&it.path);
+                    if p.is_absolute() {
+                        it.path.clone()
+                    } else {
+                        std::env::current_dir()
+                            .map(|cwd| cwd.join(p).to_string_lossy().into_owned())
+                            .unwrap_or_else(|_| it.path.clone())
+                    }
+                }
+            };
+            items.push(noctbeat_core::playlists::M3uItem {
+                path,
+                title: it.track.title.clone(),
+                artist: it.track.artist.clone(),
+                duration_ms: it.track.duration_ms,
+            });
+        }
+        if items.is_empty() {
+            return Err("nothing to export — the queue has no local tracks".into());
+        }
+        let exported = items.len() as u32;
+        std::fs::write(&file, noctbeat_core::playlists::write_m3u(&items))
+            .map_err(|e| format!("write {}: {e}", file.display()))?;
+        Ok(ExportResult {
+            path: file.to_string_lossy().into_owned(),
+            exported,
+            skipped_remote: skipped,
+        })
     })
+    .await
 }
 
 /// One playlist file discovered in the music folder.
@@ -174,37 +180,43 @@ pub(crate) struct PlaylistFile {
 
 /// Playlist files sitting at the top level of the configured music dir.
 #[tauri::command]
-pub(crate) fn list_playlists(state: State<AppState>) -> Result<Vec<PlaylistFile>, String> {
-    let dir = resolve_music_dir(&state, None)?;
-    Ok(noctbeat_core::playlists::list(std::path::Path::new(&dir))
-        .into_iter()
-        .map(|p| PlaylistFile {
-            name: p
-                .file_stem()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_else(|| p.to_string_lossy().into_owned()),
-            path: p.to_string_lossy().into_owned(),
-        })
-        .collect())
+pub(crate) async fn list_playlists(app: tauri::AppHandle) -> Result<Vec<PlaylistFile>, String> {
+    state_blocking(&app, |state| {
+        let dir = resolve_music_dir(state, None)?;
+        Ok(noctbeat_core::playlists::list(std::path::Path::new(&dir))
+            .into_iter()
+            .map(|p| PlaylistFile {
+                name: p
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| p.to_string_lossy().into_owned()),
+                path: p.to_string_lossy().into_owned(),
+            })
+            .collect())
+    })
+    .await
 }
 
 /// Create an empty playlist file (the rail's "+" button) — same naming
 /// rules as `export_playlist`, which shares `unique_playlist_path`.
 #[tauri::command]
-pub(crate) fn create_playlist(
-    state: State<AppState>,
+pub(crate) async fn create_playlist(
+    app: tauri::AppHandle,
     name: String,
 ) -> Result<PlaylistFile, String> {
-    let dir = resolve_music_dir(&state, None)?;
-    let file = unique_playlist_path(&dir, &name);
-    std::fs::write(&file, "#EXTM3U\n").map_err(|e| format!("write {}: {e}", file.display()))?;
-    Ok(PlaylistFile {
-        name: file
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_else(|| name.clone()),
-        path: file.to_string_lossy().into_owned(),
+    state_blocking(&app, move |state| {
+        let dir = resolve_music_dir(state, None)?;
+        let file = unique_playlist_path(&dir, &name);
+        std::fs::write(&file, "#EXTM3U\n").map_err(|e| format!("write {}: {e}", file.display()))?;
+        Ok(PlaylistFile {
+            name: file
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| name.clone()),
+            path: file.to_string_lossy().into_owned(),
+        })
     })
+    .await
 }
 
 /// Guard for the playlist-management commands: resolve `path` (a
@@ -216,7 +228,7 @@ pub(crate) fn create_playlist(
 /// or more than one → refuse; exactly one → act on the discovered
 /// `PathBuf` (the real bytes).
 pub(crate) fn playlist_path_checked(
-    state: &State<AppState>,
+    state: &AppState,
     path: &str,
 ) -> Result<std::path::PathBuf, String> {
     let dir = resolve_music_dir(state, None)?;
@@ -237,24 +249,30 @@ pub(crate) fn playlist_path_checked(
 }
 
 #[tauri::command]
-pub(crate) fn delete_playlist(state: State<AppState>, path: String) -> Result<(), String> {
-    let file = playlist_path_checked(&state, &path)?;
-    std::fs::remove_file(&file).map_err(|e| e.to_string())
+pub(crate) async fn delete_playlist(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    state_blocking(&app, move |state| {
+        let file = playlist_path_checked(state, &path)?;
+        std::fs::remove_file(&file).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// Snapshot the exact bytes of a playlist before a destructive edit. The
 /// backup is keyed by the real discovered PathBuf, so even legacy-encoded
 /// filenames round-trip byte-for-byte while the app session is open.
 #[tauri::command]
-pub(crate) fn playlist_backup(state: State<AppState>, path: String) -> Result<(), String> {
-    let file = playlist_path_checked(&state, &path)?;
-    let bytes = std::fs::read(&file).map_err(|e| e.to_string())?;
-    state
-        .playlist_backups
-        .lock()
-        .map_err(|e| e.to_string())?
-        .insert(file, bytes);
-    Ok(())
+pub(crate) async fn playlist_backup(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    state_blocking(&app, move |state| {
+        let file = playlist_path_checked(state, &path)?;
+        let bytes = std::fs::read(&file).map_err(|e| e.to_string())?;
+        state
+            .playlist_backups
+            .lock()
+            .map_err(|e| e.to_string())?
+            .insert(file, bytes);
+        Ok(())
+    })
+    .await
 }
 
 fn write_restored_backup(
@@ -292,94 +310,104 @@ fn write_restored_backup(
 /// ordering and non-UTF-8 names intact instead of approximating them by
 /// re-adding only surviving local tracks.
 #[tauri::command]
-pub(crate) fn playlist_restore_backup(
-    state: State<AppState>,
+pub(crate) async fn playlist_restore_backup(
+    app: tauri::AppHandle,
     path: String,
     require_missing: Option<bool>,
 ) -> Result<(), String> {
-    let found = {
-        let backups = state.playlist_backups.lock().map_err(|e| e.to_string())?;
-        let wanted_name = std::path::Path::new(&path)
-            .file_name()
-            .map(|n| n.to_string_lossy());
-        let exact: Vec<PathBuf> = backups
-            .keys()
-            .filter(|p| p.to_string_lossy() == path)
-            .cloned()
-            .collect();
-        let matches: Vec<PathBuf> = if exact.is_empty() {
-            backups
+    state_blocking(&app, move |state| {
+        let found = {
+            let backups = state.playlist_backups.lock().map_err(|e| e.to_string())?;
+            let wanted_name = std::path::Path::new(&path)
+                .file_name()
+                .map(|n| n.to_string_lossy());
+            let exact: Vec<PathBuf> = backups
                 .keys()
-                .filter(|p| {
-                    wanted_name.as_ref().is_some_and(|n| {
-                        p.file_name().map(|f| f.to_string_lossy()).as_ref() == Some(n)
-                    })
-                })
+                .filter(|p| p.to_string_lossy() == path)
                 .cloned()
-                .collect()
-        } else {
-            exact
-        };
-        match matches.as_slice() {
-            [one] => one.clone(),
-            [] => return Err("nothing to undo".into()),
-            _ => return Err("name isn't representable — rename it in a file manager first".into()),
-        }
-    };
-    let bytes = state
-        .playlist_backups
-        .lock()
-        .map_err(|e| e.to_string())?
-        .remove(&found)
-        .ok_or("nothing to undo")?;
-    match write_restored_backup(&found, &bytes, require_missing.unwrap_or(false)) {
-        Ok(()) => Ok(()),
-        Err(e) => {
-            if let Ok(mut backups) = state.playlist_backups.lock() {
-                backups.insert(found, bytes);
+                .collect();
+            let matches: Vec<PathBuf> = if exact.is_empty() {
+                backups
+                    .keys()
+                    .filter(|p| {
+                        wanted_name.as_ref().is_some_and(|n| {
+                            p.file_name().map(|f| f.to_string_lossy()).as_ref() == Some(n)
+                        })
+                    })
+                    .cloned()
+                    .collect()
+            } else {
+                exact
+            };
+            match matches.as_slice() {
+                [one] => one.clone(),
+                [] => return Err("nothing to undo".into()),
+                _ => {
+                    return Err(
+                        "name isn't representable — rename it in a file manager first".into(),
+                    )
+                }
             }
-            Err(e)
+        };
+        let bytes = state
+            .playlist_backups
+            .lock()
+            .map_err(|e| e.to_string())?
+            .remove(&found)
+            .ok_or("nothing to undo")?;
+        match write_restored_backup(&found, &bytes, require_missing.unwrap_or(false)) {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                if let Ok(mut backups) = state.playlist_backups.lock() {
+                    backups.insert(found, bytes);
+                }
+                Err(e)
+            }
         }
-    }
+    })
+    .await
 }
 
 /// Rename keeps the original extension; the new file stays in the same
 /// directory (the guard above) so only the stem changes.
 #[tauri::command]
-pub(crate) fn rename_playlist(
-    state: State<AppState>,
+pub(crate) async fn rename_playlist(
+    app: tauri::AppHandle,
     path: String,
     name: String,
 ) -> Result<PlaylistFile, String> {
-    let file = playlist_path_checked(&state, &path)?;
-    let name = name.trim();
-    // `:` is banned on Windows only — `C:Name` parses drive-relative and
-    // `:` isn't a valid filename char there anyway — while names like
-    // "Live: 2025" are fine on Unix.
-    if name.is_empty()
-        || name.contains(['/', '\\'])
-        || name.starts_with('.')
-        || (cfg!(windows) && name.contains(':'))
-    {
-        return Err("invalid playlist name".into());
-    }
-    let ext = file.extension().and_then(|e| e.to_str()).unwrap_or("m3u8");
-    let target = file.with_file_name(format!("{name}.{ext}"));
-    // Whatever the platform read into the name, the destination must
-    // stay beside the original file.
-    if target.parent() != file.parent() {
-        return Err("invalid playlist name".into());
-    }
-    // symlink_metadata sees dangling links that Path::exists misses —
-    // renaming onto one would silently replace it.
-    if target.symlink_metadata().is_ok() {
-        return Err("a playlist with that name already exists".into());
-    }
-    std::fs::rename(&file, &target).map_err(|e| e.to_string())?;
-    Ok(PlaylistFile {
-        name: name.to_string(),
-        path: target.to_string_lossy().into_owned(),
+    state_blocking(&app, move |state| {
+        let file = playlist_path_checked(state, &path)?;
+        let name = name.trim();
+        // `:` is banned on Windows only — `C:Name` parses drive-relative and
+        // `:` isn't a valid filename char there anyway — while names like
+        // "Live: 2025" are fine on Unix.
+        if name.is_empty()
+            || name.contains(['/', '\\'])
+            || name.starts_with('.')
+            || (cfg!(windows) && name.contains(':'))
+        {
+            return Err("invalid playlist name".into());
+        }
+        let ext = file.extension().and_then(|e| e.to_str()).unwrap_or("m3u8");
+        let target = file.with_file_name(format!("{name}.{ext}"));
+        // Whatever the platform read into the name, the destination must
+        // stay beside the original file.
+        if target.parent() != file.parent() {
+            return Err("invalid playlist name".into());
+        }
+        // symlink_metadata sees dangling links that Path::exists misses —
+        // renaming onto one would silently replace it.
+        if target.symlink_metadata().is_ok() {
+            return Err("a playlist with that name already exists".into());
+        }
+        std::fs::rename(&file, &target).map_err(|e| e.to_string())?;
+        Ok(PlaylistFile {
+            name: name.to_string(),
+            path: target.to_string_lossy().into_owned(),
+        })
     })
+    .await
 }
 
 /// One row of a playlist opened for editing: display metadata, the
@@ -398,36 +426,39 @@ pub(crate) struct PlaylistTrack {
 /// Remote URLs are included (marked `remote`) so a removal index always
 /// lines up with what the file actually lists.
 #[tauri::command]
-pub(crate) fn playlist_tracks(
-    state: State<AppState>,
+pub(crate) async fn playlist_tracks(
+    app: tauri::AppHandle,
     path: String,
 ) -> Result<Vec<PlaylistTrack>, String> {
-    let file = playlist_path_checked(&state, &path)?;
-    let content = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
-    Ok(noctbeat_core::playlists::parse(&file, &content)
-        .iter()
-        .map(|e| match e {
-            noctbeat_core::playlists::PlaylistEntry::File {
-                path,
-                title,
-                artist,
-                duration_ms,
-            } => PlaylistTrack {
-                title: title.clone().unwrap_or_default(),
-                artist: artist.clone().unwrap_or_default(),
-                duration_ms: duration_ms.unwrap_or(0),
-                path: path.to_string_lossy().into_owned(),
-                remote: false,
-            },
-            noctbeat_core::playlists::PlaylistEntry::Remote(url) => PlaylistTrack {
-                title: String::new(),
-                artist: String::new(),
-                duration_ms: 0,
-                path: url.clone(),
-                remote: true,
-            },
-        })
-        .collect())
+    state_blocking(&app, move |state| {
+        let file = playlist_path_checked(state, &path)?;
+        let content = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
+        Ok(noctbeat_core::playlists::parse(&file, &content)
+            .iter()
+            .map(|e| match e {
+                noctbeat_core::playlists::PlaylistEntry::File {
+                    path,
+                    title,
+                    artist,
+                    duration_ms,
+                } => PlaylistTrack {
+                    title: title.clone().unwrap_or_default(),
+                    artist: artist.clone().unwrap_or_default(),
+                    duration_ms: duration_ms.unwrap_or(0),
+                    path: path.to_string_lossy().into_owned(),
+                    remote: false,
+                },
+                noctbeat_core::playlists::PlaylistEntry::Remote(url) => PlaylistTrack {
+                    title: String::new(),
+                    artist: String::new(),
+                    duration_ms: 0,
+                    path: url.clone(),
+                    remote: true,
+                },
+            })
+            .collect())
+    })
+    .await
 }
 
 /// Editing rewrites the file as extended M3U, so only .m3u/.m3u8 are
@@ -517,45 +548,51 @@ pub(crate) fn rewrite_playlist(
 /// The index counts every entry (files and remote rows) exactly as
 /// `playlist_tracks` lists them.
 #[tauri::command]
-pub(crate) fn playlist_remove_track(
-    state: State<AppState>,
+pub(crate) async fn playlist_remove_track(
+    app: tauri::AppHandle,
     path: String,
     index: u32,
 ) -> Result<(), String> {
-    let file = playlist_path_checked(&state, &path)?;
-    m3u_editable(&file)?;
-    let content = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
-    let mut entries = noctbeat_core::playlists::parse(&file, &content);
-    let i = index as usize;
-    if i >= entries.len() {
-        return Err("track index out of range".into());
-    }
-    entries.remove(i);
-    rewrite_playlist(&file, &entries)
+    state_blocking(&app, move |state| {
+        let file = playlist_path_checked(state, &path)?;
+        m3u_editable(&file)?;
+        let content = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
+        let mut entries = noctbeat_core::playlists::parse(&file, &content);
+        let i = index as usize;
+        if i >= entries.len() {
+            return Err("track index out of range".into());
+        }
+        entries.remove(i);
+        rewrite_playlist(&file, &entries)
+    })
+    .await
 }
 
 /// Move the entry at `from` to position `to` and rewrite the playlist.
 /// Indexes count every entry exactly as `playlist_tracks` lists them.
 #[tauri::command]
-pub(crate) fn playlist_move_track(
-    state: State<AppState>,
+pub(crate) async fn playlist_move_track(
+    app: tauri::AppHandle,
     path: String,
     from: u32,
     to: u32,
 ) -> Result<(), String> {
-    let file = playlist_path_checked(&state, &path)?;
-    m3u_editable(&file)?;
-    let content = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
-    let mut entries = noctbeat_core::playlists::parse(&file, &content);
-    let (f, t) = (from as usize, to as usize);
-    if f >= entries.len() || t >= entries.len() {
-        return Err("track index out of range".into());
-    }
-    if f != t {
-        let e = entries.remove(f);
-        entries.insert(t, e);
-    }
-    rewrite_playlist(&file, &entries)
+    state_blocking(&app, move |state| {
+        let file = playlist_path_checked(state, &path)?;
+        m3u_editable(&file)?;
+        let content = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
+        let mut entries = noctbeat_core::playlists::parse(&file, &content);
+        let (f, t) = (from as usize, to as usize);
+        if f >= entries.len() || t >= entries.len() {
+            return Err("track index out of range".into());
+        }
+        if f != t {
+            let e = entries.remove(f);
+            entries.insert(t, e);
+        }
+        rewrite_playlist(&file, &entries)
+    })
+    .await
 }
 
 /// Append local files to a playlist and rewrite it. Returns how many
@@ -563,50 +600,53 @@ pub(crate) fn playlist_move_track(
 /// stale queue item or a `remote:` pseudo-path must not land in the
 /// file, where it would import back as a broken row).
 #[tauri::command]
-pub(crate) fn playlist_add_tracks(
-    state: State<AppState>,
+pub(crate) async fn playlist_add_tracks(
+    app: tauri::AppHandle,
     path: String,
     paths: Vec<String>,
 ) -> Result<u32, String> {
-    let file = playlist_path_checked(&state, &path)?;
-    m3u_editable(&file)?;
-    let content = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
-    let mut entries = noctbeat_core::playlists::parse(&file, &content);
-    let mut added = 0u32;
-    for p in paths {
-        // Same anchoring as export: relative queue paths resolve against
-        // the launch cwd so the row imports back correctly later.
-        let abs = match std::fs::canonicalize(&p) {
-            Ok(c) => c,
-            Err(_) => {
-                let rel = std::path::Path::new(&p);
-                if rel.is_absolute() {
-                    rel.to_path_buf()
-                } else {
-                    match std::env::current_dir() {
-                        Ok(cwd) => cwd.join(rel),
-                        Err(_) => continue,
+    state_blocking(&app, move |state| {
+        let file = playlist_path_checked(state, &path)?;
+        m3u_editable(&file)?;
+        let content = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
+        let mut entries = noctbeat_core::playlists::parse(&file, &content);
+        let mut added = 0u32;
+        for p in paths {
+            // Same anchoring as export: relative queue paths resolve against
+            // the launch cwd so the row imports back correctly later.
+            let abs = match std::fs::canonicalize(&p) {
+                Ok(c) => c,
+                Err(_) => {
+                    let rel = std::path::Path::new(&p);
+                    if rel.is_absolute() {
+                        rel.to_path_buf()
+                    } else {
+                        match std::env::current_dir() {
+                            Ok(cwd) => cwd.join(rel),
+                            Err(_) => continue,
+                        }
                     }
                 }
+            };
+            if !abs.is_file() {
+                continue;
             }
-        };
-        if !abs.is_file() {
-            continue;
+            let track = noctbeat_core::library::tag_track(&abs);
+            entries.push(noctbeat_core::playlists::PlaylistEntry::File {
+                path: abs,
+                title: (!track.title.is_empty()).then_some(track.title),
+                artist: (!track.artist.is_empty()).then_some(track.artist),
+                duration_ms: (track.duration_ms > 0).then_some(track.duration_ms),
+            });
+            added += 1;
         }
-        let track = noctbeat_core::library::tag_track(&abs);
-        entries.push(noctbeat_core::playlists::PlaylistEntry::File {
-            path: abs,
-            title: (!track.title.is_empty()).then_some(track.title),
-            artist: (!track.artist.is_empty()).then_some(track.artist),
-            duration_ms: (track.duration_ms > 0).then_some(track.duration_ms),
-        });
-        added += 1;
-    }
-    if added == 0 {
-        return Err("no local files to add".into());
-    }
-    rewrite_playlist(&file, &entries)?;
-    Ok(added)
+        if added == 0 {
+            return Err("no local files to add".into());
+        }
+        rewrite_playlist(&file, &entries)?;
+        Ok(added)
+    })
+    .await
 }
 
 #[cfg(test)]
