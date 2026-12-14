@@ -1,7 +1,8 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { monthLabel, wrappedModel } from "../wrapped";
 import type { Wrapped } from "../bridge";
 import { canonicalLocale, formatDuration } from "../lib";
+import { loadLocale } from "../i18n";
 
 const base: Wrapped = {
   month: "2026-01",
@@ -14,6 +15,10 @@ const base: Wrapped = {
   topTracks: [{ name: "Aurora", sub: "Violet Sector", plays: 6, ms: 1_500_000 }],
   topArtists: [{ name: "Violet Sector", sub: "", plays: 9, ms: 2_000_000 }],
 };
+
+beforeAll(async () => {
+  await loadLocale("es");
+});
 
 describe("monthLabel", () => {
   it("maps YYYY-MM to a readable month", () => {
