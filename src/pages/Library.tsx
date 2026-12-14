@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   bridge,
+  type ImportResult,
   type NowPlaying,
   type PlaylistFile,
   type PlaylistTrack,
@@ -63,6 +64,27 @@ function LibThumb({ url, icon }: { url?: string; icon?: React.ReactNode }) {
 /** Provider tabs tried, in order, to replay a liked song. */
 const TAB_ORDER = ["spotify", "youtube", "soundcloud", "apple", "tidal", "amazon"];
 
+const UNDO_PLAYLIST_MS = 8000;
+
+type UndoPlaylist = {
+  path: string;
+  name: string;
+  expiresAtMs: number;
+};
+
+/* Undo survives closing/reopening the embedded Library panel within its
+   short lifetime; it is intentionally module-local because the backend
+   backup is also an in-memory, app-session safety net rather than a
+   persistent trash bin. */
+let pendingUndoPlaylist: UndoPlaylist | null = null;
+
+function livePendingUndo(): UndoPlaylist | null {
+  if (pendingUndoPlaylist && pendingUndoPlaylist.expiresAtMs <= Date.now()) {
+    pendingUndoPlaylist = null;
+  }
+  return pendingUndoPlaylist;
+}
+
 export default function Library({ embedded = false }: { embedded?: boolean }) {
   const t = useT();
   const [queue, setQueue] = useState<QueueState>({ items: [], currentIndex: null });
@@ -80,10 +102,33 @@ export default function Library({ embedded = false }: { embedded?: boolean }) {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [editingPl, setEditingPl] = useState<string | null>(null);
   const [plTracks, setPlTracks] = useState<PlaylistTrack[]>([]);
+  const [undoPlaylist, setUndoPlaylist] = useState<UndoPlaylist | null>(() =>
+    livePendingUndo(),
+  );
+  const setUndo = (next: UndoPlaylist | null) => {
+    pendingUndoPlaylist = next;
+    setUndoPlaylist(next);
+  };
 
   const refresh = () => bridge.getQueue().then(setQueue).catch(() => {});
   const refreshPlaylists = () =>
     bridge.listPlaylists().then(setPlaylists).catch(() => {});
+  const importNoteFor = (res: ImportResult) => {
+    const parts = [
+      t(res.imported === 1 ? "lib.importedOne" : "lib.importedMany", { n: res.imported }),
+    ];
+    if (res.remote > 0) {
+      parts.push(
+        t(res.remote === 1 ? "lib.remoteSkippedOne" : "lib.remoteSkippedMany", { n: res.remote }),
+      );
+    }
+    if (res.missing > 0) {
+      parts.push(
+        t(res.missing === 1 ? "lib.missingFilesOne" : "lib.missingFilesMany", { n: res.missing }),
+      );
+    }
+    return parts.join(" · ");
+  };
 
   useEffect(() => {
     refresh();
@@ -97,6 +142,17 @@ export default function Library({ embedded = false }: { embedded?: boolean }) {
       offFavs();
     };
   }, []);
+
+  useEffect(() => {
+    if (!undoPlaylist) return;
+    const remainingMs = undoPlaylist.expiresAtMs - Date.now();
+    if (remainingMs <= 0) {
+      setUndo(null);
+      return;
+    }
+    const timer = window.setTimeout(() => setUndo(null), remainingMs);
+    return () => window.clearTimeout(timer);
+  }, [undoPlaylist]);
 
   const liked = listable(favs);
   const favSet = favKeys(favs);
@@ -160,10 +216,7 @@ export default function Library({ embedded = false }: { embedded?: boolean }) {
       .then((res) => {
         if (!res) return;
         refresh();
-        const parts = [`${res.imported} tracks added`];
-        if (res.remote > 0) parts.push(`${res.remote} online entries skipped`);
-        if (res.missing > 0) parts.push(`${res.missing} files not found`);
-        setImportNote(parts.join(" · "));
+        setImportNote(importNoteFor(res));
       })
       .catch((e) => setError(String(e)));
   };
@@ -173,15 +226,24 @@ export default function Library({ embedded = false }: { embedded?: boolean }) {
     setImportNote("");
     setSaving(true);
     void bridge
-      .exportPlaylist(saveName.trim() || "playlist")
+      .exportPlaylist(saveName.trim() || t("lib.defaultPlaylistName"))
       .then((res) => {
         setSaveOpen(false);
         setSaveName("");
+        const file = res.path.split(/[\\/]/).pop() ?? res.path;
         const parts = [
-          `Saved ${res.exported} tracks to ${res.path.split("/").pop()}`,
+          t(res.exported === 1 ? "lib.exportedOne" : "lib.exportedMany", {
+            n: res.exported,
+            file,
+          }),
         ];
-        if (res.skippedRemote > 0)
-          parts.push(`${res.skippedRemote} online tracks skipped`);
+        if (res.skippedRemote > 0) {
+          parts.push(
+            t(res.skippedRemote === 1 ? "lib.exportRemoteSkippedOne" : "lib.exportRemoteSkippedMany", {
+              n: res.skippedRemote,
+            }),
+          );
+        }
         setImportNote(parts.join(" · "));
         refreshPlaylists();
       })
@@ -196,10 +258,7 @@ export default function Library({ embedded = false }: { embedded?: boolean }) {
       .importPlaylist(path)
       .then((res) => {
         refresh();
-        const parts = [`${res.imported} tracks added`];
-        if (res.remote > 0) parts.push(`${res.remote} online entries skipped`);
-        if (res.missing > 0) parts.push(`${res.missing} files not found`);
-        setImportNote(parts.join(" · "));
+        setImportNote(importNoteFor(res));
       })
       .catch((e) => setError(String(e)));
   };
@@ -215,12 +274,29 @@ export default function Library({ embedded = false }: { embedded?: boolean }) {
   };
 
   const deletePlaylist = (p: PlaylistFile) => {
-    if (!window.confirm(`Delete "${p.name}"? The file is removed from your music folder.`)) {
-      return;
-    }
-    if (editingPl === p.path) setEditingPl(null);
-    bridge
-      .deletePlaylist(p.path)
+    setError("");
+    setUndo(null);
+    void bridge
+      .playlistBackup(p.path)
+      .then(() => bridge.deletePlaylist(p.path))
+      .then(() => {
+        if (editingPl === p.path) setEditingPl(null);
+        setUndo({
+          path: p.path,
+          name: p.name,
+          expiresAtMs: Date.now() + UNDO_PLAYLIST_MS,
+        });
+        refreshPlaylists();
+      })
+      .catch((e) => setError(String(e)));
+  };
+
+  const restoreDeletedPlaylist = () => {
+    const target = undoPlaylist;
+    if (!target) return;
+    setUndo(null);
+    void bridge
+      .playlistRestoreBackup(target.path, true)
       .then(refreshPlaylists)
       .catch((e) => setError(String(e)));
   };
@@ -264,7 +340,9 @@ export default function Library({ embedded = false }: { embedded?: boolean }) {
     bridge
       .playlistAddTracks(p.path, paths)
       .then((n) => {
-        setImportNote(`${n} track${n === 1 ? "" : "s"} added to “${p.name}”`);
+        setImportNote(
+          t(n === 1 ? "lib.addedToPlaylistOne" : "lib.addedToPlaylistMany", { n, name: p.name }),
+        );
         return bridge.playlistTracks(p.path);
       })
       .then(setPlTracks)
@@ -328,6 +406,14 @@ export default function Library({ embedded = false }: { embedded?: boolean }) {
           ))}
         </div>
 
+        {undoPlaylist && (
+          <span className="note">
+            {t("lib.deletedPlaylist", { name: undoPlaylist.name })}
+            <button className="note__undo" onClick={restoreDeletedPlaylist}>
+              {t("brw.undo")}
+            </button>
+          </span>
+        )}
         {importNote && <span className="note">{importNote}</span>}
         {error && <span className="license-bad">{error}</span>}
 
@@ -468,7 +554,7 @@ export default function Library({ embedded = false }: { embedded?: boolean }) {
                       {remote
                         ? ` · ${remote.source}`
                         : replay?.kind === "external"
-                          ? " · via search"
+                          ? ` · ${t("lib.viaSearch")}`
                           : ""}
                     </span>
                     <span className="lib__dur">
@@ -558,7 +644,7 @@ export default function Library({ embedded = false }: { embedded?: boolean }) {
                           </span>
                           <span className="lib__tdur">
                             {pt.remote
-                              ? "stream"
+                              ? t("lib.stream")
                               : pt.durationMs
                                 ? formatTime(pt.durationMs)
                                 : ""}
@@ -583,7 +669,7 @@ export default function Library({ embedded = false }: { embedded?: boolean }) {
                             className="lib__add"
                             onClick={() => addToPlaylist(p, [playingLocal])}
                           >
-                            <Plus size={10} /> playing
+                            <Plus size={10} /> {t("fs.nowPlaying")}
                           </button>
                         )}
                         {localQueuePaths.length > 0 && (
@@ -591,7 +677,7 @@ export default function Library({ embedded = false }: { embedded?: boolean }) {
                             className="lib__add"
                             onClick={() => addToPlaylist(p, localQueuePaths)}
                           >
-                            <Plus size={10} /> queue
+                            <Plus size={10} /> {t("lib.queue")}
                           </button>
                         )}
                       </div>

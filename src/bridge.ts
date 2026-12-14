@@ -919,13 +919,19 @@ export const bridge = {
     }
     return Promise.resolve();
   },
-  /** Restore the latest exact playlist backup. */
-  playlistRestoreBackup: (path: string): Promise<void> => {
-    if (isTauri()) return invokeCmd("playlist_restore_backup", { path });
+  /** Restore the latest exact playlist backup. `requireMissing` is used
+      when undoing deletion so a replacement playlist is never overwritten. */
+  playlistRestoreBackup: (path: string, requireMissing = false): Promise<void> => {
+    if (isTauri()) {
+      return invokeCmd("playlist_restore_backup", { path, requireMissing });
+    }
     const backup = mockPlaylistBackups.get(path);
     if (!backup) return Promise.reject(new Error("nothing to undo"));
-    mockPlaylistBackups.delete(path);
     const existing = findPl(path);
+    if (requireMissing && existing) {
+      return Promise.reject(new Error("a playlist already exists at that path"));
+    }
+    mockPlaylistBackups.delete(path);
     if (existing) {
       existing.tracks = backup.tracks.map((tr) => ({ ...tr }));
     } else {

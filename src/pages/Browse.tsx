@@ -1167,7 +1167,7 @@ export default function Browse() {
         if (view === `pl:${path}`) go("home");
         flash(`${t("lib.delete")} — ${name}`, () => {
           void bridge
-            .playlistRestoreBackup(path)
+            .playlistRestoreBackup(path, true)
             .then(() => {
               if (cover) setPlaylistCover(path, cover);
               return bridge.listPlaylists();
