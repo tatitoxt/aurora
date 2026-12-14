@@ -993,12 +993,58 @@ fn portable_settings_value(s: &Settings) -> Result<serde_json::Value, String> {
     Ok(value)
 }
 
+const SETTINGS_BACKUP_KIND: &str = "noctbeat-settings-backup";
+const SETTINGS_BACKUP_VERSION: u32 = 1;
+
+/// Versioned backup envelope: metadata can evolve without confusing it with
+/// the persisted settings file itself.
+fn settings_backup_value(app_version: &str, s: &Settings) -> Result<serde_json::Value, String> {
+    Ok(serde_json::json!({
+        "kind": SETTINGS_BACKUP_KIND,
+        "backupVersion": SETTINGS_BACKUP_VERSION,
+        "app": "noctbeat",
+        "appVersion": app_version,
+        "exportedAtMs": now_ms(),
+        "settings": portable_settings_value(s)?,
+    }))
+}
+
+/// Parse both the versioned envelope and the initial bare-settings backup
+/// format. Newer backup or settings schemas are refused rather than partially
+/// interpreted by an older app.
+fn parse_settings_backup(raw: &str) -> Result<Settings, String> {
+    let value: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    let settings_value = if value.get("settings").is_some() {
+        if value.get("kind").and_then(|v| v.as_str()) != Some(SETTINGS_BACKUP_KIND) {
+            return Err("not a Noctbeat settings backup".into());
+        }
+        let backup_version = value
+            .get("backupVersion")
+            .and_then(|v| v.as_u64())
+            .ok_or_else(|| "invalid settings backup".to_string())?;
+        if backup_version > SETTINGS_BACKUP_VERSION as u64 {
+            return Err("settings backup is from a newer Noctbeat version".into());
+        }
+        value
+            .get("settings")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null)
+    } else {
+        value
+    };
+    let incoming: Settings = serde_json::from_value(settings_value).map_err(|e| e.to_string())?;
+    if incoming.version > noctbeat_core::settings::CURRENT_VERSION {
+        return Err("settings file is from a newer Noctbeat version".into());
+    }
+    Ok(incoming)
+}
+
 /// Write a portable settings backup chosen by the user.
 #[tauri::command]
 fn export_settings(app: tauri::AppHandle, path: String) -> Result<(), String> {
     let state = app.state::<AppState>();
     let s = state.settings.lock().map_err(|e| e.to_string())?;
-    let value = portable_settings_value(&s)?;
+    let value = settings_backup_value(&app.package_info().version.to_string(), &s)?;
     std::fs::write(
         path,
         serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?,
@@ -1023,10 +1069,7 @@ fn preserve_machine_settings(incoming: &mut Settings, current: &Settings) {
 #[tauri::command]
 fn import_settings(app: tauri::AppHandle, path: String) -> Result<(), String> {
     let raw = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
-    let mut incoming: Settings = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
-    if incoming.version > noctbeat_core::settings::CURRENT_VERSION {
-        return Err("settings file is from a newer Noctbeat version".into());
-    }
+    let mut incoming = parse_settings_backup(&raw)?;
     {
         let state = app.state::<AppState>();
         let current = state.settings.lock().map_err(|e| e.to_string())?;
@@ -2788,6 +2831,43 @@ mod tests {
         assert!(value.get("deskLyricsPosition").is_none());
         assert!(value.get("sleepTimerEndsMs").is_none());
         assert!(value.get("theme").is_some());
+    }
+
+    #[test]
+    fn settings_backup_envelope_roundtrips_and_strips_machine_state() {
+        let s = Settings {
+            license_key: Some("secret".into()),
+            hud_position: Some((10, 20)),
+            desk_lyrics_position: Some((30, 40)),
+            sleep_timer_ends_ms: Some(123),
+            language: "es".into(),
+            ..Default::default()
+        };
+        let value = settings_backup_value("0.1.0", &s).unwrap();
+        assert_eq!(value["kind"], SETTINGS_BACKUP_KIND);
+        assert_eq!(value["backupVersion"], SETTINGS_BACKUP_VERSION);
+        assert!(value["settings"].get("licenseKey").is_none());
+        assert!(value["settings"].get("hudPosition").is_none());
+        let parsed = parse_settings_backup(&serde_json::to_string(&value).unwrap()).unwrap();
+        assert_eq!(parsed.language, "es");
+        assert_eq!(parsed.license_key, None);
+    }
+
+    #[test]
+    fn legacy_bare_settings_backup_still_imports() {
+        let s = Settings {
+            language: "pt".into(),
+            ..Default::default()
+        };
+        let parsed = parse_settings_backup(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(parsed.language, "pt");
+    }
+
+    #[test]
+    fn newer_settings_backup_envelope_is_rejected() {
+        let mut value = settings_backup_value("0.1.0", &Settings::default()).unwrap();
+        value["backupVersion"] = serde_json::json!(SETTINGS_BACKUP_VERSION + 1);
+        assert!(parse_settings_backup(&serde_json::to_string(&value).unwrap()).is_err());
     }
 
     #[test]
