@@ -139,6 +139,51 @@ struct CachedTrack {
     track: Track,
 }
 
+const TAG_CACHE_VERSION: u32 = 1;
+const MAX_PERSISTED_CACHE_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_PERSISTED_ENTRIES: usize = 100_000;
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PersistedTagCache {
+    version: u32,
+    entries: Vec<PersistedTagEntry>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PersistedTagEntry {
+    path: String,
+    len: u64,
+    modified_secs: u64,
+    modified_nanos: u32,
+    track: Track,
+}
+
+fn system_time_parts(time: std::time::SystemTime) -> Option<(u64, u32)> {
+    let duration = time.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some((duration.as_secs(), duration.subsec_nanos()))
+}
+
+fn artwork_in_cache_dir(artwork: &Path, cache_dir: &Path) -> bool {
+    artwork.parent() == Some(cache_dir) && artwork.is_file()
+}
+
+fn persisted_artwork_usable(artwork_url: &str) -> bool {
+    if artwork_url.is_empty() {
+        return true;
+    }
+    // Local tag scanning only produces files inside NOCTBEAT_ART_DIR. Treat
+    // persisted URLs/remote paths as poisoned rather than trusting them.
+    if artwork_url.contains("://") {
+        return false;
+    }
+    let Ok(dir) = std::env::var("NOCTBEAT_ART_DIR") else {
+        return false;
+    };
+    artwork_in_cache_dir(Path::new(artwork_url), Path::new(&dir))
+}
+
 #[derive(Clone, PartialEq)]
 struct FileStamp {
     len: u64,
@@ -236,15 +281,126 @@ fn probe_misses(misses: Vec<ScanMiss>) -> Vec<ProbedMiss> {
 pub struct TagCache {
     entries: std::collections::HashMap<PathBuf, CachedTrack>,
     reads: usize,
+    persist_path: Option<PathBuf>,
+    persisted_loaded: bool,
+    dirty: bool,
 }
 
 impl TagCache {
+    /// Attach a persistent cache file. It is read lazily on first use so
+    /// startup does not allocate metadata for users who never scan a library.
+    pub fn persistent(path: &Path) -> Self {
+        Self {
+            persist_path: Some(path.to_path_buf()),
+            ..Self::default()
+        }
+    }
+
+    fn ensure_persisted_loaded(&mut self) {
+        if self.persisted_loaded {
+            return;
+        }
+        self.persisted_loaded = true;
+        let Some(path) = self.persist_path.clone() else {
+            return;
+        };
+        let too_big = std::fs::metadata(&path)
+            .map(|m| m.len() > MAX_PERSISTED_CACHE_BYTES)
+            .unwrap_or(false);
+        if too_big {
+            return;
+        }
+        let Ok(bytes) = std::fs::read(&path) else {
+            return;
+        };
+        let Ok(persisted) = serde_json::from_slice::<PersistedTagCache>(&bytes) else {
+            return;
+        };
+        if persisted.version != TAG_CACHE_VERSION {
+            return;
+        }
+        for entry in persisted.entries.into_iter().take(MAX_PERSISTED_ENTRIES) {
+            if entry.path.is_empty() {
+                continue;
+            }
+            let modified = std::time::UNIX_EPOCH
+                + std::time::Duration::new(entry.modified_secs, entry.modified_nanos);
+            self.entries.insert(
+                PathBuf::from(entry.path),
+                CachedTrack {
+                    len: entry.len,
+                    modified: Some(modified),
+                    track: entry.track,
+                },
+            );
+        }
+    }
+
+    fn persist(&mut self) -> std::io::Result<()> {
+        let Some(path) = self.persist_path.clone() else {
+            return Ok(());
+        };
+        let mut entries = self
+            .entries
+            .iter()
+            .filter_map(|(path, cached)| {
+                let modified = cached.modified?;
+                let (modified_secs, modified_nanos) = system_time_parts(modified)?;
+                Some(PersistedTagEntry {
+                    path: path.to_str()?.to_string(),
+                    len: cached.len,
+                    modified_secs,
+                    modified_nanos,
+                    track: cached.track.clone(),
+                })
+            })
+            .collect::<Vec<_>>();
+        entries.sort_by(|a, b| a.path.cmp(&b.path));
+        entries.truncate(MAX_PERSISTED_ENTRIES);
+        let persisted = PersistedTagCache {
+            version: TAG_CACHE_VERSION,
+            entries,
+        };
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let data = serde_json::to_vec(&persisted).map_err(std::io::Error::other)?;
+        if data.len() as u64 > MAX_PERSISTED_CACHE_BYTES {
+            // Extremely large libraries still use the in-memory cache; do not
+            // write a file the loader would reject on the next launch.
+            self.dirty = false;
+            return Ok(());
+        }
+        let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
+        std::fs::write(&tmp, data)?;
+        if let Err(first) = std::fs::rename(&tmp, &path) {
+            // Windows filesystems may refuse to replace an existing destination;
+            // retrying after removal is less atomic but keeps the cache usable.
+            if path.is_file() {
+                std::fs::remove_file(&path)?;
+                std::fs::rename(&tmp, &path)?;
+            } else {
+                return Err(first);
+            }
+        }
+        self.dirty = false;
+        Ok(())
+    }
+
+    fn persist_after_scan(&mut self) {
+        // Individual drag/drop or playlist tag reads stay memory-only; scans
+        // are the batch point where persistence is worth the disk write.
+        if self.dirty {
+            let _ = self.persist();
+        }
+    }
+
     fn cached_track(&self, path: &Path, stamp: &FileStamp) -> Option<Track> {
         let cached = self.entries.get(path)?;
-        let art_missing = !cached.track.artwork_url.is_empty()
-            && !cached.track.artwork_url.contains("://")
-            && !Path::new(&cached.track.artwork_url).is_file();
-        if cached.len == stamp.len && cached.modified == stamp.modified && !art_missing {
+        if cached.len == stamp.len
+            && cached.modified == stamp.modified
+            && persisted_artwork_usable(&cached.track.artwork_url)
+        {
             Some(cached.track.clone())
         } else {
             None
@@ -253,6 +409,7 @@ impl TagCache {
 
     /// Tags for one file, re-probing only when its file metadata changed.
     pub fn track(&mut self, path: &Path) -> Track {
+        self.ensure_persisted_loaded();
         let stamp = FileStamp::of(path);
         if let Some(track) = self.cached_track(path, &stamp) {
             return track;
@@ -268,6 +425,7 @@ impl TagCache {
                     track: track.clone(),
                 },
             );
+            self.dirty = true;
         }
         track
     }
@@ -276,6 +434,7 @@ impl TagCache {
     /// deleted below this scan root are pruned; tagged files outside the
     /// library (playlists, drag-and-drop) stay cached.
     pub fn scan(&mut self, dir: &Path) -> Vec<QueueItem> {
+        self.ensure_persisted_loaded();
         let paths = scan_paths(dir);
         let mut seen = std::collections::HashSet::new();
         let mut tracks: Vec<Option<Track>> = Vec::with_capacity(paths.len());
@@ -307,6 +466,7 @@ impl TagCache {
                         track: miss.track.clone(),
                     },
                 );
+                self.dirty = true;
             }
             tracks[miss.index] = Some(miss.track);
         }
@@ -319,8 +479,13 @@ impl TagCache {
                 path: path.display().to_string(),
             })
             .collect();
+        let entries_before = self.entries.len();
         self.entries
             .retain(|p, _| seen.contains(p) || !p.starts_with(dir));
+        if self.entries.len() != entries_before {
+            self.dirty = true;
+        }
+        self.persist_after_scan();
         out
     }
 }
@@ -396,6 +561,68 @@ mod tests {
         let second = cache.scan(&root);
         assert_eq!(second.len(), 12);
         assert_eq!(cache.reads, 12);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn persistent_cache_survives_recreation_without_reprobing() {
+        let root =
+            std::env::temp_dir().join(format!("noctbeat-persistent-cache-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        write(&root, "cached.mp3");
+        let cache_file = root.join("tag-cache.json");
+
+        {
+            let mut cache = TagCache::persistent(&cache_file);
+            assert_eq!(cache.scan(&root).len(), 1);
+            assert_eq!(cache.reads, 1);
+        }
+        assert!(cache_file.is_file());
+        {
+            let mut cache = TagCache::persistent(&cache_file);
+            assert_eq!(cache.scan(&root).len(), 1);
+            assert_eq!(cache.reads, 0);
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn corrupt_persistent_cache_is_rebuilt() {
+        let root =
+            std::env::temp_dir().join(format!("noctbeat-corrupt-cache-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        write(&root, "cached.mp3");
+        let cache_file = root.join("tag-cache.json");
+        std::fs::write(&cache_file, b"not json").unwrap();
+
+        {
+            let mut cache = TagCache::persistent(&cache_file);
+            assert_eq!(cache.scan(&root).len(), 1);
+            assert_eq!(cache.reads, 1);
+        }
+        {
+            let mut cache = TagCache::persistent(&cache_file);
+            assert_eq!(cache.scan(&root).len(), 1);
+            assert_eq!(cache.reads, 0);
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cached_artwork_must_be_an_existing_direct_child_of_art_dir() {
+        let root = std::env::temp_dir().join(format!("noctbeat-art-cache-{}", std::process::id()));
+        let art = root.join("art");
+        std::fs::create_dir_all(&art).unwrap();
+        let cover = art.join("cover.img");
+        std::fs::write(&cover, b"img").unwrap();
+        assert!(artwork_in_cache_dir(&cover, &art));
+        assert!(!artwork_in_cache_dir(&root.join("outside.img"), &art));
+        assert!(!artwork_in_cache_dir(&art.join("missing.img"), &art));
+        let nested = art.join("nested");
+        std::fs::create_dir_all(&nested).unwrap();
+        let nested_cover = nested.join("cover.img");
+        std::fs::write(&nested_cover, b"img").unwrap();
+        assert!(!artwork_in_cache_dir(&nested_cover, &art));
         let _ = std::fs::remove_dir_all(&root);
     }
 
