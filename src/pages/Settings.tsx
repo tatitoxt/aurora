@@ -62,9 +62,15 @@ export default function Settings() {
   const [outputs, setOutputs] = useState<string[]>([]);
   const [license, setLicense] = useState<LicenseState>({ state: "unlicensed" });
   const [key, setKey] = useState("");
+  const [keyErr, setKeyErr] = useState("");
   const [activating, setActivating] = useState(false);
   const activate = () => {
-    if (activating || !key.trim()) return;
+    if (activating) return;
+    if (!key.trim()) {
+      setKeyErr(t("prem.enterKey"));
+      return;
+    }
+    setKeyErr("");
     setActivating(true);
     bridge.activateLicense(key.trim())
       .then((lic) => {
@@ -592,11 +598,16 @@ export default function Settings() {
             <>
               <input
                 type="text" placeholder={t("set.licenseKey")} value={key}
-                onChange={(e) => setKey(e.target.value)}
+                aria-invalid={keyErr ? "true" : undefined}
+                onChange={(e) => {
+                  setKey(e.target.value);
+                  setKeyErr("");
+                }}
                 onKeyDown={(e) => e.key === "Enter" && activate()}
               />
+              {keyErr && <span className="license-bad" role="alert">{keyErr}</span>}
               <div className="seg seg--actions">
-                <button disabled={!key.trim() || activating} onClick={activate}>
+                <button disabled={activating} onClick={activate}>
                   {activating ? t("set.activating") : t("set.activate")}
                 </button>
                 <button

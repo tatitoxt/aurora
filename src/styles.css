@@ -1841,7 +1841,6 @@ button.fs__extdl { padding: 0; border: 0; background: none; font: inherit; font-
     transform: none; max-height: calc(100vh - 148px);
   }
   .fs__covers { margin-bottom: 2vh; gap: 10px; }
-  .fs__cover--on { width: calc(clamp(168px, 34vh, 320px) * var(--cscale, 1)); }
 }
 /* Mid-size windows: the full pill only fits with tighter side padding and a
    narrower meta column — below ~700px icons would otherwise clip the edge. */
@@ -2155,6 +2154,12 @@ button, input, select, textarea { font-family: var(--ui); }
 .fs__pgl { justify-content: flex-end; }
 .fs__pgr { justify-content: flex-start; }
 .fs__pgl > *, .fs__pgr > * { flex: none; }
+
+@media (max-width: 560px) {
+  .fs { --con: calc(clamp(148px, 30vh, 280px) * var(--cscale, 1)); }
+  .fs .fs__covers { margin-bottom: 2vh; gap: 8px; }
+  .fs .fs__cover--far { display: none; }
+}
 
 /* Liquid glass: clear body, reflective rim — never a dark slab. */
 .fs .fs__pill, .hud__pill, .hud__list {
@@ -3435,9 +3440,10 @@ select { color-scheme: dark; }
   border: 1px solid var(--hair-strong); background: var(--surface-1); color: var(--text);
 }
 .onb__done {
-  margin-left: auto; border: none; background: none; color: var(--muted);
+  margin-left: auto; border: 1px solid var(--hair-strong);
+  background: var(--surface-2); color: var(--text);
 }
-.onb__done:hover { color: var(--text); }
+.onb__done:hover { background: rgba(255,255,255,0.1); }
 @media (max-width: 520px) {
   .onb { padding: 10px; place-items: end center; }
   .onb__card { padding: 16px; border-radius: var(--r-lg) var(--r-lg) 0 0; }
