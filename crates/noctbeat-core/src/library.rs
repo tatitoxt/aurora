@@ -139,6 +139,95 @@ struct CachedTrack {
     track: Track,
 }
 
+#[derive(Clone, PartialEq)]
+struct FileStamp {
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+    exists: bool,
+}
+
+impl FileStamp {
+    fn of(path: &Path) -> Self {
+        let meta = std::fs::metadata(path).ok();
+        Self {
+            len: meta.as_ref().map(|m| m.len()).unwrap_or(0),
+            modified: meta.as_ref().and_then(|m| m.modified().ok()),
+            exists: meta.is_some(),
+        }
+    }
+
+    fn cacheable(&self) -> bool {
+        self.exists && self.modified.is_some()
+    }
+}
+
+struct ScanMiss {
+    index: usize,
+    path: PathBuf,
+    stamp: FileStamp,
+}
+
+struct ProbedMiss {
+    index: usize,
+    path: PathBuf,
+    stamp: FileStamp,
+    cacheable: bool,
+    track: Track,
+}
+
+fn probe_miss(miss: ScanMiss) -> ProbedMiss {
+    let track = tag_track(&miss.path);
+    // Do not cache metadata against a file that changed while the probe was
+    // queued/running; the next scan must observe it as dirty and read it again.
+    let cacheable = miss.stamp.cacheable() && FileStamp::of(&miss.path) == miss.stamp;
+    ProbedMiss {
+        index: miss.index,
+        path: miss.path,
+        stamp: miss.stamp,
+        cacheable,
+        track,
+    }
+}
+
+fn probe_misses(misses: Vec<ScanMiss>) -> Vec<ProbedMiss> {
+    if misses.len() < 8 {
+        return misses.into_iter().map(probe_miss).collect();
+    }
+    // Four probes are enough to hide disk/parse latency without thrashing
+    // smaller machines; uncached scans already run off the UI/runtime threads.
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .min(4)
+        .min(misses.len());
+    if workers == 1 {
+        return misses.into_iter().map(probe_miss).collect();
+    }
+    let mut chunks: Vec<Vec<ScanMiss>> = (0..workers).map(|_| Vec::new()).collect();
+    for (i, miss) in misses.into_iter().enumerate() {
+        chunks[i % workers].push(miss);
+    }
+    let mut out = Vec::new();
+    std::thread::scope(|scope| {
+        let mut handles = Vec::new();
+        for chunk in chunks {
+            if chunk.is_empty() {
+                continue;
+            }
+            handles
+                .push(scope.spawn(move || chunk.into_iter().map(probe_miss).collect::<Vec<_>>()));
+        }
+        for handle in handles {
+            out.extend(
+                handle
+                    .join()
+                    .unwrap_or_else(|_| panic!("library tag probe worker panicked")),
+            );
+        }
+    });
+    out
+}
+
 /// Metadata-aware tag cache. Walking the library is cheap compared with
 /// probing/decoding every audio file; unchanged files reuse their tags while
 /// edits invalidate through length + mtime, so repeated artist/album/radio
@@ -150,27 +239,32 @@ pub struct TagCache {
 }
 
 impl TagCache {
+    fn cached_track(&self, path: &Path, stamp: &FileStamp) -> Option<Track> {
+        let cached = self.entries.get(path)?;
+        let art_missing = !cached.track.artwork_url.is_empty()
+            && !cached.track.artwork_url.contains("://")
+            && !Path::new(&cached.track.artwork_url).is_file();
+        if cached.len == stamp.len && cached.modified == stamp.modified && !art_missing {
+            Some(cached.track.clone())
+        } else {
+            None
+        }
+    }
+
     /// Tags for one file, re-probing only when its file metadata changed.
     pub fn track(&mut self, path: &Path) -> Track {
-        let meta = std::fs::metadata(path).ok();
-        let len = meta.as_ref().map(|m| m.len()).unwrap_or(0);
-        let modified = meta.as_ref().and_then(|m| m.modified().ok());
-        if let Some(cached) = self.entries.get(path) {
-            let art_missing = !cached.track.artwork_url.is_empty()
-                && !cached.track.artwork_url.contains("://")
-                && !Path::new(&cached.track.artwork_url).is_file();
-            if cached.len == len && cached.modified == modified && !art_missing {
-                return cached.track.clone();
-            }
+        let stamp = FileStamp::of(path);
+        if let Some(track) = self.cached_track(path, &stamp) {
+            return track;
         }
         let track = tag_track(path);
         self.reads += 1;
-        if meta.is_some() && modified.is_some() {
+        if stamp.cacheable() && FileStamp::of(path) == stamp {
             self.entries.insert(
                 path.to_path_buf(),
                 CachedTrack {
-                    len,
-                    modified,
+                    len: stamp.len,
+                    modified: stamp.modified,
                     track: track.clone(),
                 },
             );
@@ -184,14 +278,45 @@ impl TagCache {
     pub fn scan(&mut self, dir: &Path) -> Vec<QueueItem> {
         let paths = scan_paths(dir);
         let mut seen = std::collections::HashSet::new();
+        let mut tracks: Vec<Option<Track>> = Vec::with_capacity(paths.len());
+        let mut misses = Vec::new();
+        for (index, path) in paths.iter().enumerate() {
+            seen.insert(path.clone());
+            let stamp = FileStamp::of(path);
+            if let Some(track) = self.cached_track(path, &stamp) {
+                tracks.push(Some(track));
+            } else {
+                tracks.push(None);
+                misses.push(ScanMiss {
+                    index,
+                    path: path.clone(),
+                    stamp,
+                });
+            }
+        }
+
+        let probed = probe_misses(misses);
+        self.reads += probed.len();
+        for miss in probed {
+            if miss.cacheable {
+                self.entries.insert(
+                    miss.path.clone(),
+                    CachedTrack {
+                        len: miss.stamp.len,
+                        modified: miss.stamp.modified,
+                        track: miss.track.clone(),
+                    },
+                );
+            }
+            tracks[miss.index] = Some(miss.track);
+        }
+
         let out = paths
             .into_iter()
-            .map(|p| {
-                seen.insert(p.clone());
-                QueueItem {
-                    track: self.track(&p),
-                    path: p.display().to_string(),
-                }
+            .zip(tracks)
+            .map(|(path, track)| QueueItem {
+                track: track.unwrap_or_else(|| base_track(&path)),
+                path: path.display().to_string(),
             })
             .collect();
         self.entries
@@ -248,6 +373,47 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].track.title, "Track One");
         assert!(!items[0].path.is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn parallel_scan_preserves_order_and_caches_all_files() {
+        let root =
+            std::env::temp_dir().join(format!("noctbeat-parallel-scan-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        for i in (0..12).rev() {
+            write(&root, &format!("track-{i:02}.mp3"));
+        }
+        let mut cache = TagCache::default();
+
+        let first = cache.scan(&root);
+        assert_eq!(first.len(), 12);
+        assert_eq!(cache.reads, 12);
+        let titles: Vec<_> = first.iter().map(|i| i.track.title.as_str()).collect();
+        assert_eq!(titles[0], "track-00");
+        assert_eq!(titles[11], "track-11");
+
+        let second = cache.scan(&root);
+        assert_eq!(second.len(), 12);
+        assert_eq!(cache.reads, 12);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn probe_rejects_cache_when_file_changes_while_waiting() {
+        let root = std::env::temp_dir().join(format!("noctbeat-probe-race-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let file = root.join("race.mp3");
+        std::fs::write(&file, b"fake").unwrap();
+        let stamp = FileStamp::of(&file);
+        std::fs::write(&file, b"changed").unwrap();
+
+        let probed = probe_miss(ScanMiss {
+            index: 0,
+            path: file.clone(),
+            stamp,
+        });
+        assert!(!probed.cacheable);
         let _ = std::fs::remove_dir_all(&root);
     }
 
