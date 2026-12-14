@@ -165,7 +165,7 @@ impl TagCache {
         }
         let track = tag_track(path);
         self.reads += 1;
-        if meta.is_some() {
+        if meta.is_some() && modified.is_some() {
             self.entries.insert(
                 path.to_path_buf(),
                 CachedTrack {
