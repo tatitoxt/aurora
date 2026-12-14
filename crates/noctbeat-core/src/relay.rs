@@ -36,7 +36,23 @@ struct Room {
     /// it via `X-Host-Secret` — followers only know the room key.
     host_secret: Option<String>,
     /// Follower IPs that fetched recently — reported back to the host.
-    peers: HashMap<String, Instant>,
+    peers: HashMap<String, PeerSeen>,
+}
+
+struct PeerSeen {
+    name: Option<String>,
+    seen: Instant,
+}
+
+fn fresh_peer_names(peers: &HashMap<String, PeerSeen>) -> Vec<String> {
+    let mut names: Vec<String> = peers
+        .values()
+        .filter(|p| p.seen.elapsed() < PEER_FRESH)
+        .filter_map(|p| p.name.clone())
+        .collect();
+    names.sort();
+    names.truncate(32);
+    names
 }
 
 pub struct Relay {
@@ -142,13 +158,21 @@ fn serve(mut stream: TcpStream, ip: String, rooms: &Arc<Mutex<HashMap<String, Ro
                 .map(|v| v.trim().to_string())
         })
     };
-    // Behind a TLS edge every follower arrives from the proxy's IP, so the
-    // forwarded-for chain is the only way to tell listeners apart.
-    let peer_key = header("x-forwarded-for")
-        .and_then(|v| v.split(',').next().map(|s| s.trim().to_string()))
-        .filter(|s| !s.is_empty())
-        .unwrap_or(ip);
+    // Listener IDs distinguish friends sharing one NAT/IP. Without one
+    // (older clients), fall back to the forwarded/IP identity used before.
+    let peer_key = header("x-listener-id")
+        .as_deref()
+        .and_then(crate::listen::clean_listener_id)
+        .unwrap_or_else(|| {
+            header("x-forwarded-for")
+                .and_then(|v| v.split(',').next().map(|s| s.trim().to_string()))
+                .filter(|s| !s.is_empty())
+                .unwrap_or(ip)
+        });
     let host_secret = header("x-host-secret");
+    let listener_name = header("x-listener-name")
+        .as_deref()
+        .and_then(crate::listen::decode_listener_name);
 
     let mut g = rooms.lock().unwrap();
     g.retain(|_, r| r.touched.elapsed() < ROOM_TTL);
@@ -180,8 +204,12 @@ fn serve(mut stream: TcpStream, ip: String, rooms: &Arc<Mutex<HashMap<String, Ro
             });
             room.body = body;
             room.touched = Instant::now();
-            room.peers.retain(|_, t| t.elapsed() < PEER_FRESH);
-            let out = format!("{{\"peers\":{}}}", room.peers.len());
+            room.peers.retain(|_, p| p.seen.elapsed() < PEER_FRESH);
+            let out = serde_json::json!({
+                "peers": room.peers.len(),
+                "peerNames": fresh_peer_names(&room.peers),
+            })
+            .to_string();
             let _ = reply(&mut stream, 200, out.as_bytes());
         }
         "GET" => {
@@ -189,9 +217,15 @@ fn serve(mut stream: TcpStream, ip: String, rooms: &Arc<Mutex<HashMap<String, Ro
                 let _ = reply(&mut stream, 404, b"null");
                 return;
             };
-            room.peers.retain(|_, t| t.elapsed() < PEER_FRESH);
+            room.peers.retain(|_, p| p.seen.elapsed() < PEER_FRESH);
             if room.peers.len() < MAX_PEERS || room.peers.contains_key(&peer_key) {
-                room.peers.insert(peer_key, Instant::now());
+                room.peers.insert(
+                    peer_key,
+                    PeerSeen {
+                        name: listener_name.clone(),
+                        seen: Instant::now(),
+                    },
+                );
             }
             let body = room.body.clone();
             // Followers use the age to drop sessions whose host went

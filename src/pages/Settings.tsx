@@ -152,6 +152,9 @@ export default function Settings() {
   };
   const connectionKey = lst ? listenConnectionKey(lst.connection) : null;
   const listenHostName = () => s.listenName?.trim() || undefined;
+  const listenPeerSummary = lst?.peerNames.length
+    ? `${lst.peerNames.slice(0, 6).join(", ")}${lst.peerNames.length > 6 ? ` +${lst.peerNames.length - 6}` : ""}`
+    : null;
 
   const [backupNote, setBackupNote] = useState("");
   const exportBackup = () => {
@@ -627,6 +630,11 @@ export default function Settings() {
                 {lst.peers > 0 ? ` · ${lst.peers} ${t("set.listenPeers")}` : ""}
                 {connectionKey ? ` · ${t(connectionKey)}` : ""}
               </span>
+              {listenPeerSummary && (
+                <span className="share__note" title={lst.peerNames.join(", ")}>
+                  {t("set.listenPeerNames")}: {listenPeerSummary}
+                </span>
+              )}
               {lst.hostTransport === "web" && lst.hostKey ? (
                 <div className="listen__share">
                   <div className="listen__codebox">
@@ -667,6 +675,11 @@ export default function Settings() {
                 {lst.hostName ? ` ${lst.hostName}` : ""} · {lst.following}
                 {connectionKey ? ` · ${t(connectionKey)}` : ""}
               </span>
+              {listenPeerSummary && (
+                <span className="share__note" title={lst.peerNames.join(", ")}>
+                  {t("set.listenPeerNames")}: {listenPeerSummary}
+                </span>
+              )}
               {lst.missingTrack && (
                 <span className="share__note">
                   {t("set.listenMissing")}: {lst.missingTrack}

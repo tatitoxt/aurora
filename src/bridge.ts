@@ -223,6 +223,8 @@ export interface ListenStatus {
   hostTransport: "lan" | "web" | null;
   hostName: string | null;
   peers: number;
+  /** Display names shared by listeners in the active session. */
+  peerNames: string[];
   following: string | null;
   missingTrack: string | null;
   /** Health of the active hosted or followed session. */
@@ -492,6 +494,7 @@ let mockListen: ListenStatus = {
   hostTransport: null,
   hostName: null,
   peers: 0,
+  peerNames: [],
   following: null,
   missingTrack: null,
   connection: null,
@@ -1112,7 +1115,7 @@ export const bridge = {
       ? invokeCmd<ListenStatus>("listen_status")
       : Promise.resolve(mockListen),
   /** Host a session; `web` routes through the public relay so friends on
-      other networks can join. `name` defaults to the OS user. */
+      other networks can join. `name` falls back to a neutral host label. */
   listenHostStart: (name?: string, web?: boolean): Promise<ListenStatus> => {
     if (isTauri())
       return invokeCmd<ListenStatus>("listen_host_start", {
@@ -1128,6 +1131,8 @@ export const bridge = {
       hostKey: web ? "K7M4Q2XA" : "abcdef0123456789",
       hostTransport: web ? "web" : "lan",
       hostName: name || "Noctbeat host",
+      peers: 1,
+      peerNames: ["Ana"],
       following: null,
       connection: "connected",
     };
@@ -1136,7 +1141,7 @@ export const bridge = {
   },
   listenHostStop: (): Promise<ListenStatus> => {
     if (isTauri()) return invokeCmd<ListenStatus>("listen_host_stop");
-    mockListen = { ...mockListen, hosting: false, hostAddr: null, hostKey: null, hostTransport: null, peers: 0, connection: null };
+    mockListen = { ...mockListen, hosting: false, hostAddr: null, hostKey: null, hostTransport: null, hostName: null, peers: 0, peerNames: [], connection: null };
     emitMock("listen", mockListen);
     return Promise.resolve(mockListen);
   },
@@ -1156,6 +1161,8 @@ export const bridge = {
       hostAddr: null,
       hostKey: null,
       hostTransport: null,
+      peers: 0,
+      peerNames: [],
       hostName: "Friend's session",
       connection: "connected",
       lastError: null,
@@ -1165,7 +1172,7 @@ export const bridge = {
   },
   listenLeave: (): Promise<ListenStatus> => {
     if (isTauri()) return invokeCmd<ListenStatus>("listen_leave");
-    mockListen = { ...mockListen, following: null, hostName: null, missingTrack: null, connection: null };
+    mockListen = { ...mockListen, following: null, hostName: null, missingTrack: null, peerNames: [], connection: null };
     emitMock("listen", mockListen);
     return Promise.resolve(mockListen);
   },

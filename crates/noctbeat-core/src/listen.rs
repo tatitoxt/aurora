@@ -23,6 +23,9 @@ pub const DEFAULT_RELAY: &str = "https://noctbeat-relay.onrender.com";
 const MAX_BODY: usize = 32 * 1024;
 /// A peer that fetched /state within this window counts as listening.
 const PEER_FRESH: Duration = Duration::from_secs(15);
+/// Random listener IDs are client-supplied, so cap tracked identities just
+/// like the relay does; otherwise one hostile peer could grow memory forever.
+const MAX_PEERS: usize = 256;
 /// Position error above which the follower hard-seeks to the host.
 pub const DRIFT_MS: u64 = 1_500;
 
@@ -31,6 +34,10 @@ pub const DRIFT_MS: u64 = 1_500;
 pub struct Broadcast {
     /// Host display name shown to followers.
     pub host: String,
+    /// Display names of listeners seen recently. Empty for older hosts and
+    /// for listeners who have not chosen a name.
+    #[serde(default)]
+    pub listeners: Vec<String>,
     pub np: NowPlaying,
     /// Host wall clock when the snapshot was taken.
     pub sent_at_ms: u64,
@@ -81,6 +88,8 @@ pub struct ListenStatus {
     pub host_name: Option<String>,
     /// Peers seen fetching state recently (host side).
     pub peers: usize,
+    /// Display names of recent listeners who chose to share one.
+    pub peer_names: Vec<String>,
     /// Address this client follows (follower side).
     pub following: Option<String>,
     /// Last host snapshot couldn't be matched in the local library.
@@ -97,7 +106,24 @@ struct HostShared {
     /// don't present it.
     key: String,
     seq: u64,
-    peers: HashMap<String, Instant>,
+    peers: HashMap<String, PeerSeen>,
+}
+
+#[derive(Debug, Clone)]
+struct PeerSeen {
+    name: Option<String>,
+    seen: Instant,
+}
+
+fn fresh_peer_names(peers: &HashMap<String, PeerSeen>) -> Vec<String> {
+    let mut names: Vec<String> = peers
+        .values()
+        .filter(|p| p.seen.elapsed() < PEER_FRESH)
+        .filter_map(|p| p.name.clone())
+        .collect();
+    names.sort();
+    names.truncate(32);
+    names
 }
 
 /// 16-hex-char session token — keeps casual LAN readers/forgers out of the
@@ -151,6 +177,83 @@ pub fn normalize_session_code(input: &str) -> Option<String> {
     Some(compact)
 }
 
+/// Normalize an optional listener display name. The cap is in UTF-16 units
+/// to match the browser input's maxLength across BMP and surrogate pairs.
+pub fn clean_listener_name(name: &str) -> Option<String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut units = 0;
+    let mut end = 0;
+    for (idx, ch) in trimmed.char_indices() {
+        let len = ch.len_utf16();
+        if units + len > 32 {
+            break;
+        }
+        units += len;
+        end = idx + ch.len_utf8();
+    }
+    Some(trimmed[..end].to_string())
+}
+
+/// Display names travel in HTTP headers as lowercase hex-encoded UTF-8.
+/// That keeps Unicode names valid even in raw TCP/HTTP implementations that
+/// only permit ASCII header values.
+pub(crate) fn encode_listener_name(name: &str) -> Option<String> {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let name = clean_listener_name(name)?;
+    let mut out = String::with_capacity(name.len() * 2);
+    for b in name.as_bytes() {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 15) as usize] as char);
+    }
+    Some(out)
+}
+
+/// Random per-join listener identity. It lets two friends behind the same
+/// NAT/IP both count and appear by name; the value stays ASCII hex so it is
+/// safe as a plain HTTP header.
+fn listener_id() -> String {
+    session_key()
+}
+
+pub(crate) fn clean_listener_id(value: &str) -> Option<String> {
+    let value = value.trim();
+    if !(8..=32).contains(&value.len()) || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(value.to_ascii_lowercase())
+}
+
+pub(crate) fn decode_listener_name(encoded: &str) -> Option<String> {
+    // 32 UTF-16 units are at most 96 UTF-8 bytes; reject larger hostile or
+    // malformed headers before allocating/decoding them.
+    if encoded.len() > 192 || !encoded.len().is_multiple_of(2) {
+        return None;
+    }
+    let byte = |pair: &str| -> Option<u8> {
+        let high = pair.as_bytes()[0];
+        let low = pair.as_bytes()[1];
+        let value = |c: u8| -> Option<u8> {
+            match c {
+                b'0'..=b'9' => Some(c - b'0'),
+                b'a'..=b'f' => Some(c - b'a' + 10),
+                b'A'..=b'F' => Some(c - b'A' + 10),
+                _ => None,
+            }
+        };
+        Some((value(high)? << 4) | value(low)?)
+    };
+    let mut bytes = Vec::with_capacity(encoded.len() / 2);
+    for pair in encoded.as_bytes().chunks(2) {
+        let pair = std::str::from_utf8(pair).ok()?;
+        bytes.push(byte(pair)?);
+    }
+    let decoded = String::from_utf8(bytes).ok()?;
+    clean_listener_name(&decoded)
+}
+
 pub struct Host {
     shared: Arc<Mutex<HostShared>>,
     alive: Arc<AtomicBool>,
@@ -180,11 +283,11 @@ impl Host {
             while a.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((stream, peer)) => {
-                        record_peer(&s, peer.ip().to_string());
                         // Per-connection thread: an idle client that never
                         // finishes its request must not stall other peers.
                         let s2 = Arc::clone(&s);
-                        std::thread::spawn(move || serve_state(stream, &s2));
+                        let ip = peer.ip().to_string();
+                        std::thread::spawn(move || serve_state(stream, &s2, ip));
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                         std::thread::sleep(Duration::from_millis(80));
@@ -230,8 +333,13 @@ impl Host {
         let s = self.shared.lock().unwrap();
         s.peers
             .values()
-            .filter(|t| t.elapsed() < PEER_FRESH)
+            .filter(|p| p.seen.elapsed() < PEER_FRESH)
             .count()
+    }
+
+    /// Names of recent listeners who chose to share one.
+    pub fn peer_names(&self) -> Vec<String> {
+        fresh_peer_names(&self.shared.lock().unwrap().peers)
     }
 
     /// Display name followers see.
@@ -246,14 +354,29 @@ impl Drop for Host {
     }
 }
 
-fn record_peer(shared: &Arc<Mutex<HostShared>>, ip: String) {
+fn record_peer(shared: &Arc<Mutex<HostShared>>, ip: String, name: Option<String>) {
     let mut s = shared.lock().unwrap();
     s.peers
-        .retain(|_, t| t.elapsed() < Duration::from_secs(120));
-    s.peers.insert(ip, Instant::now());
+        .retain(|_, p| p.seen.elapsed() < Duration::from_secs(120));
+    if s.peers.len() < MAX_PEERS || s.peers.contains_key(&ip) {
+        s.peers.insert(
+            ip,
+            PeerSeen {
+                name,
+                seen: Instant::now(),
+            },
+        );
+    }
 }
 
-fn serve_state(mut stream: TcpStream, shared: &Arc<Mutex<HostShared>>) {
+fn header_value<'a>(head: &'a str, name: &str) -> Option<&'a str> {
+    head.lines().find_map(|line| {
+        let (key, value) = line.split_once(':')?;
+        key.trim().eq_ignore_ascii_case(name).then(|| value.trim())
+    })
+}
+
+fn serve_state(mut stream: TcpStream, shared: &Arc<Mutex<HostShared>>, ip: String) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
     // Consume the request head; only `GET /<key>` is served.
@@ -270,11 +393,17 @@ fn serve_state(mut stream: TcpStream, shared: &Arc<Mutex<HostShared>>) {
             .write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
         return;
     }
+    let listener_name = header_value(&head, "x-listener-name").and_then(decode_listener_name);
+    let peer_key = header_value(&head, "x-listener-id")
+        .and_then(clean_listener_id)
+        .unwrap_or(ip);
+    record_peer(shared, peer_key, listener_name);
     let body = {
         let s = shared.lock().unwrap();
         match &s.np {
             Some(np) => serde_json::to_string(&Broadcast {
                 host: s.host_name.clone(),
+                listeners: fresh_peer_names(&s.peers),
                 np: np.clone(),
                 sent_at_ms: now_ms(),
                 seq: s.seq,
@@ -325,6 +454,7 @@ struct FollowShared {
     /// published a track yet. Relay rooms use X-Room-Age-Ms for this.
     last_live: Option<Instant>,
     last_error: Option<String>,
+    peer_names: Vec<String>,
 }
 
 struct FetchOutcome {
@@ -362,15 +492,21 @@ impl Endpoint {
             Self::Tcp { addr: a, key: k }
         }
     }
-    fn fetch(&self) -> Result<FetchOutcome, String> {
+    fn fetch(
+        &self,
+        listener_id: Option<&str>,
+        listener_name: Option<&str>,
+    ) -> Result<FetchOutcome, String> {
         match self {
             Self::Tcp { addr, key } => {
-                fetch_broadcast(addr, key.as_deref()).map(|broadcast| FetchOutcome {
-                    broadcast,
-                    live: true,
+                fetch_broadcast(addr, key.as_deref(), listener_id, listener_name).map(|broadcast| {
+                    FetchOutcome {
+                        broadcast,
+                        live: true,
+                    }
                 })
             }
-            Self::Url(u) => fetch_broadcast_url(u),
+            Self::Url(u) => fetch_broadcast_url(u, listener_id, listener_name),
         }
     }
     fn display(&self) -> String {
@@ -382,23 +518,37 @@ impl Endpoint {
 }
 
 impl Follower {
-    /// Join `addr` (`ip`, `ip:port`, a `http://ip:port/<key>` LAN share
-    /// URL, or a `https://relay/<key>` room URL).
-    /// Validates by fetching state once; Err means unreachable or bad key.
+    /// Join `addr` without sharing a display name.
     pub fn join(addr: &str) -> Result<Self, String> {
+        Self::join_with_name(addr, None)
+    }
+
+    /// Join `addr` (`ip`, `ip:port`, a `http://ip:port/<key>` LAN share
+    /// URL, or a `https://relay/<key>` room URL). `listener_name` is shared
+    /// with the host and other listeners when present.
+    /// Validates by fetching state once; Err means unreachable or bad key.
+    pub fn join_with_name(addr: &str, listener_name: Option<&str>) -> Result<Self, String> {
         let ep = Endpoint::parse(addr);
         let shown = ep.display();
-        // One probe up front so join() can fail fast on a bad address.
-        let outcome = ep.fetch().map_err(|e| format!("{shown}: {e}"))?;
+        let listener_name = listener_name.and_then(clean_listener_name);
+        let listener_id = listener_id();
+        // Probe without the display name: a typo or malicious link must not
+        // receive it when the join ultimately fails. The random listener id
+        // is safe to send here and keeps the validated follow-up poll from
+        // counting the same listener twice.
+        let outcome = ep
+            .fetch(Some(&listener_id), None)
+            .map_err(|e| format!("{shown}: {e}"))?;
         if !outcome.live {
             return Err(format!("{shown}: host is offline"));
         }
         let b = outcome.broadcast;
         let shared = Arc::new(Mutex::new(FollowShared {
             latest: b.clone().map(|b| (Instant::now(), b)),
-            host_name: b.map(|x| x.host),
+            host_name: b.as_ref().map(|x| x.host.clone()),
             last_live: Some(Instant::now()),
             last_error: None,
+            peer_names: b.map(|x| x.listeners).unwrap_or_default(),
         }));
         let alive = Arc::new(AtomicBool::new(true));
         let s = Arc::clone(&shared);
@@ -406,7 +556,7 @@ impl Follower {
         std::thread::spawn(move || {
             while a.load(Ordering::Relaxed) {
                 std::thread::sleep(Duration::from_millis(800));
-                match ep.fetch() {
+                match ep.fetch(Some(&listener_id), listener_name.as_deref()) {
                     Ok(mut outcome) => {
                         let mut g = s.lock().unwrap();
                         g.last_error = None;
@@ -415,6 +565,7 @@ impl Follower {
                         }
                         if let Some(b) = outcome.broadcast.take() {
                             g.host_name = Some(b.host.clone());
+                            g.peer_names = b.listeners.clone();
                             g.latest = Some((Instant::now(), b));
                         }
                     }
@@ -445,6 +596,15 @@ impl Follower {
         self.shared.lock().unwrap().host_name.clone()
     }
 
+    /// Names the host currently broadcast for recent listeners. Once the
+    /// session is lost they are historical residue, not a live roster.
+    pub fn peer_names(&self) -> Vec<String> {
+        if self.connection() == ListenConnection::Lost {
+            return Vec::new();
+        }
+        self.shared.lock().unwrap().peer_names.clone()
+    }
+
     /// Follower health: fresh host heartbeats are connected; a short gap
     /// may recover, while a long silence means the session is effectively gone.
     pub fn connection(&self) -> ListenConnection {
@@ -469,15 +629,25 @@ impl Drop for Follower {
 
 /// `GET <url>` through ureq — DNS, TLS and plain HTTP all handled. Used
 /// for relay room URLs and for `http://…` share links alike.
-fn fetch_broadcast_url(url: &str) -> Result<FetchOutcome, String> {
-    let resp = ureq::get(url)
-        .timeout(Duration::from_secs(4))
-        .call()
-        .map_err(|e| match e {
-            ureq::Error::Status(403, _) => "bad session link".to_string(),
-            ureq::Error::Status(404, _) => "room not found".to_string(),
-            other => other.to_string(),
-        })?;
+fn fetch_broadcast_url(
+    url: &str,
+    listener_id: Option<&str>,
+    listener_name: Option<&str>,
+) -> Result<FetchOutcome, String> {
+    let req = ureq::get(url).timeout(Duration::from_secs(4));
+    let req = match listener_id.and_then(clean_listener_id) {
+        Some(id) => req.set("X-Listener-Id", &id),
+        None => req,
+    };
+    let req = match listener_name.and_then(encode_listener_name) {
+        Some(encoded) => req.set("X-Listener-Name", &encoded),
+        None => req,
+    };
+    let resp = req.call().map_err(|e| match e {
+        ureq::Error::Status(403, _) => "bad session link".to_string(),
+        ureq::Error::Status(404, _) => "room not found".to_string(),
+        other => other.to_string(),
+    })?;
     // Relays report how long ago the host last pushed; past the freshness
     // window the cached body is a dead session's leftover — treat it as no
     // broadcast and mark the host offline so the UI can show a lost session.
@@ -518,6 +688,7 @@ pub struct RelayHost {
     shared: Arc<Mutex<HostShared>>,
     alive: Arc<AtomicBool>,
     peers: Arc<Mutex<usize>>,
+    peer_names: Arc<Mutex<Vec<String>>>,
     last_error: Arc<Mutex<Option<String>>>,
     last_success: Arc<Mutex<Option<Instant>>>,
     last_error_since: Arc<Mutex<Option<Instant>>>,
@@ -548,6 +719,7 @@ impl RelayHost {
         }));
         let alive = Arc::new(AtomicBool::new(true));
         let peers = Arc::new(Mutex::new(0usize));
+        let peer_names = Arc::new(Mutex::new(Vec::<String>::new()));
         let last_error = Arc::new(Mutex::new(None::<String>));
         let last_success = Arc::new(Mutex::new(None::<Instant>));
         let last_error_since = Arc::new(Mutex::new(None::<Instant>));
@@ -555,6 +727,7 @@ impl RelayHost {
             let s = Arc::clone(&shared);
             let a = Arc::clone(&alive);
             let p = Arc::clone(&peers);
+            let pn = Arc::clone(&peer_names);
             let e = Arc::clone(&last_error);
             let ok_at = Arc::clone(&last_success);
             let err_since = Arc::clone(&last_error_since);
@@ -569,6 +742,7 @@ impl RelayHost {
                         let body = match &s.np {
                             Some(np) => serde_json::to_string(&Broadcast {
                                 host: s.host_name.clone(),
+                                listeners: pn.lock().unwrap().clone(),
                                 np: np.clone(),
                                 sent_at_ms: now_ms(),
                                 seq: s.seq,
@@ -603,6 +777,14 @@ impl RelayHost {
                                 if let Some(n) = v.get("peers").and_then(|n| n.as_u64()) {
                                     *p.lock().unwrap() = n as usize;
                                 }
+                                if let Some(names) = v.get("peerNames").and_then(|n| n.as_array()) {
+                                    *pn.lock().unwrap() = names
+                                        .iter()
+                                        .filter_map(|n| n.as_str())
+                                        .filter_map(clean_listener_name)
+                                        .take(32)
+                                        .collect();
+                                }
                             }
                         }
                         Err(err) => {
@@ -620,6 +802,7 @@ impl RelayHost {
             shared,
             alive,
             peers,
+            peer_names,
             last_error,
             last_success,
             last_error_since,
@@ -649,6 +832,11 @@ impl RelayHost {
     /// Follower count reported by the relay on the last push.
     pub fn peers(&self) -> usize {
         *self.peers.lock().unwrap()
+    }
+
+    /// Names reported by the relay for recent followers.
+    pub fn peer_names(&self) -> Vec<String> {
+        self.peer_names.lock().unwrap().clone()
     }
 
     pub fn name(&self) -> String {
@@ -710,7 +898,12 @@ fn normalize_addr(addr: &str) -> (String, Option<String>) {
 
 /// `GET /<key>` against `ip:port` — minimal blocking client, bounded to
 /// ~3s total so a hostile endpoint can't stall the caller.
-fn fetch_broadcast(addr: &str, key: Option<&str>) -> Result<Option<Broadcast>, String> {
+fn fetch_broadcast(
+    addr: &str,
+    key: Option<&str>,
+    listener_id: Option<&str>,
+    listener_name: Option<&str>,
+) -> Result<Option<Broadcast>, String> {
     let sock: std::net::SocketAddr = addr
         .parse()
         .map_err(|_| "bad address (expected ip:port)".to_string())?;
@@ -719,9 +912,21 @@ fn fetch_broadcast(addr: &str, key: Option<&str>) -> Result<Option<Broadcast>, S
     stream
         .set_read_timeout(Some(Duration::from_millis(1_500)))
         .ok();
+    let identity_headers = format!(
+        "{}{}",
+        listener_id
+            .and_then(clean_listener_id)
+            .map(|id| format!("X-Listener-Id: {id}\r\n"))
+            .unwrap_or_default(),
+        listener_name
+            .and_then(encode_listener_name)
+            .map(|encoded| format!("X-Listener-Name: {encoded}\r\n"))
+            .unwrap_or_default()
+    );
     let req = format!(
-        "GET /{} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
-        key.unwrap_or("")
+        "GET /{} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n{}\r\n",
+        key.unwrap_or(""),
+        identity_headers
     );
     stream
         .write_all(req.as_bytes())
@@ -861,6 +1066,7 @@ mod tests {
     fn b(np: NowPlaying) -> Broadcast {
         Broadcast {
             host: "host".into(),
+            listeners: Vec::new(),
             np,
             sent_at_ms: now_ms(),
             seq: 1,
@@ -1013,12 +1219,51 @@ mod tests {
         let host = Host::start("test host", 19_994).unwrap();
         host.publish(&np("Song", "Artist", 1_234, PlaybackStatus::Playing));
         // Wrong/no key → 403.
-        assert!(fetch_broadcast("127.0.0.1:19994", None).is_err());
-        let got = fetch_broadcast("127.0.0.1:19994", Some(&host.key))
+        assert!(fetch_broadcast("127.0.0.1:19994", None, None, None).is_err());
+        let got = fetch_broadcast("127.0.0.1:19994", Some(&host.key), None, None)
             .unwrap()
             .unwrap();
         assert_eq!(got.host, "test host");
         assert_eq!(got.np.track.unwrap().title, "Song");
+    }
+
+    #[test]
+    fn listener_names_roundtrip_unicode_and_reject_bad_headers() {
+        let encoded = encode_listener_name(" Ana ♥ 音").unwrap();
+        assert_eq!(decode_listener_name(&encoded).as_deref(), Some("Ana ♥ 音"));
+        assert!(decode_listener_name("not-hex").is_none());
+        assert!(decode_listener_name("abc").is_none());
+        assert!(decode_listener_name(&"ab".repeat(97)).is_none());
+        assert!(encode_listener_name("   ").is_none());
+        assert_eq!(clean_listener_name(&"a".repeat(40)).unwrap().len(), 32);
+    }
+
+    #[test]
+    fn lan_host_shares_named_listeners() {
+        let host = Host::start("test host", 19_996).unwrap();
+        host.publish(&np("Song", "Artist", 1_234, PlaybackStatus::Playing));
+        let got = fetch_broadcast(
+            "127.0.0.1:19996",
+            Some(&host.key),
+            Some("0123456789abcdef"),
+            Some("Ana ♥"),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(got.listeners, vec!["Ana ♥".to_string()]);
+        assert_eq!(host.peer_names(), vec!["Ana ♥".to_string()]);
+
+        let got = fetch_broadcast(
+            "127.0.0.1:19996",
+            Some(&host.key),
+            Some("fedcba9876543210"),
+            Some("Lucas"),
+        )
+        .unwrap()
+        .unwrap();
+        assert!(got.listeners.contains(&"Ana ♥".to_string()));
+        assert!(got.listeners.contains(&"Lucas".to_string()));
+        assert_eq!(host.peers(), 2);
     }
 
     #[test]
@@ -1028,7 +1273,7 @@ mod tests {
         n.track.as_mut().unwrap().id = "/home/fausto/Music/song.mp3".into();
         n.track.as_mut().unwrap().artwork_url = "/home/fausto/.cache/art.jpg".into();
         host.publish(&n);
-        let got = fetch_broadcast("127.0.0.1:19995", Some(&host.key))
+        let got = fetch_broadcast("127.0.0.1:19995", Some(&host.key), None, None)
             .unwrap()
             .unwrap();
         let raw = serde_json::to_string(&got).unwrap();
@@ -1053,7 +1298,7 @@ mod tests {
         // The room exists only after the host's first push lands.
         let mut follower = None;
         for _ in 0..20 {
-            match Follower::join(&host.url) {
+            match Follower::join_with_name(&host.url, Some("Relay Ana ♥")) {
                 Ok(f) => {
                     follower = Some(f);
                     break;
@@ -1065,6 +1310,27 @@ mod tests {
         let b = follower.latest().expect("broadcast should arrive");
         assert_eq!(b.host, "wan host");
         assert_eq!(b.np.track.unwrap().title, "Relay Song");
+
+        // The app publishes every playback tick; do the same while the relay
+        // reports the follower's name back to the host and the next broadcast
+        // carries the room roster to followers.
+        for _ in 0..30 {
+            host.publish(&np(
+                "Relay Song",
+                "Relay Artist",
+                9_100,
+                PlaybackStatus::Playing,
+            ));
+            if host.peer_names().contains(&"Relay Ana ♥".to_string())
+                && follower.peer_names().contains(&"Relay Ana ♥".to_string())
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        assert!(host.peer_names().contains(&"Relay Ana ♥".to_string()));
+        assert!(follower.peer_names().contains(&"Relay Ana ♥".to_string()));
+        assert_eq!(host.peers(), 1);
     }
 
     #[test]
@@ -1094,7 +1360,7 @@ mod tests {
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nX-Room-Age-Ms: 9000\r\nContent-Length: 4\r\nConnection: close\r\n\r\nnull",
         );
         let url = format!("http://{addr}/K7M4Q2XA");
-        let outcome = fetch_broadcast_url(&url).unwrap();
+        let outcome = fetch_broadcast_url(&url, None, None).unwrap();
         assert!(!outcome.live);
         assert!(outcome.broadcast.is_none());
 
@@ -1110,9 +1376,40 @@ mod tests {
         let addr = response_server(
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nX-Room-Age-Ms: 1000\r\nContent-Length: 4\r\nConnection: close\r\n\r\nnull",
         );
-        let outcome = fetch_broadcast_url(&format!("http://{addr}/K7M4Q2XA")).unwrap();
+        let outcome = fetch_broadcast_url(&format!("http://{addr}/K7M4Q2XA"), None, None).unwrap();
         assert!(outcome.live);
         assert!(outcome.broadcast.is_none());
+    }
+
+    #[test]
+    fn failed_join_probe_does_not_share_listener_name() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let heads = Arc::new(Mutex::new(Vec::<String>::new()));
+        let h = Arc::clone(&heads);
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                h.lock()
+                    .unwrap()
+                    .push(String::from_utf8_lossy(&buf[..n]).to_string());
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nX-Room-Age-Ms: 9000\r\nContent-Length: 4\r\nConnection: close\r\n\r\nnull",
+                );
+            }
+        });
+
+        let err = match Follower::join_with_name(
+            &format!("http://{addr}/K7M4Q2XA"),
+            Some("Private Name"),
+        ) {
+            Err(err) => err,
+            Ok(_) => panic!("stale room must not be joinable"),
+        };
+        assert!(err.contains("host is offline"), "{err}");
+        let head = heads.lock().unwrap().join("\n").to_lowercase();
+        assert!(!head.contains("x-listener-name"), "{head}");
     }
 
     #[test]
@@ -1123,12 +1420,16 @@ mod tests {
                 host_name: None,
                 last_live: Some(Instant::now() - Duration::from_secs(age_secs)),
                 last_error: None,
+                peer_names: vec!["Ana".to_string()],
             })),
             alive: Arc::new(AtomicBool::new(false)),
             addr: "test".into(),
         };
         assert_eq!(follower_at(1).connection(), ListenConnection::Connected);
+        assert_eq!(follower_at(1).peer_names(), vec!["Ana".to_string()]);
         assert_eq!(follower_at(5).connection(), ListenConnection::Reconnecting);
+        assert_eq!(follower_at(5).peer_names(), vec!["Ana".to_string()]);
         assert_eq!(follower_at(21).connection(), ListenConnection::Lost);
+        assert!(follower_at(21).peer_names().is_empty());
     }
 }
