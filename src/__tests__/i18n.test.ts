@@ -1,6 +1,20 @@
-import { describe, expect, it } from "vitest";
-import { LOCALES, t } from "../i18n";
+import { beforeAll, describe, expect, it } from "vitest";
+import { LANG_ORDER, loadLocale, t } from "../i18n";
 import en from "../i18n/en";
+import es from "../i18n/es";
+import pt from "../i18n/pt";
+import fr from "../i18n/fr";
+import de from "../i18n/de";
+import itLocale from "../i18n/it";
+import ja from "../i18n/ja";
+import zh from "../i18n/zh";
+import ko from "../i18n/ko";
+
+const LOCALES = { en, es, pt, fr, de, it: itLocale, ja, zh, ko };
+
+beforeAll(async () => {
+  await Promise.all(LANG_ORDER.map((lang) => loadLocale(lang)));
+});
 
 describe("locale dictionaries", () => {
   it("keeps every locale in key parity with English", () => {
