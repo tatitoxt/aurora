@@ -117,7 +117,7 @@ const zh: Record<keyof typeof en, string> = {
   "set.export": "导出",
   "set.import": "导入",
   "set.backup": "设置备份",
-  "set.backupNote": "导出或恢复偏好设置。不包括许可证密钥和窗口位置。",
+  "set.backupNote": "导出或恢复偏好设置。不包括许可证密钥、音频输出和窗口位置。",
   "set.backupDone": "设置备份完成",
   "set.backupFailed": "无法使用该设置备份",
   "set.diagnostics": "诊断",

@@ -117,7 +117,7 @@ const it: Record<keyof typeof en, string> = {
   "set.export": "Esporta",
   "set.import": "Importa",
   "set.backup": "Backup impostazioni",
-  "set.backupNote": "Esporta o ripristina le preferenze. Chiavi di licenza e posizioni delle finestre non sono incluse.",
+  "set.backupNote": "Esporta o ripristina le preferenze. Licenze, uscita audio e posizioni delle finestre non sono incluse.",
   "set.backupDone": "Backup impostazioni completato",
   "set.backupFailed": "Impossibile usare questo backup delle impostazioni",
   "set.diagnostics": "Diagnostica",

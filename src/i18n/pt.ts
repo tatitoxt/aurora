@@ -117,7 +117,7 @@ const pt: Record<keyof typeof en, string> = {
   "set.export": "Exportar",
   "set.import": "Importar",
   "set.backup": "Backup de ajustes",
-  "set.backupNote": "Exporte ou restaure preferências. Chaves de licença e posições de janelas não são incluídas.",
+  "set.backupNote": "Exporte ou restaure preferências. Licenças, saída de áudio e posições de janelas não são incluídas.",
   "set.backupDone": "Backup de ajustes concluído",
   "set.backupFailed": "Não foi possível usar esse backup de ajustes",
   "set.diagnostics": "Diagnóstico",

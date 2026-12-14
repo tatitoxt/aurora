@@ -986,6 +986,7 @@ fn portable_settings_value(s: &Settings) -> Result<serde_json::Value, String> {
     let mut value = serde_json::to_value(s).map_err(|e| e.to_string())?;
     if let Some(obj) = value.as_object_mut() {
         obj.remove("licenseKey");
+        obj.remove("audioOutput");
         obj.remove("hudPosition");
         obj.remove("deskLyricsPosition");
         obj.remove("sleepTimerEndsMs");
@@ -1070,6 +1071,7 @@ fn export_settings(app: tauri::AppHandle, path: String) -> Result<(), String> {
 /// erasing the license or remembered window placement.
 fn preserve_machine_settings(incoming: &mut Settings, current: &Settings) {
     incoming.license_key = current.license_key.clone();
+    incoming.audio_output = current.audio_output.clone();
     incoming.hud_position = current.hud_position;
     incoming.desk_lyrics_position = current.desk_lyrics_position;
     incoming.sleep_timer_ends_ms = current.sleep_timer_ends_ms;
@@ -1269,6 +1271,10 @@ fn update_settings(app: tauri::AppHandle, settings: Settings) -> Result<(), Stri
         .lock()
         .map_err(|e| e.to_string())?
         .set_crossfade_ms(incoming.crossfade_ms);
+    if let Some(rodio) = &state.rodio {
+        rodio.eq().set(&incoming.eq_bands);
+        rodio.fx().set(&incoming.sound_fx);
+    }
     let _ = app.emit("settings", incoming);
     Ok(())
 }
@@ -2833,6 +2839,7 @@ mod tests {
     fn portable_settings_strip_secret_machine_and_transient_state() {
         let s = Settings {
             license_key: Some("secret".into()),
+            audio_output: Some("Studio DAC".into()),
             hud_position: Some((10, 20)),
             desk_lyrics_position: Some((30, 40)),
             sleep_timer_ends_ms: Some(123),
@@ -2840,6 +2847,7 @@ mod tests {
         };
         let value = portable_settings_value(&s).unwrap();
         assert!(value.get("licenseKey").is_none());
+        assert!(value.get("audioOutput").is_none());
         assert!(value.get("hudPosition").is_none());
         assert!(value.get("deskLyricsPosition").is_none());
         assert!(value.get("sleepTimerEndsMs").is_none());
@@ -2862,6 +2870,7 @@ mod tests {
     fn settings_backup_envelope_roundtrips_and_strips_machine_state() {
         let s = Settings {
             license_key: Some("secret".into()),
+            audio_output: Some("Studio DAC".into()),
             hud_position: Some((10, 20)),
             desk_lyrics_position: Some((30, 40)),
             sleep_timer_ends_ms: Some(123),
@@ -2872,6 +2881,7 @@ mod tests {
         assert_eq!(value["kind"], SETTINGS_BACKUP_KIND);
         assert_eq!(value["backupVersion"], SETTINGS_BACKUP_VERSION);
         assert!(value["settings"].get("licenseKey").is_none());
+        assert!(value["settings"].get("audioOutput").is_none());
         assert!(value["settings"].get("hudPosition").is_none());
         let parsed = parse_settings_backup(&serde_json::to_string(&value).unwrap()).unwrap();
         assert_eq!(parsed.language, "es");
@@ -2899,6 +2909,7 @@ mod tests {
     fn importing_backup_preserves_machine_and_license_state() {
         let current = Settings {
             license_key: Some("current-license".into()),
+            audio_output: Some("Studio DAC".into()),
             hud_position: Some((10, 20)),
             desk_lyrics_position: Some((30, 40)),
             sleep_timer_ends_ms: Some(123),
@@ -2907,6 +2918,7 @@ mod tests {
         let mut incoming = Settings::default();
         preserve_machine_settings(&mut incoming, &current);
         assert_eq!(incoming.license_key.as_deref(), Some("current-license"));
+        assert_eq!(incoming.audio_output.as_deref(), Some("Studio DAC"));
         assert_eq!(incoming.hud_position, Some((10, 20)));
         assert_eq!(incoming.desk_lyrics_position, Some((30, 40)));
         assert_eq!(incoming.sleep_timer_ends_ms, Some(123));
