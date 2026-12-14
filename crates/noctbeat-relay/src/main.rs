@@ -6,7 +6,8 @@
 //! TLS-terminating edge in production. Render deployments use Cloudflare's
 //! client-IP header automatically; other reverse-proxy deployments must set
 //! `NOCTBEAT_RELAY_TRUST_PROXY=true` only when the edge overwrites
-//! `X-Forwarded-For`.
+//! `X-Forwarded-For`. Live connections are capped and slow header/body reads
+//! have absolute deadlines so incomplete clients cannot exhaust threads.
 
 fn main() {
     let port: u16 = std::env::var("PORT")
