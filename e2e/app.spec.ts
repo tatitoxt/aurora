@@ -62,6 +62,7 @@ test("premium activation explains an empty license key", async ({ page }) => {
   await expect(page.getByRole("alert")).toContainText("Enter license key");
   await page.getByPlaceholder("License key").fill("bad-key");
   await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.locator('[data-setgrp="license"]')).toContainText("Deactivate this computer");
 });
 
 test("settings uses the neutral responsive shell instead of the muddy artwork wash", async ({ browser }) => {

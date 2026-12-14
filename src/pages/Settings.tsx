@@ -587,6 +587,7 @@ export default function Settings() {
         <div className="setgroup">
         <div className="field">
           <span className="license-note">{t("prem.copy")}</span>
+          <span className="license-note">{t("prem.recovery")}</span>
           {license.state === "valid" && (
             <span className="license-ok">
               {t("set.licensed")}{license.customer_email ? ` ${license.customer_email}` : ""}

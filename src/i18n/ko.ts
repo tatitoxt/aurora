@@ -145,6 +145,7 @@ const ko: Record<keyof typeof en, string> = {
   "set.licensedOffline": "\ub77c\uc774\uc13c\uc2a4 \uc801\uc6a9\ub428(\uc624\ud504\ub77c\uc778 \uc720\uc608)",
   "prem.title": "Noctbeat Premium",
   "prem.copy": "전체 화면 뮤직비디오, 동기화된 카라오케 가사, 데스크톱 가사 및 플로팅 HUD.",
+  "prem.recovery": "라이선스 키를 안전한 곳에 보관하세요. Premium을 다른 컴퓨터로 옮기기 전에 이 컴퓨터를 비활성화하세요.",
   "prem.upgrade": "업그레이드",
   "prem.salesUnavailable": "판매가 아직 시작되지 않았습니다",
   "prem.enterKey": "라이선스 키 입력",

@@ -68,6 +68,34 @@ struct StoredLicense {
     instance_id: Option<String>,
 }
 
+fn sanitize_device_name(raw: &str) -> String {
+    let mut out = String::new();
+    let mut last_dash = false;
+    for c in raw.trim().chars().take(48) {
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
+            last_dash = false;
+        } else if matches!(c, ' ' | '-' | '_' | '.') && !last_dash && !out.is_empty() {
+            out.push('-');
+            last_dash = true;
+        }
+    }
+    while out.ends_with('-') {
+        out.pop();
+    }
+    if out.is_empty() {
+        "desktop".into()
+    } else {
+        out
+    }
+}
+
+/// Human-readable activation label shown in the vendor dashboard. Keeping it
+/// stable per device makes license recovery and deactivation understandable.
+fn device_instance_name() -> String {
+    format!("noctbeat-{}", sanitize_device_name(&whoami::devicename()))
+}
+
 impl<'a> LicenseClient<'a> {
     fn expected_product_id(&self) -> u64 {
         self.license_product_id
@@ -79,7 +107,7 @@ impl<'a> LicenseClient<'a> {
             http,
             license_product_id: crate::branding::branding().license_product_id,
             state_path: state_path.into(),
-            instance_name: "noctbeat-desktop".into(),
+            instance_name: device_instance_name(),
             now_ms: crate::lyrics::unix_ms,
         }
     }
@@ -424,6 +452,17 @@ mod tests {
         "meta":{"product_id":123}}"#;
 
     #[test]
+    fn device_labels_are_readable_and_stable() {
+        assert_eq!(
+            sanitize_device_name("Faustos MacBook Air.local"),
+            "faustos-macbook-air-local"
+        );
+        assert_eq!(sanitize_device_name("DESKTOP_01"), "desktop-01");
+        assert_eq!(sanitize_device_name(""), "desktop");
+        assert!(device_instance_name().starts_with("noctbeat-"));
+    }
+
+    #[test]
     fn activate_valid_persists() {
         let http = MockHttp(Ok(ACT.into()));
         let dir = tmp("a");
@@ -452,7 +491,7 @@ mod tests {
         assert_eq!(posts.len(), 1);
         assert!(posts[0].0.ends_with("/v1/licenses/activate"));
         assert!(posts[0].1.contains("license_key=K%20E%20Y"));
-        assert!(posts[0].1.contains("instance_name=noctbeat-desktop"));
+        assert!(posts[0].1.contains("instance_name=noctbeat-"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
