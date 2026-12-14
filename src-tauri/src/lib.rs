@@ -27,6 +27,9 @@ pub(crate) struct AppState {
     pub(crate) source: Mutex<Box<dyn NowPlayingSource>>,
     /// In-app player for local files; wins over `source` while active.
     pub(crate) player: Mutex<LocalPlayer>,
+    /// Serializes playlist read-modify-write commands now that they run on
+    /// parallel blocking workers instead of the main thread.
+    pub(crate) playlist_ops: Mutex<()>,
     /// Arc-shared with the player's path resolver so settings edits reach it.
     pub(crate) settings: std::sync::Arc<Mutex<Settings>>,
     /// Exact pre-edit playlist bytes for the undo toast. Kept only in
@@ -2662,6 +2665,7 @@ pub fn run() {
         .manage(AppState {
             source: Mutex::new(source),
             player: Mutex::new(local_player),
+            playlist_ops: Mutex::new(()),
             settings: settings_arc,
             playlist_backups: Mutex::new(std::collections::HashMap::new()),
             settings_path: settings_path.clone(),

@@ -123,6 +123,7 @@ pub(crate) async fn export_playlist(
     name: String,
 ) -> Result<ExportResult, String> {
     state_blocking(&app, move |state| {
+        let _ops = state.playlist_ops.lock().map_err(|e| e.to_string())?;
         let dir = resolve_music_dir(state, None)?;
         let file = unique_playlist_path(&dir, &name);
         let player = state.player.lock().map_err(|e| e.to_string())?;
@@ -205,6 +206,7 @@ pub(crate) async fn create_playlist(
     name: String,
 ) -> Result<PlaylistFile, String> {
     state_blocking(&app, move |state| {
+        let _ops = state.playlist_ops.lock().map_err(|e| e.to_string())?;
         let dir = resolve_music_dir(state, None)?;
         let file = unique_playlist_path(&dir, &name);
         std::fs::write(&file, "#EXTM3U\n").map_err(|e| format!("write {}: {e}", file.display()))?;
@@ -251,6 +253,7 @@ pub(crate) fn playlist_path_checked(
 #[tauri::command]
 pub(crate) async fn delete_playlist(app: tauri::AppHandle, path: String) -> Result<(), String> {
     state_blocking(&app, move |state| {
+        let _ops = state.playlist_ops.lock().map_err(|e| e.to_string())?;
         let file = playlist_path_checked(state, &path)?;
         std::fs::remove_file(&file).map_err(|e| e.to_string())
     })
@@ -263,6 +266,7 @@ pub(crate) async fn delete_playlist(app: tauri::AppHandle, path: String) -> Resu
 #[tauri::command]
 pub(crate) async fn playlist_backup(app: tauri::AppHandle, path: String) -> Result<(), String> {
     state_blocking(&app, move |state| {
+        let _ops = state.playlist_ops.lock().map_err(|e| e.to_string())?;
         let file = playlist_path_checked(state, &path)?;
         let bytes = std::fs::read(&file).map_err(|e| e.to_string())?;
         state
@@ -316,6 +320,7 @@ pub(crate) async fn playlist_restore_backup(
     require_missing: Option<bool>,
 ) -> Result<(), String> {
     state_blocking(&app, move |state| {
+        let _ops = state.playlist_ops.lock().map_err(|e| e.to_string())?;
         let found = {
             let backups = state.playlist_backups.lock().map_err(|e| e.to_string())?;
             let wanted_name = std::path::Path::new(&path)
@@ -377,6 +382,7 @@ pub(crate) async fn rename_playlist(
     name: String,
 ) -> Result<PlaylistFile, String> {
     state_blocking(&app, move |state| {
+        let _ops = state.playlist_ops.lock().map_err(|e| e.to_string())?;
         let file = playlist_path_checked(state, &path)?;
         let name = name.trim();
         // `:` is banned on Windows only — `C:Name` parses drive-relative and
@@ -554,6 +560,7 @@ pub(crate) async fn playlist_remove_track(
     index: u32,
 ) -> Result<(), String> {
     state_blocking(&app, move |state| {
+        let _ops = state.playlist_ops.lock().map_err(|e| e.to_string())?;
         let file = playlist_path_checked(state, &path)?;
         m3u_editable(&file)?;
         let content = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
@@ -578,6 +585,7 @@ pub(crate) async fn playlist_move_track(
     to: u32,
 ) -> Result<(), String> {
     state_blocking(&app, move |state| {
+        let _ops = state.playlist_ops.lock().map_err(|e| e.to_string())?;
         let file = playlist_path_checked(state, &path)?;
         m3u_editable(&file)?;
         let content = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
@@ -606,6 +614,7 @@ pub(crate) async fn playlist_add_tracks(
     paths: Vec<String>,
 ) -> Result<u32, String> {
     state_blocking(&app, move |state| {
+        let _ops = state.playlist_ops.lock().map_err(|e| e.to_string())?;
         let file = playlist_path_checked(state, &path)?;
         m3u_editable(&file)?;
         let content = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
