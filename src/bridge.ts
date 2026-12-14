@@ -78,6 +78,8 @@ export interface Settings {
   /** Desktop notification when the track changes. */
   notifyTrackChange: boolean;
   discordRpc: boolean;
+  /** Display name friends see when this machine hosts a Listen session. */
+  listenName: string | null;
 }
 
 /** EQ band center frequencies, Hz — mirrors noctbeat_core::eq::EQ_FREQS. */
@@ -243,6 +245,7 @@ export const DEFAULT_SETTINGS: Settings = {
   resumeOnLaunch: true,
   notifyTrackChange: true,
   discordRpc: true,
+  listenName: null,
 };
 
 const isTauri = () =>
@@ -1068,7 +1071,7 @@ export const bridge = {
         : "http://192.168.1.42:17894/abcdef0123456789",
       hostKey: web ? "K7M4Q2XA" : "abcdef0123456789",
       hostTransport: web ? "web" : "lan",
-      hostName: name || "Fausto",
+      hostName: name || "Noctbeat host",
       following: null,
       connection: "connected",
     };

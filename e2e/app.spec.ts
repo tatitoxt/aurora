@@ -42,9 +42,11 @@ test("services setup offers browser-specific Bridge packages", async ({ page }) 
 test("listen-along web sessions expose a typeable code and accept typed codes", async ({ page }) => {
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: APP });
   await page.goto(`${APP}/#/settings`);
+  await page.getByLabel("Display name").fill("Fausto P");
   await page.getByRole("button", { name: "Host on web" }).click();
   await expect(page.locator(".listen__codebox")).toContainText("K7M4-Q2XA");
   await expect(page.locator('[data-setgrp="listen"]')).toContainText("Connected");
+  await expect(page.locator('[data-setgrp="listen"]')).toContainText("Fausto P");
   await expect(page.getByRole("button", { name: "Copy code" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Copy link" })).toBeVisible();
   await page.getByRole("button", { name: "Copy code" }).click();

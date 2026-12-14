@@ -90,6 +90,8 @@ const en = {
   "set.listenStateConnected": "Connected",
   "set.listenStateReconnecting": "Reconnecting",
   "set.listenStateLost": "Connection lost",
+  "set.listenName": "Display name",
+  "set.listenNamePh": "Shown to friends when you host",
   "set.minutes90": "90 min",
   "set.licensed": "Licensed",
   "set.licensedOffline": "Licensed (offline grace)",
