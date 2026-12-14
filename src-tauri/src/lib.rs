@@ -1045,7 +1045,7 @@ fn same_path(a: &Path, b: &Path) -> bool {
             .canonicalize()
             .ok()
             .zip(b.canonicalize().ok())
-            .map_or(false, |(x, y)| x == y))
+            .is_some_and(|(x, y)| x == y))
 }
 
 /// Write a portable settings backup chosen by the user.
