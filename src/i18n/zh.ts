@@ -123,6 +123,7 @@ const zh: Record<keyof typeof en, string> = {
   "set.diagnostics": "诊断",
   "set.diagnosticsNote": "复制经过隐私脱敏的支持快照；不包含许可证密钥、电子邮件、文件路径或会话代码。",
   "set.copyDiagnostics": "复制诊断",
+  "set.diagnosticsReady": "诊断已准备好 — 请再次点击“复制诊断”",
   "set.saveCurrent": "\u4fdd\u5b58\u5f53\u524d",
   "set.pausesAt": "\u64ad\u653e\u5c06\u4e8e\u6682\u505c",
   "set.sources": "当前来源",

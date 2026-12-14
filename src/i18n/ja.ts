@@ -123,6 +123,7 @@ const ja: Record<keyof typeof en, string> = {
   "set.diagnostics": "診断",
   "set.diagnosticsNote": "ライセンスキー、メール、ファイルパス、セッションコードを含まないプライバシー配慮済みのサポート情報をコピーします。",
   "set.copyDiagnostics": "診断をコピー",
+  "set.diagnosticsReady": "診断の準備ができました — 「診断をコピー」をもう一度クリックしてください",
   "set.saveCurrent": "\u73fe\u5728\u306e\u8a2d\u5b9a\u3092\u4fdd\u5b58",
   "set.pausesAt": "\u306b\u518d\u751f\u3092\u4e00\u6642\u505c\u6b62",
   "set.sources": "再生ソース",

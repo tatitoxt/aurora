@@ -62,6 +62,7 @@ const en = {
   "set.diagnostics": "Diagnostics",
   "set.diagnosticsNote": "Copies a privacy-redacted support snapshot. No license keys, emails, file paths or session codes.",
   "set.copyDiagnostics": "Copy diagnostics",
+  "set.diagnosticsReady": "Diagnostics ready — click Copy diagnostics again",
   "set.saveCurrent": "Save current",
   "set.pausesAt": "Pauses playback at",
   "set.sources": "Now playing source",

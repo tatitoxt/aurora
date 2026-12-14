@@ -148,8 +148,16 @@ export default function Settings() {
   };
 
   const [diagNote, setDiagNote] = useState("");
+  const [diagJson, setDiagJson] = useState<string | null>(null);
   const copyDiagnostics = () => {
     setDiagNote("");
+    if (diagJson) {
+      void copyText(diagJson).then((ok) => {
+        if (ok) setDiagJson(null);
+        setDiagNote(t(ok ? "share.copied" : "share.copyUnavailable"));
+      });
+      return;
+    }
     void Promise.all([
       bridge.getSettings(),
       bridge.getLicenseState(),
@@ -157,7 +165,7 @@ export default function Settings() {
       bridge.getQueue().catch(() => ({ items: [], currentIndex: null })),
       bridge.getNowPlaying().catch(() => null),
     ])
-      .then(async ([st, lic, ext, queue, playing]) => {
+      .then(([st, lic, ext, queue, playing]) => {
         const {
           licenseKey: _licenseKey,
           hudPosition: _hudPosition,
@@ -206,8 +214,8 @@ export default function Settings() {
             lastError: redactSessionSecrets(lst?.lastError ?? null),
           },
         };
-        const ok = await copyText(JSON.stringify(diagnostics, null, 2));
-        setDiagNote(t(ok ? "share.copied" : "share.copyUnavailable"));
+        setDiagJson(JSON.stringify(diagnostics, null, 2));
+        setDiagNote(t("set.diagnosticsReady"));
       })
       .catch(() => setDiagNote(t("share.copyUnavailable")));
   };

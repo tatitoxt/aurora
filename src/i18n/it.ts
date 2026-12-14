@@ -123,6 +123,7 @@ const it: Record<keyof typeof en, string> = {
   "set.diagnostics": "Diagnostica",
   "set.diagnosticsNote": "Copia un riepilogo di supporto senza dati privati: niente licenze, email, percorsi o codici sessione.",
   "set.copyDiagnostics": "Copia diagnostica",
+  "set.diagnosticsReady": "Diagnostica pronta — clicca di nuovo Copia diagnostica",
   "set.saveCurrent": "Salva attuale",
   "set.pausesAt": "Mette in pausa la riproduzione alle",
   "set.sources": "Sorgente attuale",

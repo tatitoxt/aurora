@@ -123,6 +123,7 @@ const ko: Record<keyof typeof en, string> = {
   "set.diagnostics": "진단",
   "set.diagnosticsNote": "라이선스 키, 이메일, 파일 경로, 세션 코드가 없는 프라이버시 보호 지원 스냅샷을 복사합니다.",
   "set.copyDiagnostics": "진단 복사",
+  "set.diagnosticsReady": "진단 준비 완료 — 진단 복사를 다시 클릭하세요",
   "set.saveCurrent": "\ud604\uc7ac \uc800\uc7a5",
   "set.pausesAt": "\uc5d0 \uc7ac\uc0dd\uc744 \uc77c\uc2dc \uc911\uc9c0",
   "set.sources": "현재 소스",

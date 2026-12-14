@@ -125,6 +125,7 @@ const es: Record<keyof typeof en, string> = {
   "set.diagnostics": "Diagnóstico",
   "set.diagnosticsNote": "Copia un resumen de soporte sin datos privados: sin licencias, emails, rutas ni códigos de sesión.",
   "set.copyDiagnostics": "Copiar diagnóstico",
+  "set.diagnosticsReady": "Diagnóstico listo — tocá Copiar diagnóstico otra vez",
   "set.saveCurrent": "Guardar actual",
   "set.pausesAt": "Pausa la reproducción a las",
   "set.sources": "Fuente actual",

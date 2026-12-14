@@ -123,6 +123,7 @@ const de: Record<keyof typeof en, string> = {
   "set.diagnostics": "Diagnose",
   "set.diagnosticsNote": "Kopiert eine datenschutzfreundliche Support-Zusammenfassung ohne Lizenzschlüssel, E-Mails, Dateipfade oder Sitzungscodes.",
   "set.copyDiagnostics": "Diagnose kopieren",
+  "set.diagnosticsReady": "Diagnose bereit — erneut auf Diagnose kopieren klicken",
   "set.saveCurrent": "Aktuelles speichern",
   "set.pausesAt": "Pausiert die Wiedergabe um",
   "set.sources": "Aktuelle Quelle",
