@@ -1225,20 +1225,64 @@ fn preserve_machine_settings(incoming: &mut Settings, current: &Settings) {
     incoming.sleep_timer_ends_ms = current.sleep_timer_ends_ms;
 }
 
-/// Restore a settings backup through the normal `update_settings` path so
+/// Whole settings objects can be rendered stale by one webview, while these
+/// fields are owned by dedicated commands or window-position flushers.
+/// Preserve them so an unrelated save cannot rewind a newer EQ/output/pin or
+/// forget where the user left a floating window.
+fn preserve_command_owned_settings(incoming: &mut Settings, current: &Settings) {
+    preserve_machine_settings(incoming, current);
+    incoming.hud_always_on_top = current.hud_always_on_top;
+    incoming.eq_preset = current.eq_preset.clone();
+    incoming.eq_bands = current.eq_bands.clone();
+    incoming.sound_fx = current.sound_fx.clone();
+}
+
+const COMMAND_OWNED_SETTINGS_KEYS: &[&str] = &[
+    "version",
+    "licenseKey",
+    "audioOutput",
+    "hudAlwaysOnTop",
+    "hudPosition",
+    "deskLyricsPosition",
+    "sleepTimerEndsMs",
+    "eqPreset",
+    "eqBands",
+    "soundFx",
+];
+
+/// Merge a partial webview settings patch into the current object. Unknown,
+/// malformed and command-owned keys are rejected instead of silently becoming
+/// no-ops or rewinding state owned by another command.
+fn merge_settings_patch(current: &Settings, patch: &serde_json::Value) -> Result<Settings, String> {
+    let patch_obj = patch
+        .as_object()
+        .ok_or_else(|| "settings patch must be an object".to_string())?;
+    let mut value = serde_json::to_value(current).map_err(|e| e.to_string())?;
+    let obj = value
+        .as_object_mut()
+        .ok_or_else(|| "settings must serialize to an object".to_string())?;
+    for (key, val) in patch_obj {
+        if COMMAND_OWNED_SETTINGS_KEYS.contains(&key.as_str()) {
+            return Err(format!("{key} is owned by its dedicated settings command"));
+        }
+        if !obj.contains_key(key) {
+            return Err(format!("unknown settings key: {key}"));
+        }
+        obj.insert(key.clone(), val.clone());
+    }
+    serde_json::from_value(value).map_err(|e| e.to_string())
+}
+
+/// Restore a settings backup through the normal settings-application path so
 /// windows, vibrancy, crossfade and listeners react exactly as they do for a
-/// manual settings save. Future-version files are rejected instead of being
-/// partially interpreted by an older app.
+/// manual settings save. Unlike a normal webview save, a backup intentionally
+/// restores command-owned preferences such as EQ/FX. Future-version files are
+/// rejected instead of being partially interpreted by an older app.
 #[tauri::command]
 fn import_settings(app: tauri::AppHandle, path: String) -> Result<(), String> {
     let raw = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
-    let mut incoming = parse_settings_backup(&raw)?;
-    {
-        let state = app.state::<AppState>();
-        let current = state.settings.lock().map_err(|e| e.to_string())?;
-        preserve_machine_settings(&mut incoming, &current);
-    }
-    update_settings(app, incoming)
+    let incoming = parse_settings_backup(&raw)?;
+    apply_settings(app, incoming, false)
 }
 
 /// Arm or clear the sleep timer. `minutes` sets an absolute deadline
@@ -1426,22 +1470,32 @@ fn sync_vibrancy(app: &tauri::AppHandle, transparent: bool) {
 #[cfg(not(target_os = "macos"))]
 fn sync_vibrancy(_app: &tauri::AppHandle, _transparent: bool) {}
 
-#[tauri::command]
-fn update_settings(app: tauri::AppHandle, settings: Settings) -> Result<(), String> {
+fn apply_settings_with<F>(
+    app: tauri::AppHandle,
+    preserve_command_owned: bool,
+    build: F,
+) -> Result<(), String>
+where
+    F: FnOnce(&Settings) -> Result<Settings, String>,
+{
     let state = app.state::<AppState>();
-    // The sleep timer is owned by `set_sleep_timer`: a settings snapshot
-    // rendered before the timer was armed would otherwise resurrect or
-    // erase the live deadline on every unrelated save.
-    let mut incoming = settings;
+    let incoming: Settings;
     let bg_changed;
     {
         let mut guard = state.settings.lock().map_err(|e| e.to_string())?;
-        incoming.sleep_timer_ends_ms = guard.sleep_timer_ends_ms;
-        bg_changed = guard.transparent_bg != incoming.transparent_bg;
-        incoming
-            .save(&state.settings_path)
-            .map_err(|e| e.to_string())?;
-        *guard = incoming.clone();
+        let mut next = build(&guard)?;
+        if preserve_command_owned {
+            preserve_command_owned_settings(&mut next, &guard);
+        } else {
+            // Portable backups intentionally restore user preferences like
+            // EQ/FX, but machine-local and transient state is preserved
+            // atomically here rather than copied through a stale snapshot.
+            preserve_machine_settings(&mut next, &guard);
+        }
+        bg_changed = guard.transparent_bg != next.transparent_bg;
+        next.save(&state.settings_path).map_err(|e| e.to_string())?;
+        *guard = next.clone();
+        incoming = next;
     }
     sync_hud_window(&app, &incoming);
     sync_desk_lyrics_window(&app, &incoming);
@@ -1461,6 +1515,22 @@ fn update_settings(app: tauri::AppHandle, settings: Settings) -> Result<(), Stri
     }
     let _ = app.emit("settings", incoming);
     Ok(())
+}
+
+fn apply_settings(
+    app: tauri::AppHandle,
+    settings: Settings,
+    preserve_command_owned: bool,
+) -> Result<(), String> {
+    apply_settings_with(app, preserve_command_owned, |_| Ok(settings))
+}
+
+/// Apply only the preference keys a webview intentionally changed. Merging
+/// happens under the settings mutex, so concurrent saves cannot resurrect
+/// stale values the way whole-object snapshots can.
+#[tauri::command]
+fn patch_settings(app: tauri::AppHandle, patch: serde_json::Value) -> Result<(), String> {
+    apply_settings_with(app, true, |current| merge_settings_patch(current, &patch))
 }
 
 #[tauri::command]
@@ -2903,7 +2973,7 @@ pub fn run() {
             get_lyrics,
             get_lyrics_index,
             get_settings,
-            update_settings,
+            patch_settings,
             get_license_state,
             activate_license,
             deactivate_license,
@@ -3308,6 +3378,79 @@ mod tests {
         assert_eq!(incoming.hud_position, Some((10, 20)));
         assert_eq!(incoming.desk_lyrics_position, Some((30, 40)));
         assert_eq!(incoming.sleep_timer_ends_ms, Some(123));
+    }
+
+    #[test]
+    fn normal_settings_update_preserves_command_owned_state() {
+        let current = Settings {
+            license_key: Some("current-license".into()),
+            audio_output: Some("Studio DAC".into()),
+            hud_always_on_top: false,
+            hud_position: Some((10, 20)),
+            desk_lyrics_position: Some((30, 40)),
+            sleep_timer_ends_ms: Some(123),
+            eq_preset: "custom".into(),
+            eq_bands: vec![1.0, -2.0, 3.0, -4.0, 5.0],
+            sound_fx: "reverb".into(),
+            ..Default::default()
+        };
+        let mut incoming = Settings {
+            license_key: None,
+            audio_output: None,
+            hud_always_on_top: true,
+            hud_position: None,
+            desk_lyrics_position: None,
+            sleep_timer_ends_ms: None,
+            eq_preset: "flat".into(),
+            eq_bands: vec![0.0; 5],
+            sound_fx: "off".into(),
+            language: "es".into(),
+            ..Default::default()
+        };
+        preserve_command_owned_settings(&mut incoming, &current);
+        assert_eq!(incoming.license_key.as_deref(), Some("current-license"));
+        assert_eq!(incoming.audio_output.as_deref(), Some("Studio DAC"));
+        assert!(!incoming.hud_always_on_top);
+        assert_eq!(incoming.hud_position, Some((10, 20)));
+        assert_eq!(incoming.desk_lyrics_position, Some((30, 40)));
+        assert_eq!(incoming.sleep_timer_ends_ms, Some(123));
+        assert_eq!(incoming.eq_preset, "custom");
+        assert_eq!(incoming.eq_bands, vec![1.0, -2.0, 3.0, -4.0, 5.0]);
+        assert_eq!(incoming.sound_fx, "reverb");
+        assert_eq!(incoming.language, "es");
+    }
+
+    #[test]
+    fn settings_patch_merges_only_requested_preferences() {
+        let current = Settings {
+            language: "en".into(),
+            crossfade_ms: 3_000,
+            eq_preset: "custom".into(),
+            eq_bands: vec![1.0, -2.0, 3.0, -4.0, 5.0],
+            sound_fx: "reverb".into(),
+            audio_output: Some("Studio DAC".into()),
+            ..Default::default()
+        };
+        let merged = merge_settings_patch(
+            &current,
+            &serde_json::json!({"language": "es", "crossfadeMs": 8_000}),
+        )
+        .unwrap();
+        assert_eq!(merged.language, "es");
+        assert_eq!(merged.crossfade_ms, 8_000);
+        assert_eq!(merged.eq_preset, "custom");
+        assert_eq!(merged.eq_bands, vec![1.0, -2.0, 3.0, -4.0, 5.0]);
+        assert_eq!(merged.sound_fx, "reverb");
+        assert_eq!(merged.audio_output.as_deref(), Some("Studio DAC"));
+    }
+
+    #[test]
+    fn settings_patch_rejects_unknown_malformed_and_command_owned_keys() {
+        let current = Settings::default();
+        assert!(merge_settings_patch(&current, &serde_json::json!({"notASetting": true})).is_err());
+        assert!(merge_settings_patch(&current, &serde_json::json!({"language": 3})).is_err());
+        assert!(merge_settings_patch(&current, &serde_json::json!({"audioOutput": null})).is_err());
+        assert!(merge_settings_patch(&current, &serde_json::json!(null)).is_err());
     }
 
     #[test]

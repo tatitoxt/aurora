@@ -1,6 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { bridge, subscribe, type QueueState, type Settings } from "./bridge";
+import {
+  bridge,
+  subscribe,
+  type QueueState,
+  type Settings,
+  type SettingsPatch,
+} from "./bridge";
 import { openShare } from "./ShareCard";
 import { THEMES } from "./themes";
 import { useT } from "./i18n";
@@ -103,9 +109,9 @@ export default function Palette() {
     inputRef.current?.focus();
   }, [open]);
 
-  const patch = (p: Partial<Settings>) => {
+  const patch = (p: SettingsPatch) => {
     if (!settings) return;
-    void bridge.updateSettings({ ...settings, ...p });
+    void bridge.patchSettings(p);
   };
 
   const close = () => setOpen(false);

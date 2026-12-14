@@ -82,6 +82,24 @@ export interface Settings {
   listenName: string | null;
 }
 
+/** Preferences a webview may patch directly. Command-owned machine/audio/window
+ * state is intentionally excluded so partial saves cannot rewind it. */
+export type SettingsPatch = Partial<
+  Omit<
+    Settings,
+    | "version"
+    | "licenseKey"
+    | "audioOutput"
+    | "hudAlwaysOnTop"
+    | "hudPosition"
+    | "deskLyricsPosition"
+    | "sleepTimerEndsMs"
+    | "eqPreset"
+    | "eqBands"
+    | "soundFx"
+  >
+>;
+
 /** EQ band center frequencies, Hz — mirrors noctbeat_core::eq::EQ_FREQS. */
 export const EQ_FREQS = [60, 250, 1000, 4000, 12000];
 /** Named EQ presets as dB arrays matching EQ_FREQS. */
@@ -392,6 +410,44 @@ export function onPreviewVolume(cb: (v: number) => void): () => void {
   };
 }
 let settingsStore: Settings = { ...DEFAULT_SETTINGS };
+/* Tauri may run concurrent invocations out of order. Patches from one
+ * webview are serialized, and input received while a write is in flight is
+ * coalesced into the next write with latest-value-wins semantics. Rapid
+ * sliders therefore stay ordered without turning every pixel into a disk
+ * write; disjoint command-owned fields use their own commands. */
+let pendingSettingsPatch: SettingsPatch | null = null;
+let settingsPatchWaiters: {
+  resolve: (value: null) => void;
+  reject: (reason?: unknown) => void;
+}[] = [];
+let settingsPatchFlushing = false;
+
+async function flushSettingsPatches() {
+  while (pendingSettingsPatch) {
+    const batch = pendingSettingsPatch;
+    const waiters = settingsPatchWaiters;
+    pendingSettingsPatch = null;
+    settingsPatchWaiters = [];
+    try {
+      await invokeCmd<null>("patch_settings", { patch: batch });
+      waiters.forEach((w) => w.resolve(null));
+    } catch (error) {
+      waiters.forEach((w) => w.reject(error));
+    }
+  }
+  settingsPatchFlushing = false;
+}
+
+function queueSettingsPatch(patch: SettingsPatch): Promise<null> {
+  return new Promise((resolve, reject) => {
+    pendingSettingsPatch = { ...(pendingSettingsPatch ?? {}), ...patch };
+    settingsPatchWaiters.push({ resolve, reject });
+    if (!settingsPatchFlushing) {
+      settingsPatchFlushing = true;
+      void flushSettingsPatches();
+    }
+  });
+}
 
 /** OS drag & drop of files/folders onto the window (Tauri webview
  * event). Paths are real filesystem paths. */
@@ -589,9 +645,9 @@ export const bridge = {
     isTauri() ? invokeCmd<LrcLine[] | null>("get_lyrics") : Promise.resolve<LrcLine[] | null>(DEMO_LRC),
   getSettings: () =>
     isTauri() ? invokeCmd<Settings>("get_settings") : Promise.resolve({ ...settingsStore }),
-  updateSettings: (settings: Settings) => {
-    if (isTauri()) return invokeCmd<null>("update_settings", { settings });
-    settingsStore = { ...settings };
+  patchSettings: (patch: SettingsPatch) => {
+    if (isTauri()) return queueSettingsPatch(patch);
+    settingsStore = { ...settingsStore, ...patch };
     emitMock("settings", settingsStore);
     return Promise.resolve(null);
   },

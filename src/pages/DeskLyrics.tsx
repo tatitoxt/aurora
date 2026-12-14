@@ -14,10 +14,7 @@ import { usePremiumStatus } from "../premium";
 export default function DeskLyrics() {
   const t = useT();
   const premium = usePremiumStatus();
-  const close = () =>
-    void bridge
-      .getSettings()
-      .then((s) => bridge.updateSettings({ ...s, deskLyricsEnabled: false }));
+  const close = () => void bridge.patchSettings({ deskLyricsEnabled: false });
   if (premium === "loading") return null;
   if (premium === "free") {
     return (
@@ -62,10 +59,7 @@ function DeskLyricsSurface() {
     void bridge.deskLyricsStartDrag();
   };
 
-  const close = () =>
-    void bridge
-      .getSettings()
-      .then((s) => bridge.updateSettings({ ...s, deskLyricsEnabled: false }));
+  const close = () => void bridge.patchSettings({ deskLyricsEnabled: false });
 
   return (
     <div className="dlyrics" onMouseDown={onMouseDown}>
