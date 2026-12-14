@@ -329,12 +329,17 @@ impl<'a> LicenseClient<'a> {
             .state_path
             .with_file_name(format!(".{file_name}.tmp-{}-{seq}", std::process::id()));
         let write = (|| {
-            std::fs::write(&tmp, serde_json::to_string(st)?)?;
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create_new(true);
             #[cfg(unix)]
             {
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
             }
+            let mut file = options.open(&tmp)?;
+            use std::io::Write as _;
+            file.write_all(serde_json::to_string(st)?.as_bytes())?;
+            file.sync_all()?;
             std::fs::rename(&tmp, &self.state_path)
         })();
         if write.is_err() {
