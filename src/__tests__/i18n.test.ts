@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LOCALES } from "../i18n";
+import { LOCALES, t } from "../i18n";
 import en from "../i18n/en";
 
 describe("locale dictionaries", () => {
@@ -16,5 +16,11 @@ describe("locale dictionaries", () => {
       expect(dict["pal.playPause"], lang).toBeTruthy();
       expect(dict["pal.empty"], lang).toBeTruthy();
     }
+  });
+
+  it("inserts interpolation values literally", () => {
+    expect(t("en", "pal.playTrack", { title: "Dance (A$$)" })).toBe(
+      "Play “Dance (A$$)”",
+    );
   });
 });
