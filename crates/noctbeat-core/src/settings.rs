@@ -124,6 +124,10 @@ pub struct Settings {
     /// when branding.json carries a real `discordClientId`.
     #[serde(default = "default_true")]
     pub discord_rpc: bool,
+    /// Display name shared with friends when hosting a Listen session.
+    /// None uses a neutral product default rather than leaking the OS user.
+    #[serde(default)]
+    pub listen_name: Option<String>,
 }
 
 fn default_sound_fx() -> String {
@@ -186,6 +190,7 @@ impl Default for Settings {
             resume_on_launch: true,
             notify_track_change: true,
             discord_rpc: true,
+            listen_name: None,
         }
     }
 }

@@ -76,6 +76,12 @@ describe("browser mock bridge", () => {
     await bridge.listenLeave();
   });
 
+  it("uses the configured listen host display name", async () => {
+    const st = await bridge.listenHostStart("Fausto P", true);
+    expect(st.hostName).toBe("Fausto P");
+    await bridge.listenHostStop();
+  });
+
   it("uses privacy-enhanced YouTube embeds without deprecated parameters", async () => {
     const np = await bridge.getNowPlaying();
     const url = await bridge.resolveVideo(np.track!.artist, np.track!.title);

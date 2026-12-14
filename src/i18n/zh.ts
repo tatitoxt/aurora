@@ -167,6 +167,8 @@ const zh: Record<keyof typeof en, string> = {
   "set.listenStateConnected": "已连接",
   "set.listenStateReconnecting": "正在重新连接",
   "set.listenStateLost": "连接已断开",
+  "set.listenName": "显示名称",
+  "set.listenNamePh": "主持时向好友显示",
   "set.minutes90": "90\u5206\u949f",
   "set.licensed": "\u5df2\u6388\u6743",
   "set.licensedOffline": "\u5df2\u6388\u6743\uff08\u79bb\u7ebf\u5bbd\u9650\uff09",

@@ -167,6 +167,8 @@ const ja: Record<keyof typeof en, string> = {
   "set.listenStateConnected": "接続中",
   "set.listenStateReconnecting": "再接続中",
   "set.listenStateLost": "接続が失われました",
+  "set.listenName": "表示名",
+  "set.listenNamePh": "ホスト時に友達へ表示",
   "set.minutes90": "90\u5206",
   "set.licensed": "\u30e9\u30a4\u30bb\u30f3\u30b9\u6e08\u307f",
   "set.licensedOffline": "\u30e9\u30a4\u30bb\u30f3\u30b9\u6e08\u307f\uff08\u30aa\u30d5\u30e9\u30a4\u30f3\u7336\u4e88\uff09",

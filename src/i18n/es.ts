@@ -169,6 +169,8 @@ const es: Record<keyof typeof en, string> = {
   "set.listenStateConnected": "Conectado",
   "set.listenStateReconnecting": "Reconectando",
   "set.listenStateLost": "Conexión perdida",
+  "set.listenName": "Nombre visible",
+  "set.listenNamePh": "Se muestra a tus amigos cuando hosteás",
   "set.minutes90": "90 min",
   "set.licensed": "Con licencia",
   "set.licensedOffline": "Con licencia (gracia offline)",

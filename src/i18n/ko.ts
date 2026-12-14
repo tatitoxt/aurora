@@ -167,6 +167,8 @@ const ko: Record<keyof typeof en, string> = {
   "set.listenStateConnected": "연결됨",
   "set.listenStateReconnecting": "다시 연결 중",
   "set.listenStateLost": "연결 끊김",
+  "set.listenName": "표시 이름",
+  "set.listenNamePh": "호스트할 때 친구에게 표시",
   "set.minutes90": "90\ubd84",
   "set.licensed": "\ub77c\uc774\uc13c\uc2a4 \uc801\uc6a9\ub428",
   "set.licensedOffline": "\ub77c\uc774\uc13c\uc2a4 \uc801\uc6a9\ub428(\uc624\ud504\ub77c\uc778 \uc720\uc608)",

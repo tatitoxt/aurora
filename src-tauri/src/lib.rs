@@ -2035,6 +2035,36 @@ fn listen_status(state: State<AppState>) -> listen::ListenStatus {
     listen_status_of(&state)
 }
 
+/// Normalize the name followers see. It is intentionally capped in UTF-16
+/// units, matching the browser input's maxLength: broadcast JSON stays small
+/// and a pasted paragraph cannot break compact session UI.
+fn clean_listen_name(name: String) -> Option<String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut units = 0;
+    let mut end = 0;
+    for (idx, ch) in trimmed.char_indices() {
+        let len = ch.len_utf16();
+        if units + len > 32 {
+            break;
+        }
+        units += len;
+        end = idx + ch.len_utf8();
+    }
+    Some(trimmed[..end].to_string())
+}
+
+fn configured_listen_name(state: &State<AppState>) -> Option<String> {
+    state
+        .settings
+        .lock()
+        .ok()
+        .and_then(|s| s.listen_name.clone())
+        .and_then(clean_listen_name)
+}
+
 /// Start hosting: friends on the same network join the share address.
 /// Hosting and following are mutually exclusive — a host plays, it doesn't
 /// mirror someone else's.
@@ -2045,10 +2075,9 @@ fn listen_host_start(
     web: Option<bool>,
 ) -> Result<listen::ListenStatus, String> {
     let name = name
-        .map(|n| n.trim().to_string())
-        .filter(|n| !n.is_empty())
-        .or_else(|| std::env::var("USER").ok())
-        .unwrap_or_else(|| "Noctbeat".into());
+        .and_then(clean_listen_name)
+        .or_else(|| configured_listen_name(&state))
+        .unwrap_or_else(|| "Noctbeat host".into());
     let host = if web.unwrap_or(false) {
         let relay = std::env::var("NOCTBEAT_RELAY")
             .ok()
@@ -2837,6 +2866,25 @@ fn build_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
 mod tests {
     use super::*;
     #[test]
+    fn listen_names_are_trimmed_capped_and_optional() {
+        assert_eq!(
+            clean_listen_name("  Fausto P  ".into()).as_deref(),
+            Some("Fausto P")
+        );
+        assert_eq!(clean_listen_name("   ".into()), None);
+        assert_eq!(
+            clean_listen_name("a very long display name past the cap".into())
+                .unwrap()
+                .chars()
+                .count(),
+            32
+        );
+        let emoji = clean_listen_name("🎧".repeat(20)).unwrap();
+        assert_eq!(emoji.chars().count(), 16);
+        assert_eq!(emoji.encode_utf16().count(), 32);
+    }
+
+    #[test]
     fn catalog_video_matching_prefers_exact_titles() {
         assert_eq!(catalog_video_score("Get Lucky", "Get Lucky"), 3);
         assert!(catalog_video_score("Get Lucky (Radio Edit)", "Get Lucky") >= 2);
@@ -2893,6 +2941,7 @@ mod tests {
             desk_lyrics_position: Some((30, 40)),
             sleep_timer_ends_ms: Some(123),
             language: "es".into(),
+            listen_name: Some("Fausto P".into()),
             ..Default::default()
         };
         let value = settings_backup_value("0.1.0", &s).unwrap();
@@ -2904,6 +2953,7 @@ mod tests {
         let parsed = parse_settings_backup(&serde_json::to_string(&value).unwrap()).unwrap();
         assert_eq!(parsed.language, "es");
         assert_eq!(parsed.license_key, None);
+        assert_eq!(parsed.listen_name.as_deref(), Some("Fausto P"));
     }
 
     #[test]

@@ -42,9 +42,20 @@ test("services setup offers browser-specific Bridge packages", async ({ page }) 
 test("listen-along web sessions expose a typeable code and accept typed codes", async ({ page }) => {
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: APP });
   await page.goto(`${APP}/#/settings`);
+  const nameInput = page.getByLabel("Display name");
+  const fullName = "a".repeat(32);
+  await nameInput.fill(fullName);
+  await nameInput.evaluate((el) => (el as HTMLInputElement).setSelectionRange(5, 5));
+  await page.keyboard.type("Z");
+  await expect(nameInput).toHaveValue(fullName);
+  await nameInput.fill("🎧".repeat(32));
+  expect(await nameInput.evaluate((el) => Array.from((el as HTMLInputElement).value).length)).toBe(16);
+  expect(await nameInput.evaluate((el) => (el as HTMLInputElement).value.length)).toBe(32);
+  await nameInput.fill("Fausto P");
   await page.getByRole("button", { name: "Host on web" }).click();
   await expect(page.locator(".listen__codebox")).toContainText("K7M4-Q2XA");
   await expect(page.locator('[data-setgrp="listen"]')).toContainText("Connected");
+  await expect(page.locator('[data-setgrp="listen"]')).toContainText("Fausto P");
   await expect(page.getByRole("button", { name: "Copy code" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Copy link" })).toBeVisible();
   await page.getByRole("button", { name: "Copy code" }).click();

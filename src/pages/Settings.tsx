@@ -140,6 +140,7 @@ export default function Settings() {
     bridge.listenJoin(addr).then(setLst).catch((e) => setJoinErr(String(e?.message ?? e)));
   };
   const connectionKey = lst ? listenConnectionKey(lst.connection) : null;
+  const listenHostName = () => s.listenName?.trim() || undefined;
 
   const [backupNote, setBackupNote] = useState("");
   const exportBackup = () => {
@@ -185,6 +186,7 @@ export default function Settings() {
           hudPosition: _hudPosition,
           deskLyricsPosition: _deskLyricsPosition,
           sleepTimerEndsMs: _sleepTimerEndsMs,
+          listenName: _listenName,
           musicDir,
           ...portable
         } = st;
@@ -586,6 +588,7 @@ export default function Settings() {
             <>
               <span className="share__note">
                 <span className={listenDotClass(lst.connection)} /> {t("set.listenHosting")}
+                {lst.hostName ? ` · ${lst.hostName}` : ""}
                 {lst.peers > 0 ? ` · ${lst.peers} ${t("set.listenPeers")}` : ""}
                 {connectionKey ? ` · ${t(connectionKey)}` : ""}
               </span>
@@ -643,6 +646,17 @@ export default function Settings() {
             </>
           ) : (
             <>
+              <div className="field">
+                <span>{t("set.listenName")}</span>
+                <input
+                  type="text"
+                  aria-label={t("set.listenName")}
+                  maxLength={32}
+                  placeholder={t("set.listenNamePh")}
+                  value={s.listenName ?? ""}
+                  onChange={(e) => patch({ listenName: e.target.value || null })}
+                />
+              </div>
               <div className="listen__row">
                 <input
                   type="text"
@@ -655,10 +669,10 @@ export default function Settings() {
                   <button disabled={!joinAddr.trim()} onClick={joinSession}>
                     {t("set.listenJoin")}
                   </button>
-                  <button onClick={() => bridge.listenHostStart().then(setLst).catch((e) => setJoinErr(String(e?.message ?? e)))}>
+                  <button onClick={() => bridge.listenHostStart(listenHostName()).then(setLst).catch((e) => setJoinErr(String(e?.message ?? e)))}>
                     {t("set.listenHost")}
                   </button>
-                  <button onClick={() => bridge.listenHostStart(undefined, true).then(setLst).catch((e) => setJoinErr(String(e?.message ?? e)))}>
+                  <button onClick={() => bridge.listenHostStart(listenHostName(), true).then(setLst).catch((e) => setJoinErr(String(e?.message ?? e)))}>
                     {t("set.listenHostWeb")}
                   </button>
                 </div>
