@@ -33,7 +33,7 @@ const dicts: Record<string, Record<string, string>> = LOCALES;
  * `{name}` placeholders are filled from `vars`. */
 export function t(lang: string | null | undefined, key: MsgKey, vars?: Record<string, string | number>): string {
   let s = dicts[lang ?? "en"]?.[key] ?? en[key];
-  if (vars) for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, String(v));
+  if (vars) for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, () => String(v));
   return s;
 }
 

@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { bridge, subscribe, type QueueState, type Settings } from "./bridge";
 import { openShare } from "./ShareCard";
 import { THEMES } from "./themes";
+import { useT } from "./i18n";
 
 interface Item {
   id: string;
@@ -11,21 +12,50 @@ interface Item {
   run: () => void;
 }
 
-/** Loose subsequence match; returns a score (higher is better) or -1. */
-function fuzzy(query: string, text: string): number {
-  const q = query.toLowerCase();
-  const t = text.toLowerCase();
+const SEARCH_LETTER_FOLDS: Record<string, string> = {
+  ß: "ss",
+  æ: "ae",
+  œ: "oe",
+  ø: "o",
+  đ: "d",
+  ł: "l",
+  þ: "th",
+  ð: "d",
+};
+
+/* Fold Latin accents without decomposing Hangul: Unicode NFD would split
+   Korean syllables into jamo and make 해 appear inside unrelated syllables
+   such as 했. Non-Latin writing systems stay byte-for-byte intact here. */
+const foldSearchText = (value: string) =>
+  Array.from(value.toLowerCase(), (ch) =>
+    /[\u00e0-\u024f\u1e00-\u1eff]/.test(ch)
+      ? ch.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+      : ch,
+  )
+    .join("")
+    .replace(/[ßæœøđłþð]/g, (ch) => SEARCH_LETTER_FOLDS[ch] ?? ch);
+
+function fuzzyRaw(query: string, text: string): number {
   let score = 0;
   let ti = 0;
   let streak = 0;
-  for (const ch of q) {
-    const at = t.indexOf(ch, ti);
+  for (const ch of query) {
+    const at = text.indexOf(ch, ti);
     if (at < 0) return -1;
     streak = at === ti ? streak + 1 : 0;
     score += 1 + streak * 2 - (at - ti) * 0.01;
     ti = at + 1;
   }
   return score;
+}
+
+/** Loose subsequence match; returns a score (higher is better) or -1.
+    Exact case-insensitive matches outrank accent-folded approximations so
+    typing an accented word cannot promote an unrelated accented label. */
+export function fuzzy(query: string, text: string): number {
+  const exact = fuzzyRaw(query.toLowerCase(), text.toLowerCase());
+  if (exact >= 0) return exact + 1_000;
+  return fuzzyRaw(foldSearchText(query), foldSearchText(text));
 }
 
 export const PALETTE_EVENT = "noctbeat:palette";
@@ -44,6 +74,7 @@ export default function Palette() {
   const listRef = useRef<HTMLDivElement>(null);
   const nav = useNavigate();
   const loc = useLocation();
+  const tr = useT();
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -81,48 +112,48 @@ export default function Palette() {
 
   const items = useMemo<Item[]>(() => {
     const acts: Item[] = [
-      { id: "play", label: "Play / Pause", hint: "media", run: () => void bridge.mediaControl("play-pause") },
-      { id: "next", label: "Next track", hint: "media", run: () => void bridge.mediaControl("next") },
-      { id: "prev", label: "Previous track", hint: "media", run: () => void bridge.mediaControl("previous") },
+      { id: "play", label: tr("pal.playPause"), hint: tr("pal.hint.media"), run: () => void bridge.mediaControl("play-pause") },
+      { id: "next", label: tr("pal.next"), hint: tr("pal.hint.media"), run: () => void bridge.mediaControl("next") },
+      { id: "prev", label: tr("pal.previous"), hint: tr("pal.hint.media"), run: () => void bridge.mediaControl("previous") },
       {
         id: "seek-fwd",
-        label: "Seek forward 10s",
-        hint: "local",
+        label: tr("pal.seekFwd"),
+        hint: tr("pal.hint.local"),
         run: () =>
           void bridge.getNowPlaying().then((np) => bridge.seek(np.positionMs + 10_000)),
       },
       {
         id: "seek-back",
-        label: "Seek back 10s",
-        hint: "local",
+        label: tr("pal.seekBack"),
+        hint: tr("pal.hint.local"),
         run: () =>
           void bridge
             .getNowPlaying()
             .then((np) => bridge.seek(Math.max(0, np.positionMs - 10_000))),
       },
-      { id: "player", label: "Back to player", hint: "nav", run: () => nav("/") },
+      { id: "player", label: tr("pal.player"), hint: tr("pal.hint.nav"), run: () => nav("/") },
       // Share lives on the player route — the only place the card is mounted.
       ...(loc.pathname === "/"
-        ? [{ id: "share", label: "Share now playing", hint: "card", run: () => openShare() }]
+        ? [{ id: "share", label: tr("pal.share"), hint: tr("pal.hint.card"), run: () => openShare() }]
         : []),
-      { id: "library", label: "Open library", hint: "nav", run: () => nav("/library") },
-      { id: "stats", label: "Open listening stats", hint: "nav", run: () => nav("/stats") },
-      { id: "wrapped", label: "Open monthly recap", hint: "nav", run: () => nav("/wrapped") },
-      { id: "viz", label: "Open visualizer", hint: "nav", run: () => nav("/visualizer") },
-      { id: "settings", label: "Open settings", hint: "nav", run: () => nav("/settings") },
-      { id: "sleep15", label: "Sleep timer 15 min", hint: "timer", run: () => void bridge.setSleepTimer(15) },
-      { id: "sleep30", label: "Sleep timer 30 min", hint: "timer", run: () => void bridge.setSleepTimer(30) },
-      { id: "sleep60", label: "Sleep timer 60 min", hint: "timer", run: () => void bridge.setSleepTimer(60) },
+      { id: "library", label: tr("pal.library"), hint: tr("pal.hint.nav"), run: () => nav("/library") },
+      { id: "stats", label: tr("pal.stats"), hint: tr("pal.hint.nav"), run: () => nav("/stats") },
+      { id: "wrapped", label: tr("pal.wrapped"), hint: tr("pal.hint.nav"), run: () => nav("/wrapped") },
+      { id: "viz", label: tr("pal.visualizer"), hint: tr("pal.hint.nav"), run: () => nav("/visualizer") },
+      { id: "settings", label: tr("pal.settings"), hint: tr("pal.hint.nav"), run: () => nav("/settings") },
+      { id: "sleep15", label: tr("pal.sleep15"), hint: tr("pal.hint.timer"), run: () => void bridge.setSleepTimer(15) },
+      { id: "sleep30", label: tr("pal.sleep30"), hint: tr("pal.hint.timer"), run: () => void bridge.setSleepTimer(30) },
+      { id: "sleep60", label: tr("pal.sleep60"), hint: tr("pal.hint.timer"), run: () => void bridge.setSleepTimer(60) },
       {
         id: "sleepoff",
-        label: "Sleep timer off",
-        hint: "timer",
+        label: tr("pal.sleepOff"),
+        hint: tr("pal.hint.timer"),
         run: () => void bridge.setSleepTimer(null),
       },
       {
         id: "fullscreen",
-        label: "Toggle fullscreen",
-        hint: "window",
+        label: tr("pal.fullscreen"),
+        hint: tr("pal.hint.window"),
         run: () =>
           void bridge.toggleFullscreen().then((on) => {
             nav(on ? "/fullscreen" : "/");
@@ -130,14 +161,14 @@ export default function Palette() {
       },
       {
         id: "rescan",
-        label: "Rescan music folder",
-        hint: "library",
+        label: tr("pal.rescan"),
+        hint: tr("pal.hint.library"),
         run: () => void bridge.scanLibrary(),
       },
       {
         id: "import",
-        label: "Import playlist…",
-        hint: "library",
+        label: tr("pal.import"),
+        hint: tr("pal.hint.library"),
         run: () =>
           void bridge
             .pickPlaylist()
@@ -145,38 +176,38 @@ export default function Palette() {
       },
       {
         id: "hud",
-        label: "Toggle floating HUD",
-        hint: "window",
+        label: tr("pal.hud"),
+        hint: tr("pal.hint.window"),
         run: () => patch({ hudEnabled: !settings?.hudEnabled }),
       },
       {
         id: "dlyrics",
-        label: "Toggle desktop lyrics",
-        hint: "window",
+        label: tr("pal.deskLyrics"),
+        hint: tr("pal.hint.window"),
         run: () => patch({ deskLyricsEnabled: !settings?.deskLyricsEnabled }),
       },
       {
         id: "lmode",
-        label: "Lyrics mode: lines / karaoke",
-        hint: "lyrics",
+        label: tr("pal.lyricsMode"),
+        hint: tr("pal.hint.lyrics"),
         run: () => patch({ lyricsMode: settings?.lyricsMode === "karaoke" ? "lines" : "karaoke" }),
       },
       {
         id: "video",
-        label: "Toggle karaoke video backdrop",
-        hint: "lyrics",
+        label: tr("pal.videoBackdrop"),
+        hint: tr("pal.hint.lyrics"),
         run: () => patch({ videoBackdrop: !settings?.videoBackdrop }),
       },
       ...THEMES.map((t) => ({
         id: `theme-${t.name}`,
-        label: `Theme: ${t.label}`,
-        hint: "theme",
+        label: tr("pal.theme", { name: t.label }),
+        hint: tr("pal.hint.theme"),
         run: () => patch({ theme: { ...settings!.theme, name: t.name } }),
       })),
     ];
     const tracks: Item[] = queue.items.map((it, i) => ({
       id: `q-${i}`,
-      label: `Play "${it.track.title}"`,
+      label: tr("pal.playTrack", { title: it.track.title }),
       hint: it.track.artist,
       run: () => void bridge.playQueueIndex(i),
     }));
@@ -190,7 +221,7 @@ export default function Palette() {
       .sort((a, b) => b.s - a.s)
       .map((x) => x.it)
       .slice(0, 40);
-  }, [query, queue, settings, nav, loc.pathname]);
+  }, [query, queue, settings, nav, loc.pathname, tr]);
 
   useEffect(() => {
     setSel(0);
@@ -212,6 +243,9 @@ export default function Palette() {
   };
 
   const onKey = (e: React.KeyboardEvent) => {
+    // IME candidate selection uses the same Enter/arrow/Escape keys. Those
+    // keydowns belong to the input method, never to palette navigation.
+    if (e.nativeEvent.isComposing) return;
     if (e.key === "Escape") close();
     else if (e.key === "ArrowDown") {
       e.preventDefault();
@@ -233,12 +267,12 @@ export default function Palette() {
         <input
           ref={inputRef}
           className="palette__input"
-          placeholder="Type a command or search tracks…"
+          placeholder={tr("pal.placeholder")}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
         <div className="palette__list" ref={listRef}>
-          {items.length === 0 && <div className="palette__empty">No matches</div>}
+          {items.length === 0 && <div className="palette__empty">{tr("pal.empty")}</div>}
           {items.map((it, i) => (
             <button
               key={it.id}

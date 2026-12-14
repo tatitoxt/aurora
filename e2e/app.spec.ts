@@ -56,6 +56,16 @@ test("listen-along web sessions expose a typeable code and accept typed codes", 
   await expect(page.locator('[data-setgrp="listen"]')).toContainText("noctbeat-relay.onrender.com/K7M4Q2XA");
 });
 
+test("command palette follows the selected language", async ({ page }) => {
+  await page.goto(`${APP}/#/settings`);
+  await page.locator('[data-setgrp="windows"] select').selectOption("es");
+  await expect(page.locator('[data-setgrp="windows"]')).toContainText("Idioma");
+  await page.keyboard.press("Control+K");
+  await expect(page.locator(".palette__input")).toHaveAttribute("placeholder", "Escribí un comando o buscá temas…");
+  await expect(page.locator(".palette")).toContainText("Reproducir / Pausar");
+  await expect(page.locator(".palette")).toContainText("Abrir ajustes");
+});
+
 test("premium activation explains an empty license key", async ({ page }) => {
   await page.goto(`${APP}/#/settings`);
   await page.getByRole("button", { name: "Activate" }).click();
