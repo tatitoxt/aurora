@@ -145,6 +145,7 @@ const zh: Record<keyof typeof en, string> = {
   "set.licensedOffline": "\u5df2\u6388\u6743\uff08\u79bb\u7ebf\u5bbd\u9650\uff09",
   "prem.title": "Noctbeat Premium",
   "prem.copy": "全屏音乐视频、同步卡拉 OK 歌词、桌面歌词和浮动 HUD。",
+  "prem.recovery": "请将许可证密钥保存在安全的位置。在将 Premium 移到新电脑之前，请先停用这台电脑。",
   "prem.upgrade": "升级",
   "prem.salesUnavailable": "销售尚未开放",
   "prem.enterKey": "输入许可证密钥",

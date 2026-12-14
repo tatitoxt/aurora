@@ -147,6 +147,7 @@ const es: Record<keyof typeof en, string> = {
   "set.licensedOffline": "Con licencia (gracia offline)",
   "prem.title": "Noctbeat Premium",
   "prem.copy": "Video musical a pantalla completa, letras karaoke sincronizadas, letras de escritorio y el HUD flotante.",
+  "prem.recovery": "Guardá tu clave de licencia en un lugar seguro. Desactivá esta computadora antes de pasar Premium a otra.",
   "prem.upgrade": "Mejorar",
   "prem.salesUnavailable": "Ventas aún no disponibles",
   "prem.enterKey": "Ingresar clave de licencia",

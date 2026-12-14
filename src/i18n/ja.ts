@@ -145,6 +145,7 @@ const ja: Record<keyof typeof en, string> = {
   "set.licensedOffline": "\u30e9\u30a4\u30bb\u30f3\u30b9\u6e08\u307f\uff08\u30aa\u30d5\u30e9\u30a4\u30f3\u7336\u4e88\uff09",
   "prem.title": "Noctbeat Premium",
   "prem.copy": "フルスクリーンのミュージックビデオ、同期カラオケ歌詞、デスクトップ歌詞、フローティングHUD。",
+  "prem.recovery": "ライセンスキーは安全な場所に保存してください。Premium を別のコンピューターへ移す前に、このコンピューターを解除してください。",
   "prem.upgrade": "アップグレード",
   "prem.salesUnavailable": "販売はまだ開始していません",
   "prem.enterKey": "ライセンスキーを入力",
