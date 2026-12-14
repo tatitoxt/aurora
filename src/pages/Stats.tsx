@@ -1,22 +1,17 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { bridge, type Stats } from "../bridge";
-import { useT } from "../i18n";
+import { useI18n } from "../i18n";
 import ArtBackdrop from "../ArtBackdrop";
+import { formatDuration } from "../lib";
 
-function fmtDur(ms: number): string {
-  const s = Math.round(ms / 1000);
-  if (s < 60) return `${s}s`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m} min`;
-  return `${Math.floor(m / 60)} h ${m % 60} min`;
-}
 
 /** Wrapped-style listening stats: totals, daily activity, top tracks and
  * artists from the persisted play history. */
 export default function Stats() {
-  const t = useT();
+  const { t, lang } = useI18n();
   const [stats, setStats] = useState<Stats | null>(null);
+  const fmtDur = (ms: number) => formatDuration(ms, lang);
 
   useEffect(() => {
     void bridge.getStats().then(setStats);
@@ -53,33 +48,33 @@ export default function Stats() {
 
         {stats.plays === 0 ? (
           <div className="field">
-            <span>No plays yet · a track counts after 30 s of listening</span>
+            <span>{t("stats.empty")}</span>
           </div>
         ) : (
           <>
             <div className="stat-cards">
               <div className="stat-card">
                 <em>{fmtDur(stats.totalMs)}</em>
-                <span>listened</span>
+                <span>{t("stats.listened")}</span>
               </div>
               <div className="stat-card">
                 <em>{stats.plays}</em>
-                <span>plays</span>
+                <span>{t("stats.playsLabel")}</span>
               </div>
               <div className="stat-card">
                 <em>{stats.topArtists[0]?.name ?? "-"}</em>
-                <span>top artist</span>
+                <span>{t("stats.topArtist")}</span>
               </div>
             </div>
 
             <div className="panel">
-              <span>Last 14 days</span>
+              <span>{t("stats.last14")}</span>
               <div className="days">
                 {stats.days.map((d) => (
                   <div
                     key={d.date}
                     className={`days__bar ${d.ms === maxMs ? "days__bar--max" : ""}`}
-                    title={`${d.date} · ${d.plays} plays · ${fmtDur(d.ms)}`}
+                    title={`${d.date} · ${d.plays}× · ${fmtDur(d.ms)}`}
                     style={{ height: `${Math.max(6, (d.ms / maxMs) * 100)}%` }}
                   />
                 ))}
@@ -124,7 +119,7 @@ export default function Stats() {
             </div>
 
             <button className="stats__clear" onClick={clear}>
-              Clear history
+              {t("stats.clear")}
             </button>
           </>
         )}

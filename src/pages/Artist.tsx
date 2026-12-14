@@ -1,14 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { artSrc, bridge, subscribe, type ArtistStats, type NowPlaying, type QueueItem } from "../bridge";
-import { formatTime } from "../lib";
+import { formatDuration, formatTime } from "../lib";
+import { useI18n } from "../i18n";
 import ArtBackdrop from "../ArtBackdrop";
 
-function fmtLong(ms: number): string {
-  const m = Math.floor(ms / 60000);
-  if (m < 60) return `${m} min`;
-  return `${Math.floor(m / 60)} hr ${m % 60} min`;
-}
 
 interface AlbumGroup {
   name: string;
@@ -17,7 +13,9 @@ interface AlbumGroup {
 }
 
 export default function Artist() {
+  const { t, lang } = useI18n();
   const { name = "" } = useParams();
+  const fmtLong = (ms: number) => formatDuration(ms, lang);
   // useParams already decodes — a second decodeURIComponent crashes on %.
   const artist = name;
   const [items, setItems] = useState<QueueItem[]>([]);
@@ -34,7 +32,9 @@ export default function Artist() {
       .libraryTracks()
       .then((all) => {
         const mine = all.filter(
-          (i) => i.track.artist.trim().toLowerCase() === artist.trim().toLowerCase(),
+          (i) =>
+            (i.track.artist || "Unknown Artist").trim().toLowerCase() ===
+            artist.trim().toLowerCase(),
         );
         setItems(mine);
         // Convert file artwork paths once, keyed by raw artworkUrl.
@@ -107,19 +107,19 @@ export default function Artist() {
         )}
         <div className="art__heroScrim" />
         <Link to="/library" className="art__back">
-          ← Library
+          ← {t("nav.library")}
         </Link>
         <div className="art__heroBody">
-          <span className="art__kicker">Artist</span>
+          <span className="art__kicker">{t("srch.artist")}</span>
           <h1 className="art__name">{artist}</h1>
           <span className="art__meta">
-            {items.length} {items.length === 1 ? "track" : "tracks"}
-            {totalPlays ? ` · ${totalPlays.plays} plays · ${fmtLong(totalPlays.totalMs)}` : ""}
+            {items.length} {items.length === 1 ? t("lib.track") : t("lib.tracks")}
+            {totalPlays ? ` · ${totalPlays.plays} ${totalPlays.plays === 1 ? t("brw.playsOne") : t("brw.plays")} · ${fmtLong(totalPlays.totalMs)}` : ""}
           </span>
         </div>
         {items.length > 0 && (
           <button className="art__playAll" onClick={() => play(popular, 0)}>
-            ▸ Play
+            ▸ {t("brw.play")}
           </button>
         )}
         {covers.length > 1 && (
@@ -134,12 +134,12 @@ export default function Artist() {
       <div className="art__scroll">
         {error && <span className="license-bad">{error}</span>}
         {!loading && !error && items.length === 0 && (
-          <span className="field">No tracks by {artist} in the music folder.</span>
+          <span className="field">{t("artist.empty", { artist })}</span>
         )}
 
         {popular.length > 0 && (
           <>
-            <h2 className="art__h">Popular</h2>
+            <h2 className="art__h">{t("artist.popular")}</h2>
             <div className="lib">
               {popular.map((item, i) => {
                 const current = np?.track?.id === item.track.id;
@@ -152,9 +152,9 @@ export default function Artist() {
                     <span className="art__num">{current && np?.status === "playing" ? "▸" : i + 1}</span>
                     <span className="lib__title">{item.track.title}</span>
                     <span className="lib__sub">
-                      {item.track.album}
+                      {item.track.album === "Singles" ? t("lib.singles") : item.track.album}
                       {playMap.get(item.track.title)
-                        ? ` · ${playMap.get(item.track.title)!.plays} plays`
+                        ? ` · ${playMap.get(item.track.title)!.plays}×`
                         : ""}
                     </span>
                     <span className="lib__dur">
@@ -169,7 +169,7 @@ export default function Artist() {
 
         {albums.length > 0 && (
           <>
-            <h2 className="art__h">Albums</h2>
+            <h2 className="art__h">{t("lib.albums")}</h2>
             <div className="art__albums">
               {albums.map((a) => (
                 <button key={a.name} className="art__album" onClick={() => play(a.items, 0)}>
@@ -178,9 +178,9 @@ export default function Artist() {
                   ) : (
                     <span className="art__albumCover art__albumCover--ph" />
                   )}
-                  <span className="art__albumName">{a.name}</span>
+                  <span className="art__albumName">{a.name === "Singles" ? t("lib.singles") : a.name}</span>
                   <span className="art__albumSub">
-                    {a.items.length} {a.items.length === 1 ? "track" : "tracks"}
+                    {a.items.length} {a.items.length === 1 ? t("lib.track") : t("lib.tracks")}
                   </span>
                 </button>
               ))}

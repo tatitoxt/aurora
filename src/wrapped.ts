@@ -1,26 +1,19 @@
 import type { Wrapped } from "./bridge";
+import { formatDuration } from "./lib";
+import { t as translate } from "./i18n";
 import { ellipsize } from "./share";
 
-const MONTHS = [
-  "January",
-  "February",
-  "March",
-  "April",
-  "May",
-  "June",
-  "July",
-  "August",
-  "September",
-  "October",
-  "November",
-  "December",
-];
-
-/** "2026-01" → "January 2026"; falls back to the raw string. */
-export function monthLabel(month: string): string {
+/** "2026-01" → localized month + year; falls back to the raw string. */
+export function monthLabel(month: string, lang = "en"): string {
   const [y, m] = month.split("-").map(Number);
-  const name = MONTHS[m - 1];
-  return name && y ? `${name} ${y}` : month;
+  if (!y || !m) return month;
+  try {
+    return new Intl.DateTimeFormat(lang, { month: "long", year: "numeric" }).format(
+      new Date(Date.UTC(y, m - 1, 1)),
+    );
+  } catch {
+    return month;
+  }
 }
 
 export interface WrappedModel {
@@ -35,20 +28,20 @@ export interface WrappedModel {
 }
 
 /** Text model the recap page and poster paint — pure, unit-tested. */
-export function wrappedModel(w: Wrapped): WrappedModel {
-  const minutes = Math.round(w.totalMs / 60_000);
-  const hours = Math.floor(minutes / 60);
+export function wrappedModel(w: Wrapped, lang = "en"): WrappedModel {
+  const count = (n: number, one: "wrapped.tracksOne" | "wrapped.artistsOne" | "wrapped.playsOne", many: "wrapped.tracksMany" | "wrapped.artistsMany" | "wrapped.playsMany") =>
+    translate(lang, n === 1 ? one : many, { n });
   return {
-    headline: `${monthLabel(w.month)} in music`,
-    minutes: hours > 0 ? `${hours}h ${minutes % 60}m` : `${minutes} min`,
-    plays: `${w.plays} ${w.plays === 1 ? "play" : "plays"}`,
+    headline: translate(lang, "wrapped.headline", { month: monthLabel(w.month, lang) }),
+    minutes: formatDuration(w.totalMs, lang),
+    plays: count(w.plays, "wrapped.playsOne", "wrapped.playsMany"),
     streak:
       w.streakDays > 1
-        ? `${w.streakDays} days in a row`
+        ? translate(lang, "wrapped.daysRow", { n: w.streakDays })
         : w.streakDays === 1
-          ? "1 day"
+          ? translate(lang, "wrapped.oneDay")
           : "-",
-    unique: `${w.uniqueTracks} tracks · ${w.uniqueArtists} artists`,
+    unique: `${count(w.uniqueTracks, "wrapped.tracksOne", "wrapped.tracksMany")} · ${count(w.uniqueArtists, "wrapped.artistsOne", "wrapped.artistsMany")}`,
     topTrack: w.topTracks[0]
       ? ellipsize(
           [w.topTracks[0].name, w.topTracks[0].sub]
@@ -58,6 +51,11 @@ export function wrappedModel(w: Wrapped): WrappedModel {
         )
       : "-",
     topArtist: ellipsize(w.topArtists[0]?.name ?? "-", 40),
-    bestDay: w.bestDay ? `${w.bestDay.date} · ${w.bestDay.plays} plays` : "-",
+    bestDay: w.bestDay
+      ? translate(lang, "wrapped.bestDayValue", {
+          date: w.bestDay.date,
+          plays: count(w.bestDay.plays, "wrapped.playsOne", "wrapped.playsMany"),
+        })
+      : "-",
   };
 }

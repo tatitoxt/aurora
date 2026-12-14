@@ -37,13 +37,21 @@ export function t(lang: string | null | undefined, key: MsgKey, vars?: Record<st
   return s;
 }
 
-/** Reactive translator: reads settings.language once and follows the
+/** Reactive locale state: reads settings.language once and follows the
  * settings event so the UI switches language live. */
-export function useT() {
+export function useI18n() {
   const [lang, setLang] = useState("en");
   useEffect(() => {
     void bridge.getSettings().then((s) => setLang(s.language));
     return subscribe<Settings>("settings", (s) => setLang(s.language));
   }, []);
-  return useCallback((key: MsgKey, vars?: Record<string, string | number>) => t(lang, key, vars), [lang]);
+  return {
+    lang,
+    t: useCallback((key: MsgKey, vars?: Record<string, string | number>) => t(lang, key, vars), [lang]),
+  };
+}
+
+/** Reactive translator shorthand for pages that do not need the locale. */
+export function useT() {
+  return useI18n().t;
 }

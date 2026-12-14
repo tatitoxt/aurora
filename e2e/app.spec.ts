@@ -66,6 +66,28 @@ test("command palette follows the selected language", async ({ page }) => {
   await expect(page.locator(".palette")).toContainText("Abrir ajustes");
 });
 
+test("stats and recap follow the selected language", async ({ page }) => {
+  await page.goto(`${APP}/#/settings`);
+  await page.locator('[data-setgrp="windows"] select').selectOption("es");
+  await expect(page.locator('[data-setgrp="windows"]')).toContainText("Idioma");
+
+  await page.evaluate(() => {
+    window.location.hash = "/stats";
+  });
+  await expect(page.locator(".pagehead__name")).toHaveText("Estadísticas de escucha");
+  await expect(page.locator(".settings")).toContainText("Últimos 14 días");
+  await expect(page.locator(".settings")).toContainText("reproducciones");
+  await expect(page.getByRole("button", { name: "Borrar historial" })).toBeVisible();
+
+  await page.evaluate(() => {
+    window.location.hash = "/wrapped";
+  });
+  await expect(page.locator(".pagehead__name")).toContainText("en música");
+  await expect(page.locator(".settings")).toContainText("racha de escucha");
+  await expect(page.locator(".settings")).toContainText("tema principal");
+  await expect(page.locator(".settings")).toContainText("Mejor día:");
+});
+
 test("premium activation explains an empty license key", async ({ page }) => {
   await page.goto(`${APP}/#/settings`);
   await page.getByRole("button", { name: "Activate" }).click();

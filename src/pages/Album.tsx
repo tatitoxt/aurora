@@ -1,17 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { artSrc, bridge, subscribe, type NowPlaying, type QueueItem } from "../bridge";
-import { formatTime } from "../lib";
+import { formatDuration, formatTime } from "../lib";
+import { useI18n } from "../i18n";
 import ArtBackdrop from "../ArtBackdrop";
 
-function fmtLong(ms: number): string {
-  const m = Math.floor(ms / 60000);
-  if (m < 60) return `${m} min`;
-  return `${Math.floor(m / 60)} hr ${m % 60} min`;
-}
 
 export default function Album() {
+  const { t, lang } = useI18n();
   const { artist: artistParam = "", name = "" } = useParams();
+  const fmtLong = (ms: number) => formatDuration(ms, lang);
   const artist = artistParam;
   const album = name;
   const [items, setItems] = useState<QueueItem[]>([]);
@@ -28,7 +26,7 @@ export default function Album() {
       .then((all) => {
         const mine = all.filter(
           (i) =>
-            i.track.artist.trim().toLowerCase() === artist.trim().toLowerCase() &&
+            (i.track.artist || "Unknown Artist").trim().toLowerCase() === artist.trim().toLowerCase() &&
             (i.track.album || "Singles").trim().toLowerCase() ===
               album.trim().toLowerCase(),
         );
@@ -68,22 +66,22 @@ export default function Album() {
         )}
         <div className="art__heroScrim" />
         <Link to="/albums" className="art__back">
-          ← Albums
+          ← {t("lib.albums")}
         </Link>
         <div className="art__heroBody">
-          <span className="art__kicker">Album</span>
-          <h1 className="art__name">{album}</h1>
+          <span className="art__kicker">{t("lib.album")}</span>
+          <h1 className="art__name">{album === "Singles" ? t("lib.singles") : album}</h1>
           <span className="art__meta">
             <Link to={`/artist/${encodeURIComponent(artist)}`} className="tops__link">
-              {artist}
+              {artist === "Unknown Artist" ? t("lib.unknownArtist") : artist}
             </Link>{" "}
-            · {items.length} {items.length === 1 ? "track" : "tracks"}
+            · {items.length} {items.length === 1 ? t("lib.track") : t("lib.tracks")}
             {totalMs > 0 && ` · ${fmtLong(totalMs)}`}
           </span>
         </div>
         {items.length > 0 && (
           <button className="art__playAll" onClick={() => play(0)}>
-            ▸ Play
+            ▸ {t("brw.play")}
           </button>
         )}
         {covers.length > 1 && (
@@ -97,10 +95,10 @@ export default function Album() {
       </div>
 
       <div className="art__scroll">
-        {loading && <span className="art__meta">Scanning library…</span>}
+        {loading && <span className="art__meta">{t("lib.scanning")}</span>}
         {error && <span className="art__meta">{error}</span>}
         {!loading && !error && items.length === 0 && (
-          <span className="art__meta">No tracks found for this album.</span>
+          <span className="art__meta">{t("album.empty")}</span>
         )}
         {items.map((item, i) => {
           const current = np?.track?.id === item.track.id;
@@ -112,7 +110,7 @@ export default function Album() {
             >
               <span className="art__num">{i + 1}</span>
               <span className="lib__title">{item.track.title}</span>
-              <span className="lib__sub">{item.track.artist}</span>
+              <span className="lib__sub">{item.track.artist || t("lib.unknownArtist")}</span>
               <span className="lib__dur">
                 {item.track.durationMs ? formatTime(item.track.durationMs) : ""}
               </span>

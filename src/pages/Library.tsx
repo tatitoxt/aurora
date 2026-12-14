@@ -522,7 +522,7 @@ export default function Library({ embedded = false }: { embedded?: boolean }) {
                     ) : (
                       <span className="lib__title">{p.name}</span>
                     )}
-                    <span className="lib__sub">playlist</span>
+                    <span className="lib__sub">{t("lib.playlistLower")}</span>
                     <span className="lib__dur" onClick={(e) => e.stopPropagation()}>
                       <button
                         className="lib__act"
