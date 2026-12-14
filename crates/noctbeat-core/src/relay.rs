@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{IpAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -47,6 +47,15 @@ const MAX_OTHER_REQUESTS_PER_WINDOW: usize = 20;
 /// Buckets expire after one window, but cap the map as well so a distributed
 /// client cannot grow memory without bound.
 const MAX_RATE_KEYS: usize = 4096;
+/// The relay serves one connection per blocking thread. Cap live connections
+/// so slow/headerless clients cannot exhaust memory or thread creation before
+/// request rate limiting even gets a complete header block to classify.
+const MAX_CONNECTIONS: usize = 128;
+/// Idle timeouts alone do not stop slow drips (one byte before every timeout
+/// resets progress). Bound total header/body time so each connection thread
+/// has a finite lifetime even when the client keeps trickling bytes.
+const HEADER_TIMEOUT: Duration = Duration::from_secs(2);
+const BODY_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Debug)]
 struct RateBucket {
@@ -94,6 +103,14 @@ struct PeerSeen {
     seen: Instant,
 }
 
+struct ConnectionGuard(Arc<AtomicUsize>);
+
+impl Drop for ConnectionGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 fn env_flag(name: &str) -> bool {
     std::env::var(name)
         .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
@@ -136,6 +153,7 @@ fn fresh_peer_names(peers: &HashMap<String, PeerSeen>) -> Vec<String> {
 pub struct Relay {
     rooms: Arc<Mutex<HashMap<String, Room>>>,
     alive: Arc<AtomicBool>,
+    active: Arc<AtomicUsize>,
     /// Bound address as `ip:port` — port 0 binds report the real port.
     pub addr: String,
 }
@@ -161,35 +179,86 @@ impl Relay {
         let rooms: Arc<Mutex<HashMap<String, Room>>> = Arc::new(Mutex::new(HashMap::new()));
         let rate_limiter = Arc::new(Mutex::new(RateLimiter::default()));
         let alive = Arc::new(AtomicBool::new(true));
+        let active = Arc::new(AtomicUsize::new(0));
         let r = Arc::clone(&rooms);
         let rl = Arc::clone(&rate_limiter);
         let a = Arc::clone(&alive);
+        let act = Arc::clone(&active);
         std::thread::spawn(move || {
             while a.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((stream, peer)) => {
+                        // Accepted sockets inherit nonblocking mode on some
+                        // platforms. Worker reads depend on blocking reads plus
+                        // absolute deadlines, so normalize the mode explicitly.
+                        if stream.set_nonblocking(false).is_err() {
+                            continue;
+                        }
+                        if act.load(Ordering::Relaxed) >= MAX_CONNECTIONS {
+                            let mut stream = stream;
+                            let _ = reply(&mut stream, 429, b"{}");
+                            continue;
+                        }
+                        act.fetch_add(1, Ordering::Relaxed);
                         let r2 = Arc::clone(&r);
                         let rl2 = Arc::clone(&rl);
-                        std::thread::spawn(move || {
+                        let act2 = Arc::clone(&act);
+                        let spawned = std::thread::Builder::new().spawn(move || {
+                            let _guard = ConnectionGuard(act2);
                             serve(stream, peer.ip().to_string(), &r2, &rl2, forwarded_trust)
                         });
+                        if spawned.is_err() {
+                            act.fetch_sub(1, Ordering::Relaxed);
+                        }
                     }
                     Err(_) => std::thread::sleep(Duration::from_millis(40)),
                 }
             }
         });
-        Some(Self { rooms, alive, addr })
+        Some(Self {
+            rooms,
+            alive,
+            active,
+            addr,
+        })
     }
 
     /// Live room count (diagnostics/tests).
     pub fn rooms(&self) -> usize {
         self.rooms.lock().unwrap().len()
     }
+
+    /// Live connection count (diagnostics/tests).
+    pub fn active_connections(&self) -> usize {
+        self.active.load(Ordering::Relaxed)
+    }
 }
 
 impl Drop for Relay {
     fn drop(&mut self) {
         self.alive.store(false, Ordering::Relaxed);
+    }
+}
+
+fn read_chunk(stream: &mut TcpStream, chunk: &mut [u8], deadline: Instant) -> Option<usize> {
+    loop {
+        let now = Instant::now();
+        if now >= deadline {
+            return None;
+        }
+        let _ = stream.set_read_timeout(Some(deadline.saturating_duration_since(now)));
+        match stream.read(chunk) {
+            Ok(0) => return None,
+            Ok(n) => return Some(n),
+            // A read timeout can fire marginally before `Instant` observes the
+            // deadline; loop once more so the absolute deadline is authoritative.
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) => {}
+            Err(_) => return None,
+        }
     }
 }
 
@@ -200,26 +269,24 @@ fn serve(
     rate_limiter: &Arc<Mutex<RateLimiter>>,
     forwarded_trust: ForwardedTrust,
 ) {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
     let mut buf = Vec::with_capacity(16 * 1024);
     let mut chunk = [0u8; 8192];
     // Read only until the head is complete. Rate limiting happens before the
     // body is consumed so quota-dodging large uploads cannot bypass it.
+    let head_deadline = Instant::now() + HEADER_TIMEOUT;
     let head_end = loop {
-        match stream.read(&mut chunk) {
-            Ok(0) | Err(_) => return,
-            Ok(n) => {
-                buf.extend_from_slice(&chunk[..n]);
-                // Body bytes can share the read that completes the headers;
-                // the cap applies only while the header block is incomplete.
-                if let Some(end) = find(&buf, b"\r\n\r\n") {
-                    break end;
-                }
-                if buf.len() > MAX_HEAD {
-                    return;
-                }
-            }
+        let Some(n) = read_chunk(&mut stream, &mut chunk, head_deadline) else {
+            return;
+        };
+        buf.extend_from_slice(&chunk[..n]);
+        // Body bytes can share the read that completes the headers;
+        // the cap applies only while the header block is incomplete.
+        if let Some(end) = find(&buf, b"\r\n\r\n") {
+            break end;
+        }
+        if buf.len() > MAX_HEAD {
+            return;
         }
     };
     let head = String::from_utf8_lossy(&buf[..head_end]).to_string();
@@ -292,11 +359,12 @@ fn serve(
     }
     let body_start = head_end + 4;
     let body_end = body_start + content_len;
+    let body_deadline = Instant::now() + BODY_TIMEOUT;
     while buf.len() < body_end {
-        match stream.read(&mut chunk) {
-            Ok(0) | Err(_) => return,
-            Ok(n) => buf.extend_from_slice(&chunk[..n]),
-        }
+        let Some(n) = read_chunk(&mut stream, &mut chunk, body_deadline) else {
+            return;
+        };
+        buf.extend_from_slice(&chunk[..n]);
     }
     let body = buf[body_start..body_end].to_vec();
     // Listener IDs distinguish friends sharing one NAT/IP. Without one
@@ -455,6 +523,19 @@ mod tests {
         }
     }
 
+    fn wait_for_connections(relay: &Relay, expected: usize) {
+        for _ in 0..200 {
+            if relay.active_connections() == expected {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!(
+            "connections did not reach {expected}; got {}",
+            relay.active_connections()
+        );
+    }
+
     #[test]
     fn rate_limiter_windows_are_per_client_and_expire() {
         let mut limiter = RateLimiter::default();
@@ -559,6 +640,50 @@ mod tests {
     }
 
     #[test]
+    fn connection_cap_rejects_overflow_and_recovers() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let relay = Relay::on(listener).unwrap();
+        let mut idle = Vec::new();
+        for _ in 0..MAX_CONNECTIONS {
+            idle.push(TcpStream::connect(&relay.addr).unwrap());
+        }
+        wait_for_connections(&relay, MAX_CONNECTIONS);
+
+        let mut denied_stream = TcpStream::connect(&relay.addr).unwrap();
+        let _ = denied_stream
+            .write_all(post_request("overflow-room", "secret", "203.0.113.50").as_bytes());
+        let mut denied = String::new();
+        let _ = denied_stream.read_to_string(&mut denied);
+        assert!(
+            denied.starts_with("HTTP/1.1 429 Too Many Requests"),
+            "over-cap request was not rejected explicitly: {denied}"
+        );
+
+        drop(idle.pop());
+        wait_for_connections(&relay, MAX_CONNECTIONS - 1);
+        let allowed = request(
+            &relay.addr,
+            &post_request("overflow-room", "secret", "203.0.113.50"),
+        );
+        assert!(allowed.starts_with("HTTP/1.1 200 OK"), "{allowed}");
+        drop(idle);
+    }
+
+    #[test]
+    fn slow_header_drip_does_not_reset_connection_deadline() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let relay = Relay::on(listener).unwrap();
+        let mut stream = TcpStream::connect(&relay.addr).unwrap();
+        stream.write_all(b"POST /slow").unwrap();
+        wait_for_connections(&relay, 1);
+        for _ in 0..3 {
+            std::thread::sleep(Duration::from_millis(500));
+            let _ = stream.write_all(b"x");
+        }
+        wait_for_connections(&relay, 0);
+    }
+
+    #[test]
     fn fragmented_post_body_is_read_before_replying() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let relay = Relay::on(listener).unwrap();
@@ -568,7 +693,9 @@ mod tests {
                 b"POST /fragmented HTTP/1.1\r\nHost: relay\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{",
             )
             .unwrap();
-        std::thread::sleep(Duration::from_millis(100));
+        // A fragment delayed for hundreds of milliseconds must still be read
+        // while the absolute body deadline has not elapsed.
+        std::thread::sleep(Duration::from_millis(600));
         stream.write_all(b"}").unwrap();
         let mut out = String::new();
         stream.read_to_string(&mut out).unwrap();
