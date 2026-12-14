@@ -65,6 +65,10 @@ pub(crate) struct AppState {
     pub(crate) hud_pos_pending: Mutex<Option<((i32, i32), std::time::Instant)>>,
     /// Same debounce for the desktop-lyrics overlay window.
     pub(crate) desk_lyrics_pos_pending: Mutex<Option<((i32, i32), std::time::Instant)>>,
+    /// Latest time a live audio control changed settings without writing them.
+    /// Continuous EQ moves must retune immediately, but disk persistence is
+    /// coalesced once the control stops moving.
+    pub(crate) settings_save_pending: Mutex<Option<std::time::Instant>>,
     /// Concrete audio output, kept beside the trait object so the output
     /// device can be swapped live.
     pub(crate) rodio: Option<std::sync::Arc<audio::RodioOut>>,
@@ -1067,7 +1071,43 @@ async fn play_items(
     .await
 }
 
-/// Retune the live EQ (dB per band) and persist the choice.
+fn defer_settings_save(state: &AppState) {
+    if let Ok(mut pending) = state.settings_save_pending.lock() {
+        *pending = Some(std::time::Instant::now());
+    }
+}
+
+/// Persist live audio-control changes once they have been quiet for 300ms.
+/// The in-memory settings and emitted state update immediately; only the disk
+/// write is deferred, so dragging an EQ band cannot turn into dozens of saves.
+fn write_deferred_settings(state: &AppState, force: bool) {
+    let save = {
+        let Ok(mut pending) = state.settings_save_pending.lock() else {
+            return;
+        };
+        match *pending {
+            Some(at) if force || at.elapsed() > std::time::Duration::from_millis(300) => {
+                *pending = None;
+                true
+            }
+            _ => false,
+        }
+    };
+    if !save {
+        return;
+    }
+    if let Ok(s) = state.settings.lock() {
+        if let Err(error) = s.save(&state.settings_path) {
+            eprintln!("deferred settings save failed: {error}");
+        }
+    };
+}
+
+fn flush_deferred_settings_save(app: &tauri::AppHandle) {
+    write_deferred_settings(&app.state::<AppState>(), false);
+}
+
+/// Retune the live EQ (dB per band) immediately and coalesce persistence.
 #[tauri::command]
 fn set_eq(app: tauri::AppHandle, preset: String, bands: Vec<f32>) -> Result<(), String> {
     let state = app.state::<AppState>();
@@ -1077,12 +1117,13 @@ fn set_eq(app: tauri::AppHandle, preset: String, bands: Vec<f32>) -> Result<(), 
     let mut s = state.settings.lock().map_err(|e| e.to_string())?;
     s.eq_preset = preset;
     s.eq_bands = bands;
-    s.save(&state.settings_path).map_err(|e| e.to_string())?;
+    defer_settings_save(&state);
     let _ = app.emit("settings", s.clone());
     Ok(())
 }
 
-/// Switch the live sound-FX mode (off/reverb/8d/echo) and persist it.
+/// Switch the live sound-FX mode (off/reverb/8d/echo) immediately and
+/// coalesce persistence.
 #[tauri::command]
 fn set_fx(app: tauri::AppHandle, mode: String) -> Result<(), String> {
     let state = app.state::<AppState>();
@@ -1091,7 +1132,7 @@ fn set_fx(app: tauri::AppHandle, mode: String) -> Result<(), String> {
     }
     let mut s = state.settings.lock().map_err(|e| e.to_string())?;
     s.sound_fx = noctbeat_core::fx::mode_name(noctbeat_core::fx::mode_from_name(&mode)).into();
-    s.save(&state.settings_path).map_err(|e| e.to_string())?;
+    defer_settings_save(&state);
     let _ = app.emit("settings", s.clone());
     Ok(())
 }
@@ -2848,6 +2889,7 @@ fn spawn_poller(app: &tauri::AppHandle) {
             update_tray(&state, &np, &energy);
             flush_hud_position(&app);
             flush_desk_lyrics_position(&app);
+            flush_deferred_settings_save(&app);
         }
     });
 }
@@ -2948,6 +2990,7 @@ pub fn run() {
             listen_emitted: Mutex::new(String::new()),
             hud_pos_pending: Mutex::new(None),
             desk_lyrics_pos_pending: Mutex::new(None),
+            settings_save_pending: Mutex::new(None),
             rodio,
             discord: Mutex::new(discord::DiscordRpc::new(
                 &noctbeat_core::branding::branding().discord_client_id,
@@ -3117,8 +3160,9 @@ pub fn run() {
                 if let Ok(mut t) = state.listen.lock() {
                     t.flush(&state.history, &state.history_path);
                 };
-                // Final position flush — the periodic save can lag a
-                // few seconds behind an abrupt quit.
+                // Final position/settings flush — periodic saves can lag a
+                // few hundred milliseconds behind an abrupt quit.
+                write_deferred_settings(&state, true);
                 write_session(&state);
             }
         });
