@@ -46,6 +46,10 @@ function listenDotClass(connection: ListenStatus["connection"]) {
   return "srcdot";
 }
 
+function capListenName(value: string) {
+  return Array.from(value).slice(0, 32).join("");
+}
+
 /** Remove bearer material before a support snapshot leaves the machine. */
 function redactSessionSecrets(text: string | null) {
   if (!text) return null;
@@ -651,10 +655,12 @@ export default function Settings() {
                 <input
                   type="text"
                   aria-label={t("set.listenName")}
-                  maxLength={32}
                   placeholder={t("set.listenNamePh")}
                   value={s.listenName ?? ""}
-                  onChange={(e) => patch({ listenName: e.target.value || null })}
+                  onChange={(e) => {
+                    const value = capListenName(e.target.value);
+                    patch({ listenName: value || null });
+                  }}
                 />
               </div>
               <div className="listen__row">
