@@ -257,12 +257,46 @@ pub(crate) fn playlist_backup(state: State<AppState>, path: String) -> Result<()
     Ok(())
 }
 
+fn write_restored_backup(
+    path: &std::path::Path,
+    bytes: &[u8],
+    require_missing: bool,
+) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    if !require_missing {
+        return std::fs::write(path, bytes).map_err(|e| e.to_string());
+    }
+    let mut file = match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+    {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            return Err("a playlist already exists at that path".into());
+        }
+        Err(e) => return Err(e.to_string()),
+    };
+    use std::io::Write;
+    if let Err(e) = file.write_all(bytes) {
+        let _ = std::fs::remove_file(path);
+        return Err(e.to_string());
+    }
+    Ok(())
+}
+
 /// Restore the latest exact backup for the display path. This is how Undo
 /// recreates deleted playlists with remote rows, missing files, original
 /// ordering and non-UTF-8 names intact instead of approximating them by
 /// re-adding only surviving local tracks.
 #[tauri::command]
-pub(crate) fn playlist_restore_backup(state: State<AppState>, path: String) -> Result<(), String> {
+pub(crate) fn playlist_restore_backup(
+    state: State<AppState>,
+    path: String,
+    require_missing: Option<bool>,
+) -> Result<(), String> {
     let found = {
         let backups = state.playlist_backups.lock().map_err(|e| e.to_string())?;
         let wanted_name = std::path::Path::new(&path)
@@ -298,10 +332,15 @@ pub(crate) fn playlist_restore_backup(state: State<AppState>, path: String) -> R
         .map_err(|e| e.to_string())?
         .remove(&found)
         .ok_or("nothing to undo")?;
-    if let Some(dir) = found.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    match write_restored_backup(&found, &bytes, require_missing.unwrap_or(false)) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            if let Ok(mut backups) = state.playlist_backups.lock() {
+                backups.insert(found, bytes);
+            }
+            Err(e)
+        }
     }
-    std::fs::write(&found, bytes).map_err(|e| e.to_string())
 }
 
 /// Rename keeps the original extension; the new file stays in the same
@@ -568,4 +607,43 @@ pub(crate) fn playlist_add_tracks(
     }
     rewrite_playlist(&file, &entries)?;
     Ok(added)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::write_restored_backup;
+
+    fn test_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "noctbeat-playlist-restore-{name}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn missing_required_restore_does_not_overwrite_replacement() {
+        let dir = test_dir("occupied");
+        let path = dir.join("mix.m3u8");
+        std::fs::write(&path, b"replacement").unwrap();
+
+        let err = write_restored_backup(&path, b"backup", true).unwrap_err();
+        assert_eq!(err, "a playlist already exists at that path");
+        assert_eq!(std::fs::read(&path).unwrap(), b"replacement");
+
+        write_restored_backup(&path, b"backup", false).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"backup");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn missing_required_restore_creates_missing_file() {
+        let dir = test_dir("missing");
+        let path = dir.join("mix.m3u8");
+        write_restored_backup(&path, b"backup", true).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"backup");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

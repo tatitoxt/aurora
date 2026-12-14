@@ -263,7 +263,7 @@ export default function Library({ embedded = false }: { embedded?: boolean }) {
     if (!target) return;
     setUndoPlaylist(null);
     void bridge
-      .playlistRestoreBackup(target.path)
+      .playlistRestoreBackup(target.path, true)
       .then(refreshPlaylists)
       .catch((e) => setError(String(e)));
   };
