@@ -134,7 +134,7 @@ impl<'a> LicenseClient<'a> {
         }
         let now = (self.now_ms)();
         let validated_at = stored.last_validated_ms.min(now);
-        let grace_until = validated_at + GRACE_MS;
+        let grace_until = validated_at.saturating_add(GRACE_MS);
         if now > grace_until {
             return LicenseState::Invalid {
                 reason: "offline grace period (72h) expired".into(),
@@ -298,8 +298,10 @@ impl<'a> LicenseClient<'a> {
                 reason: "no network and no stored license".into(),
             };
         };
-        let grace_until = stored.last_validated_ms + GRACE_MS;
-        if (self.now_ms)() <= grace_until {
+        let now = (self.now_ms)();
+        let validated_at = stored.last_validated_ms.min(now);
+        let grace_until = validated_at.saturating_add(GRACE_MS);
+        if now <= grace_until {
             LicenseState::Offline {
                 grace_until_ms: grace_until,
             }
@@ -864,6 +866,22 @@ mod tests {
         match c.refresh() {
             LicenseState::Invalid { reason } => assert!(reason.contains("expired")),
             s => panic!("expected Invalid, got {s:?}"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn offline_refresh_clamps_future_validation_timestamps() {
+        let bad = MockHttp(Err("network down".into()));
+        let dir = tmp("future-offline");
+        let path = dir.join("license.json");
+        write_stored(&path, crate::lyrics::unix_ms() + 10 * GRACE_MS);
+        let c = configured_client(&bad, &path);
+        match c.refresh() {
+            LicenseState::Offline { grace_until_ms } => {
+                assert!(grace_until_ms <= crate::lyrics::unix_ms() + GRACE_MS)
+            }
+            s => panic!("expected Offline, got {s:?}"),
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
