@@ -3,7 +3,7 @@
 //! activation and when grace needs refreshing. No keys live in the repo.
 
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 pub const GRACE_MS: u64 = 72 * 3_600_000; // 72h offline grace
 
@@ -35,6 +35,7 @@ pub struct UreqHttp;
 impl Http for UreqHttp {
     fn post_json(&self, url: &str, body: &str) -> Result<String, String> {
         ureq::post(url)
+            .timeout(std::time::Duration::from_secs(10))
             .set("Content-Type", "application/x-www-form-urlencoded")
             .set("Accept", "application/json")
             .send_string(body)
@@ -392,9 +393,6 @@ fn parse_validate(text: &str, expected_product_id: u64) -> Result<Option<Option<
         .map(|s| s.to_string());
     Ok(Some(email))
 }
-
-#[allow(dead_code)]
-fn unused(_: &Path) {}
 
 #[cfg(test)]
 mod tests {

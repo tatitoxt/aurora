@@ -3,7 +3,7 @@
 
 use noctbeat_core::energy::{BeatDetector, EnergyUpdate};
 use noctbeat_core::history::{play_threshold_ms, History, PlayRecord, Stats, Wrapped};
-use noctbeat_core::licensing::{Http, LicenseClient, LicenseState, UreqHttp};
+use noctbeat_core::licensing::{LicenseClient, LicenseState, UreqHttp};
 use noctbeat_core::listen::{self, SyncAction};
 use noctbeat_core::lyrics::{active_line, LrcLine, LrclibClient, LyricsCache};
 use noctbeat_core::media::{
@@ -1364,14 +1364,15 @@ fn window_is_fullscreen(app: tauri::AppHandle) -> Result<bool, String> {
     win.is_fullscreen().map_err(|e| e.to_string())
 }
 
-fn license_client<'a>(http: &'a dyn Http, state: &AppState) -> LicenseClient<'a> {
-    LicenseClient::new(http, state.license_path.clone())
-}
-
 #[tauri::command]
 async fn get_license_state(state: State<'_, AppState>) -> Result<LicenseState, String> {
-    let http = UreqHttp;
-    Ok(license_client(&http, &state).refresh())
+    let path = state.license_path.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let http = UreqHttp;
+        LicenseClient::new(&http, path).refresh()
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1380,8 +1381,13 @@ async fn activate_license(
     state: State<'_, AppState>,
     key: String,
 ) -> Result<LicenseState, String> {
-    let http = UreqHttp;
-    let out = license_client(&http, &state).activate(&key);
+    let path = state.license_path.clone();
+    let out = tauri::async_runtime::spawn_blocking(move || {
+        let http = UreqHttp;
+        LicenseClient::new(&http, path).activate(&key)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
     // HUD and desktop lyrics are separate webviews: broadcast the new
     // tier or an already-open overlay keeps its cached free state.
     let _ = app.emit("license", out.clone());
@@ -1393,10 +1399,14 @@ async fn deactivate_license(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
 ) -> Result<LicenseState, String> {
-    let http = UreqHttp;
-    license_client(&http, &state)
-        .deactivate()
-        .map_err(|e| format!("could not remove stored license: {e}"))?;
+    let path = state.license_path.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let http = UreqHttp;
+        LicenseClient::new(&http, path).deactivate()
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| format!("could not remove stored license: {e}"))?;
     let out = LicenseState::Unlicensed;
     let _ = app.emit("license", out.clone());
     Ok(out)
