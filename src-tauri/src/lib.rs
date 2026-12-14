@@ -1039,14 +1039,27 @@ fn parse_settings_backup(raw: &str) -> Result<Settings, String> {
     Ok(incoming)
 }
 
+fn same_path(a: &Path, b: &Path) -> bool {
+    a == b
+        || (a
+            .canonicalize()
+            .ok()
+            .zip(b.canonicalize().ok())
+            .map_or(false, |(x, y)| x == y))
+}
+
 /// Write a portable settings backup chosen by the user.
 #[tauri::command]
 fn export_settings(app: tauri::AppHandle, path: String) -> Result<(), String> {
     let state = app.state::<AppState>();
+    let target = PathBuf::from(&path);
+    if same_path(&target, &state.settings_path) {
+        return Err("choose a separate backup file, not the live settings file".into());
+    }
     let s = state.settings.lock().map_err(|e| e.to_string())?;
     let value = settings_backup_value(&app.package_info().version.to_string(), &s)?;
     std::fs::write(
-        path,
+        target,
         serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())
@@ -2831,6 +2844,18 @@ mod tests {
         assert!(value.get("deskLyricsPosition").is_none());
         assert!(value.get("sleepTimerEndsMs").is_none());
         assert!(value.get("theme").is_some());
+    }
+
+    #[test]
+    fn settings_export_detects_live_settings_path() {
+        assert!(same_path(
+            Path::new("/tmp/noctbeat/settings.json"),
+            Path::new("/tmp/noctbeat/settings.json")
+        ));
+        assert!(!same_path(
+            Path::new("/tmp/noctbeat/backup.json"),
+            Path::new("/tmp/noctbeat/settings.json")
+        ));
     }
 
     #[test]
