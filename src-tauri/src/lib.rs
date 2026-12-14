@@ -980,6 +980,50 @@ fn import_theme(path: String) -> Result<noctbeat_core::settings::ThemeSettings, 
     Ok(t)
 }
 
+/// Settings export excludes secrets and machine/transient state. The rest is
+/// portable user preference data: theme, lyrics, EQ, playback and app options.
+fn portable_settings_value(s: &Settings) -> Result<serde_json::Value, String> {
+    let mut value = serde_json::to_value(s).map_err(|e| e.to_string())?;
+    if let Some(obj) = value.as_object_mut() {
+        obj.remove("licenseKey");
+        obj.remove("hudPosition");
+        obj.remove("deskLyricsPosition");
+        obj.remove("sleepTimerEndsMs");
+    }
+    Ok(value)
+}
+
+/// Write a portable settings backup chosen by the user.
+#[tauri::command]
+fn export_settings(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let s = state.settings.lock().map_err(|e| e.to_string())?;
+    let value = portable_settings_value(&s)?;
+    std::fs::write(
+        path,
+        serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// Restore a settings backup through the normal `update_settings` path so
+/// windows, vibrancy, crossfade and listeners react exactly as they do for a
+/// manual settings save. Future-version files are rejected instead of being
+/// partially interpreted by an older app.
+#[tauri::command]
+fn import_settings(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    let raw = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let mut incoming: Settings = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    if incoming.version > noctbeat_core::settings::CURRENT_VERSION {
+        return Err("settings file is from a newer Noctbeat version".into());
+    }
+    incoming.license_key = None;
+    incoming.hud_position = None;
+    incoming.desk_lyrics_position = None;
+    incoming.sleep_timer_ends_ms = None;
+    update_settings(app, incoming)
+}
+
 /// Arm or clear the sleep timer. `minutes` sets an absolute deadline
 /// (persisted, so a relaunch still honors it); `None` clears it.
 #[tauri::command]
@@ -2457,6 +2501,8 @@ pub fn run() {
             set_fx,
             export_theme,
             import_theme,
+            export_settings,
+            import_settings,
             set_sleep_timer,
             playlists_cmds::import_playlist,
             playlists_cmds::export_playlist,
@@ -2714,6 +2760,23 @@ mod tests {
         assert!(url.contains("controls=0"));
         assert!(!url.contains("modestbranding"));
         assert!(!url.contains("mute=1"));
+    }
+
+    #[test]
+    fn portable_settings_strip_secret_machine_and_transient_state() {
+        let s = Settings {
+            license_key: Some("secret".into()),
+            hud_position: Some((10, 20)),
+            desk_lyrics_position: Some((30, 40)),
+            sleep_timer_ends_ms: Some(123),
+            ..Default::default()
+        };
+        let value = portable_settings_value(&s).unwrap();
+        assert!(value.get("licenseKey").is_none());
+        assert!(value.get("hudPosition").is_none());
+        assert!(value.get("deskLyricsPosition").is_none());
+        assert!(value.get("sleepTimerEndsMs").is_none());
+        assert!(value.get("theme").is_some());
     }
 
     #[test]

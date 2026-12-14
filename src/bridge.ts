@@ -809,6 +809,28 @@ export const bridge = {
       filters: [{ name: "Noctbeat theme", extensions: ["nbtheme", "json"] }],
     });
   },
+  /** Export portable settings to a user-chosen JSON backup. */
+  exportSettings: (path: string): Promise<null> =>
+    isTauri() ? invokeCmd<null>("export_settings", { path }) : Promise.resolve(null),
+  /** Restore portable settings through the normal settings-update path. */
+  importSettings: (path: string): Promise<null> =>
+    isTauri() ? invokeCmd<null>("import_settings", { path }) : Promise.resolve(null),
+  pickSettingsExport: async (): Promise<string | null> => {
+    if (!isTauri()) return null;
+    const { save } = await import("@tauri-apps/plugin-dialog");
+    return save({
+      defaultPath: "noctbeat-settings.json",
+      filters: [{ name: "Noctbeat settings", extensions: ["json"] }],
+    });
+  },
+  pickSettingsImport: async (): Promise<string | null> => {
+    if (!isTauri()) return null;
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    const sel = await open({
+      filters: [{ name: "Noctbeat settings", extensions: ["json"] }],
+    });
+    return typeof sel === "string" ? sel : null;
+  },
   /** Native file picker for a playlist file; null when cancelled or mocked. */
   pickPlaylist: async (): Promise<string | null> => {
     if (!isTauri()) return null;

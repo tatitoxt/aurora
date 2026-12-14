@@ -118,6 +118,26 @@ export default function Settings() {
     bridge.listenJoin(addr).then(setLst).catch((e) => setJoinErr(String(e?.message ?? e)));
   };
 
+  const [backupNote, setBackupNote] = useState("");
+  const exportBackup = () => {
+    setBackupNote("");
+    void bridge.pickSettingsExport()
+      .then((path) => (path ? bridge.exportSettings(path).then(() => path) : null))
+      .then((path) => {
+        if (path) setBackupNote(t("set.backupDone"));
+      })
+      .catch(() => setBackupNote(t("set.backupFailed")));
+  };
+  const importBackup = () => {
+    setBackupNote("");
+    void bridge.pickSettingsImport()
+      .then((path) => (path ? bridge.importSettings(path).then(() => path) : null))
+      .then((path) => {
+        if (path) setBackupNote(t("set.backupDone"));
+      })
+      .catch(() => setBackupNote(t("set.backupFailed")));
+  };
+
   useEffect(() => {
     Promise.all([
       bridge.getSettings(),
@@ -574,6 +594,15 @@ export default function Settings() {
               <option key={l} value={l}>{LANG_NAMES[l]}</option>
             ))}
           </select>
+        </div>
+        <div className="field">
+          <span>{t("set.backup")}</span>
+          <span className="license-note">{t("set.backupNote")}</span>
+          <div className="seg seg--actions">
+            <button onClick={exportBackup}>{t("set.export")}</button>
+            <button onClick={importBackup}>{t("set.import")}</button>
+          </div>
+          {backupNote && <span className="share__note" role="status">{backupNote}</span>}
         </div>
 
         </div>
