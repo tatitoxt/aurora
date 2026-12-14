@@ -289,6 +289,79 @@ async function invokeCmd<T>(cmd: string, args?: Record<string, unknown>): Promis
   return invoke<T>(cmd, args);
 }
 
+// Catalog metadata changes slowly compared with how often users edit a search
+// or revisit an album. Keep a small per-window TTL cache and, just as
+// importantly, share in-flight requests so a trailing debounce cannot issue the
+// same iTunes query twice.
+const CATALOG_CACHE_TTL_MS = 30 * 60 * 1000;
+
+type CatalogCache<T> = {
+  entries: Map<string, { expires: number; value: T }>;
+  inflight: Map<string, Promise<T>>;
+  limit: number;
+};
+
+function catalogCache<T>(limit: number): CatalogCache<T> {
+  return { entries: new Map(), inflight: new Map(), limit };
+}
+
+const catalogSearchCache = catalogCache<CatalogSong[]>(24);
+const catalogCollectionCache = catalogCache<CatalogSong[]>(32);
+const catalogVideoCache = catalogCache<string | null>(256);
+
+function catalogKey(value: string): string {
+  return value.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function cachedCatalog<T>(
+  cache: CatalogCache<T>,
+  key: string,
+  load: () => Promise<{ value: T; cacheable: boolean }>,
+): Promise<T> {
+  const hit = cache.entries.get(key);
+  if (hit) {
+    if (hit.expires > Date.now()) {
+      cache.entries.delete(key);
+      cache.entries.set(key, hit);
+      return Promise.resolve(hit.value);
+    }
+    cache.entries.delete(key);
+  }
+  const pending = cache.inflight.get(key);
+  if (pending) return pending;
+
+  const request = load()
+    .then(({ value, cacheable }) => {
+      if (cacheable) {
+        const now = Date.now();
+        for (const [entryKey, entry] of cache.entries) {
+          if (entry.expires <= now) cache.entries.delete(entryKey);
+        }
+        if (!cache.entries.has(key) && cache.entries.size >= cache.limit) {
+          const oldest = cache.entries.keys().next().value;
+          if (oldest !== undefined) cache.entries.delete(oldest);
+        }
+        cache.entries.set(key, { value, expires: now + CATALOG_CACHE_TTL_MS });
+      }
+      return value;
+    })
+    .finally(() => {
+      cache.inflight.delete(key);
+    });
+  cache.inflight.set(key, request);
+  return request;
+}
+
+function catalogVideoLookup(artist: string, title: string): Promise<string | null> {
+  const key = `${catalogKey(artist)}\0${catalogKey(title)}`;
+  return cachedCatalog(catalogVideoCache, key, () =>
+    invokeCmd<string | null>("catalog_video", { artist, title }).then((value) => ({
+      value,
+      cacheable: true,
+    })),
+  );
+}
+
 // ---- Browser mock (mirrors crates/noctbeat-core/src/media/demo.rs) ---------
 
 /* Real tracks + their official YouTube videos: the browser preview has no
@@ -582,55 +655,72 @@ export const bridge = {
   /** Search and play in the user's open provider tab via Noctbeat Bridge;
    * false when no tab of that provider is connected. */
   catalogSearch: (query: string): Promise<CatalogSong[]> =>
-    isTauri()
-      ? invokeCmd<CatalogSong[]>("catalog_search", { query })
-      : fetch(
-          `https://itunes.apple.com/search?media=music&entity=song&limit=200&term=${encodeURIComponent(query)}`,
-        )
-          .then((r) => r.json())
-          .then((j: { results: Record<string, string & number>[] }) =>
-            j.results.map((r) => ({
-              title: r.trackName,
-              artist: r.artistName,
-              album: r.collectionName,
-              durationMs: r.trackTimeMillis,
-              artworkUrl: String(r.artworkUrl100).replace("100x100bb", "300x300bb"),
-              previewUrl: r.previewUrl ? String(r.previewUrl) : undefined,
-              collectionArtist: r.collectionArtistName ? String(r.collectionArtistName) : undefined,
-              discNumber: typeof r.discNumber === "number" ? r.discNumber : undefined,
-              trackNumber: typeof r.trackNumber === "number" ? r.trackNumber : undefined,
-              collectionId: typeof r.collectionId === "number" ? r.collectionId : undefined,
-            })),
-          )
-          .catch(() =>
-            DEMO_PLAYLIST.map(([title, artist, album, durationMs, artworkUrl]) => ({
-              title,
-              artist,
-              album,
-              durationMs,
-              artworkUrl,
-            })),
-          ),
+    cachedCatalog(catalogSearchCache, catalogKey(query), () => {
+      if (isTauri()) {
+        return invokeCmd<CatalogSong[]>("catalog_search", { query }).then((value) => ({
+          value,
+          cacheable: true,
+        }));
+      }
+      return fetch(
+        `https://itunes.apple.com/search?media=music&entity=song&limit=200&term=${encodeURIComponent(query)}`,
+      )
+        .then((r) => r.json())
+        .then((j: { results: Record<string, string & number>[] }) => ({
+          value: j.results.map((r) => ({
+            title: r.trackName,
+            artist: r.artistName,
+            album: r.collectionName,
+            durationMs: r.trackTimeMillis,
+            artworkUrl: String(r.artworkUrl100).replace("100x100bb", "300x300bb"),
+            previewUrl: r.previewUrl ? String(r.previewUrl) : undefined,
+            collectionArtist: r.collectionArtistName ? String(r.collectionArtistName) : undefined,
+            discNumber: typeof r.discNumber === "number" ? r.discNumber : undefined,
+            trackNumber: typeof r.trackNumber === "number" ? r.trackNumber : undefined,
+            collectionId: typeof r.collectionId === "number" ? r.collectionId : undefined,
+          })),
+          cacheable: true,
+        }))
+        .catch(() => ({
+          value: DEMO_PLAYLIST.map(([title, artist, album, durationMs, artworkUrl]) => ({
+            title,
+            artist,
+            album,
+            durationMs,
+            artworkUrl,
+          })),
+          // The demo fallback is a preview convenience, not a valid answer for
+          // this query; never let it mask the real catalog after reconnecting.
+          cacheable: false,
+        }));
+    }),
   catalogCollection: (collectionId: number): Promise<CatalogSong[]> =>
-    isTauri()
-      ? invokeCmd<CatalogSong[]>("catalog_collection", { collectionId })
-      : fetch(`https://itunes.apple.com/lookup?id=${collectionId}&entity=song&limit=200`)
-          .then((r) => r.json())
-          .then((j: { results: Record<string, string & number>[] }) =>
-            j.results.slice(1).map((r) => ({
-              title: r.trackName,
-              artist: r.artistName,
-              album: r.collectionName,
-              durationMs: r.trackTimeMillis,
-              artworkUrl: String(r.artworkUrl100 ?? "").replace("100x100bb", "300x300bb"),
-              previewUrl: r.previewUrl ? String(r.previewUrl) : undefined,
-              collectionArtist: r.collectionArtistName ? String(r.collectionArtistName) : undefined,
-              discNumber: typeof r.discNumber === "number" ? r.discNumber : undefined,
-              trackNumber: typeof r.trackNumber === "number" ? r.trackNumber : undefined,
-              collectionId: typeof r.collectionId === "number" ? r.collectionId : collectionId,
-            })),
-          )
-          .catch(() => []),
+    cachedCatalog(catalogCollectionCache, String(collectionId), () => {
+      if (isTauri()) {
+        return invokeCmd<CatalogSong[]>("catalog_collection", { collectionId }).then((value) => ({
+          value,
+          cacheable: true,
+        }));
+      }
+      return fetch(`https://itunes.apple.com/lookup?id=${collectionId}&entity=song&limit=200`)
+        .then((r) => r.json())
+        .then((j: { results: Record<string, string & number>[] }) => ({
+          value: j.results.slice(1).map((r) => ({
+            title: r.trackName,
+            artist: r.artistName,
+            album: r.collectionName,
+            durationMs: r.trackTimeMillis,
+            artworkUrl: String(r.artworkUrl100 ?? "").replace("100x100bb", "300x300bb"),
+            previewUrl: r.previewUrl ? String(r.previewUrl) : undefined,
+            collectionArtist: r.collectionArtistName ? String(r.collectionArtistName) : undefined,
+            discNumber: typeof r.discNumber === "number" ? r.discNumber : undefined,
+            trackNumber: typeof r.trackNumber === "number" ? r.trackNumber : undefined,
+            collectionId: typeof r.collectionId === "number" ? r.collectionId : collectionId,
+          })),
+          cacheable: true,
+        }))
+        .catch(() => ({ value: [], cacheable: false }));
+    }),
   extPlay: (provider: string, query: string): Promise<boolean> =>
     isTauri()
       ? invokeCmd<boolean>("ext_play", { provider, query })
@@ -803,11 +893,9 @@ export const bridge = {
           .then(
             (u) =>
               u ??
-              /* the song plays elsewhere (Spotify/SoundCloud/local): find its
-                 official videoclip on YouTube and embed it muted anyway */
-              invokeCmd<string | null>("catalog_video", { artist, title }).catch(
-                () => null,
-              ),
+              /* the song plays elsewhere (Spotify/SoundCloud/local): reuse the
+                 catalog music-video preview lookup for the backdrop */
+              catalogVideoLookup(artist, title).catch(() => null),
           )
       : /* demo preview only: the real official video as a YouTube embed so
          * the videoclip backdrop plays audio + video outside Tauri; the app
