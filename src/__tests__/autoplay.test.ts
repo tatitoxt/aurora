@@ -1,0 +1,106 @@
+import { describe, expect, it } from "vitest";
+import { buildRadioQueue } from "../autoplay";
+import type { QueueItem, Track } from "../bridge";
+
+function track(title: string, artist: string): Track {
+  return {
+    id: `${artist}-${title}`,
+    title,
+    artist,
+    album: "",
+    artworkUrl: "",
+    durationMs: 200_000,
+  };
+}
+
+function item(title: string, artist: string): QueueItem {
+  return { track: track(title, artist), path: `/${artist}/${title}.mp3` };
+}
+
+const rand = () => 0;
+
+describe("buildRadioQueue", () => {
+  it("never replays the ended track and skips recent tracks when fresh alternatives exist", () => {
+    const ended = track("Ended", "Artist A");
+    const radio = buildRadioQueue(
+      [
+        item("Ended", "Artist A"),
+        item("Recent same", "Artist A"),
+        item("Fresh same", "Artist A"),
+        item("Recent other", "Artist B"),
+        item("Fresh other", "Artist C"),
+      ],
+      ended,
+      [
+        { title: "Recent same", artist: "Artist A" },
+        { title: "Recent other", artist: "Artist B" },
+      ],
+      rand,
+    );
+
+    expect(radio.map((it) => it.track.title).slice(0, 2)).toEqual(["Fresh same", "Fresh other"]);
+    expect(radio.some((it) => it.track.title === "Ended")).toBe(false);
+    expect(radio[radio.length - 1]?.track.title).toBe("Recent other");
+  });
+
+  it("keeps same-artist tracks ahead of other artists", () => {
+    const radio = buildRadioQueue(
+      [item("Other", "Artist B"), item("Same", "Artist A"), item("Ended", "Artist A")],
+      track("Ended", "Artist A"),
+      [],
+      rand,
+    );
+
+    expect(radio[0].track.title).toBe("Same");
+    expect(radio[1].track.title).toBe("Other");
+  });
+
+  it("falls back to older tracks rather than stopping in a small or heavily played library", () => {
+    const radio = buildRadioQueue(
+      [item("Ended", "Artist A"), item("Already heard", "Artist A")],
+      track("Ended", "Artist A"),
+      [{ title: "Already heard", artist: "Artist A" }],
+      rand,
+    );
+
+    expect(radio.map((it) => it.track.title)).toEqual(["Already heard"]);
+  });
+
+  it("keeps distinct untagged files that share fallback metadata", () => {
+    const first = item("Song", "Unknown artist");
+    first.track.id = "/a/Song.mp3";
+    first.path = "/a/Song.mp3";
+    const second = item("Song", "Unknown artist");
+    second.track.id = "/b/Song.mp3";
+    second.path = "/b/Song.mp3";
+    const radio = buildRadioQueue(
+      [item("Ended", "Artist A"), first, second],
+      track("Ended", "Artist A"),
+      [],
+      rand,
+    );
+
+    expect(radio).toHaveLength(2);
+  });
+
+  it("does not queue the same library entry twice", () => {
+    const radio = buildRadioQueue(
+      [
+        item("Ended", "Artist A"),
+        item("Copy", "Artist A"),
+        item("Copy", "Artist A"),
+      ],
+      track("Ended", "Artist A"),
+      [],
+      rand,
+    );
+
+    expect(radio).toHaveLength(1);
+  });
+
+  it("returns no radio when the library only contains the ended track", () => {
+    expect(
+      buildRadioQueue([item("Ended", "Artist A")], track("Ended", "Artist A"), [], rand),
+    ).toEqual([]);
+  });
+});
