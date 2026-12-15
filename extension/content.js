@@ -133,7 +133,7 @@ function run(cmd) {
   const btns = BUTTONS[host] || {};
   const el = mediaEl();
   if (cmd === "play-pause") {
-    if (!click(btns.pp) && el) el.paused ? el.play() : el.pause();
+    if (!click(btns.pp) && el) (el.paused || el.ended) ? el.play() : el.pause();
   } else if (cmd === "next") {
     click(btns.next);
   } else if (cmd === "previous") {
