@@ -1,7 +1,7 @@
 import { useI18n } from "../i18n";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { bridge, type Wrapped } from "../bridge";
+import { bridge, subscribe, type Wrapped } from "../bridge";
 import { monthLabel, wrappedModel } from "../wrapped";
 import { ellipsize } from "../share";
 import { formatDuration } from "../lib";
@@ -13,7 +13,11 @@ export default function WrappedPage() {
   const [wrapped, setWrapped] = useState<Wrapped | null>(null);
 
   useEffect(() => {
-    void bridge.getWrapped().then(setWrapped);
+    const refresh = () => {
+      void bridge.getWrapped().then(setWrapped).catch(() => {});
+    };
+    refresh();
+    return subscribe<boolean>("history", refresh);
   }, []);
 
   if (!wrapped) return <div className="glass" />;

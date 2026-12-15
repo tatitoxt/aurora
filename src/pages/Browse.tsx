@@ -260,7 +260,13 @@ export default function Browse() {
   useEffect(() => {
     refresh();
     void bridge.listPlaylists().then(setPlaylists).catch(() => {});
-    void bridge.getStats().then(setStats).catch(() => {});
+    const refreshStats = () => {
+      void bridge
+        .getStats()
+        .then((s) => setStats((p) => (sameJson(p, s) ? p : s)))
+        .catch(() => {});
+    };
+    refreshStats();
     const offQ = subscribe<QueueState>("queue", setQueue);
     /* Playing snapshots stream position updates — only re-poll when
        the meaningful signature changes, or refresh() would run its 4
@@ -300,7 +306,10 @@ export default function Browse() {
       setExt((p) => (sameJson(p, e) ? p : e)),
     );
     const offVolume = subscribe<number>("volume", applyVolume);
-    const offHistory = subscribe<boolean>("history", refresh);
+    const offHistory = subscribe<boolean>("history", () => {
+      refresh();
+      refreshStats();
+    });
     return () => {
       offQ();
       offNp();
