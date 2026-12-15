@@ -1,6 +1,6 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Route, Routes, useLocation, useNavigate } from "react-router-dom";
-import Palette from "./Palette";
+import { PALETTE_EVENT } from "./paletteBus";
 import {
   bridge,
   onFileDrop,
@@ -29,6 +29,7 @@ const Album = lazy(() => import("./pages/Album"));
 const Stats = lazy(() => import("./pages/Stats"));
 const Wrapped = lazy(() => import("./pages/Wrapped"));
 const Visualizer = lazy(() => import("./pages/Visualizer"));
+const Palette = lazy(() => import("./Palette"));
 
 export default function App() {
   const loc = useLocation();
@@ -241,11 +242,59 @@ function UpdateGate() {
 }
 
 /** Ctrl+K palette lives in the player window only — never on the
- * floating HUD/overlay surfaces. */
+ * floating HUD/overlay surfaces. Its command/share/theme code is lazy:
+ * the first shortcut or open event mounts it already open instead of
+ * putting that graph in every initial bundle. */
 function PaletteGate() {
   const loc = useLocation();
-  if (["/hud", "/desklyrics"].includes(loc.pathname)) return null;
-  return <Palette />;
+  const excluded = ["/hud", "/desklyrics"].includes(loc.pathname);
+  const [requested, setRequested] = useState(false);
+  const [paletteReady, setPaletteReady] = useState(false);
+  /* The activation remains pending until the lazy chunk has really mounted;
+   * otherwise an unrelated rerender during the download could swallow the
+   * first Ctrl+K. Later overlay-route remounts must stay closed. */
+  const firstActivation = useRef(true);
+  const paletteMounted = useCallback(() => {
+    firstActivation.current = false;
+    setPaletteReady(true);
+  }, []);
+
+  useEffect(() => {
+    if (!requested || paletteReady) return;
+    // Until the lazy palette can focus its input, the opening shortcut leaves
+    // focus on the page. Treat that brief load as modal: printable keys must
+    // not fire player shortcuts behind the palette.
+    const blockKeys = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    window.addEventListener("keydown", blockKeys, true);
+    return () => window.removeEventListener("keydown", blockKeys, true);
+  }, [requested, paletteReady]);
+
+  useEffect(() => {
+    if (excluded || requested) return;
+    const activate = () => setRequested(true);
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        activate();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener(PALETTE_EVENT, activate);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener(PALETTE_EVENT, activate);
+    };
+  }, [excluded, requested]);
+
+  if (excluded || !requested) return null;
+  return (
+    <Suspense fallback={null}>
+      <Palette initialOpen={firstActivation.current} onMount={paletteMounted} />
+    </Suspense>
+  );
 }
 
 /** Keep the route glued to the real window fullscreen state: any exit

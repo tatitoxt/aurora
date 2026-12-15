@@ -10,6 +10,9 @@ import {
 import { openShare } from "./ShareCard";
 import { THEMES } from "./themes";
 import { useT } from "./i18n";
+import { PALETTE_EVENT } from "./paletteBus";
+
+export { PALETTE_EVENT, openPalette } from "./paletteBus";
 
 interface Item {
   id: string;
@@ -64,14 +67,12 @@ export function fuzzy(query: string, text: string): number {
   return fuzzyRaw(foldSearchText(query), foldSearchText(text));
 }
 
-export const PALETTE_EVENT = "noctbeat:palette";
-export function openPalette() {
-  window.dispatchEvent(new CustomEvent(PALETTE_EVENT));
-}
-
 /** Ctrl/Cmd+K command palette: app commands plus every queued track. */
-export default function Palette() {
-  const [open, setOpen] = useState(false);
+export default function Palette({
+  initialOpen = false,
+  onMount,
+}: { initialOpen?: boolean; onMount?: () => void } = {}) {
+  const [open, setOpen] = useState(initialOpen);
   const [query, setQuery] = useState("");
   const [sel, setSel] = useState(0);
   const [queue, setQueue] = useState<QueueState>({ items: [], currentIndex: null });
@@ -81,6 +82,10 @@ export default function Palette() {
   const nav = useNavigate();
   const loc = useLocation();
   const tr = useT();
+
+  useEffect(() => {
+    onMount?.();
+  }, [onMount]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
