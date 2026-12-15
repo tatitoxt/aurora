@@ -293,6 +293,12 @@ impl LocalPlayer {
     /// Arm or disarm the end-of-track sleep timer.
     pub fn set_pause_at_end(&mut self, armed: bool) {
         self.pause_at_end = armed;
+        if armed && self.xfade_armed.take().is_some() {
+            // A fade armed before the timer must not leak the next track
+            // past the natural end: abort it so the current track finishes
+            // cleanly instead of playing on under the paused state.
+            self.audio.cancel_crossfade();
+        }
     }
 
     /// Consume the one-shot fired latch: the app layer clears the persisted
@@ -545,6 +551,8 @@ impl LocalPlayer {
                 self.pause_at_end = false;
                 self.end_pause_fired = true;
                 self.xfade_armed = None;
+                self.audio.pause();
+                self.audio.cancel_crossfade();
                 self.status = PlaybackStatus::Paused;
             } else if self.repeat == RepeatMode::One {
                 if let Some(i) = self.index {
@@ -1264,5 +1272,29 @@ mod tests {
         let np = p.tick();
         assert_eq!(np.track.unwrap().title, "two");
         assert_eq!(np.status, PlaybackStatus::Playing);
+    }
+
+    #[test]
+    fn arming_end_of_track_cancels_in_flight_crossfade() {
+        let (mut p, audio) = player();
+        p.set_queue(vec![item("one"), item("two")]);
+        p.set_crossfade_ms(5_000);
+        p.play_index(0).unwrap();
+        audio.pos.store(59_000, Ordering::SeqCst);
+        p.tick();
+        assert!(audio.xfaded.lock().unwrap().is_some());
+        p.set_pause_at_end(true);
+        assert!(audio.xfaded.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn end_of_track_fire_pauses_the_sink() {
+        let (mut p, audio) = player();
+        p.set_queue(vec![item("one")]);
+        p.play_index(0).unwrap();
+        p.set_pause_at_end(true);
+        audio.finished.store(true, Ordering::SeqCst);
+        p.tick();
+        assert!(!audio.playing.load(Ordering::SeqCst));
     }
 }
