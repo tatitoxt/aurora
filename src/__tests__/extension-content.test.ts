@@ -2,12 +2,13 @@ import { beforeEach, describe, expect, it } from "vitest";
 import source from "../../extension/content.js?raw";
 
 type ContentApi = {
+  collect: () => { playing: boolean; progressing: boolean };
   mediaEl: () => HTMLMediaElement | null;
   reportPlaybackEvent: (ev: { target: EventTarget; type: string }) => void;
 };
 
 function loadContent(): ContentApi {
-  return new Function(`${source}; return { mediaEl, reportPlaybackEvent };`)() as ContentApi;
+  return new Function(`${source}; return { collect, mediaEl, reportPlaybackEvent };`)() as ContentApi;
 }
 
 function media(
@@ -60,6 +61,14 @@ describe("Noctbeat Bridge media selection", () => {
     const only = media("audio");
     const api = loadContent();
     expect(api.mediaEl()).toBe(only);
+  });
+
+
+  it("reports an ended element as inactive even when paused stays false", () => {
+    media("audio", { paused: false, ended: true, currentTime: 180, duration: 180 });
+    const api = loadContent();
+    expect(api.collect().playing).toBe(false);
+    expect(api.collect().progressing).toBe(false);
   });
 
   it("prefers the audible element over an earlier hidden preload node", () => {

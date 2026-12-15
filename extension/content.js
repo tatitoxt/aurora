@@ -117,8 +117,8 @@ function collect() {
     durationMs: el && isFinite(el.duration) ? Math.round(el.duration * 1000) : 0,
     positionMs: el ? Math.round(el.currentTime * 1000) : 0,
     playbackRate: el ? el.playbackRate : 1,
-    playing: el ? !el.paused : false,
-    progressing: el ? !el.paused && !el.seeking && el.readyState >= 3 : false,
+    playing: el ? !el.paused && !el.ended : false,
+    progressing: el ? !el.paused && !el.ended && !el.seeking && el.readyState >= 3 : false,
     url: location.href,
   };
 }
