@@ -51,13 +51,15 @@ const trackKey = (title: string, artist: string) =>
   JSON.stringify([title.trim().toLowerCase(), artist.trim().toLowerCase()]);
 
 /** Choose the next radio queue: fresh same-artist tracks first, then fresh
- * library tracks. Recently heard tracks only fill the remaining slots, and
- * the exact ended library item is never eligible for immediate replay. */
+ * tracks from the listener's top artists, then the fresh library. Recently
+ * heard tracks only fill the remaining slots, and the exact ended library
+ * item is never eligible for immediate replay. */
 export function buildRadioQueue(
   items: QueueItem[],
   ended: Track,
   recent: Pick<PlayRecord, "title" | "artist">[] = [],
   rand: () => number = Math.random,
+  preferredArtists: string[] = [],
 ): QueueItem[] {
   const artist = ended.artist.trim().toLowerCase();
   const seen = new Set([ended.id]);
@@ -77,14 +79,27 @@ export function buildRadioQueue(
   const recentKeys = new Set(recent.map((r) => trackKey(r.title, r.artist)));
   const isRecent = (it: QueueItem) =>
     recentKeys.has(trackKey(it.track.title, it.track.artist));
+  const preferred = new Set(
+    preferredArtists
+      .map((artist) => artist.trim().toLowerCase())
+      // Missing tags share this sentinel across unrelated files, so it is a
+      // metadata fallback rather than a meaningful favorite-artist affinity.
+      .filter((artist) => artist && artist !== "unknown artist"),
+  );
+  const isPreferred = (it: QueueItem) =>
+    preferred.has(it.track.artist.trim().toLowerCase());
   const freshSame = sameArtist.filter((it) => !isRecent(it));
-  const freshRest = otherArtists.filter((it) => !isRecent(it));
+  const freshPreferred = otherArtists.filter((it) => !isRecent(it) && isPreferred(it));
+  const freshRest = otherArtists.filter((it) => !isRecent(it) && !isPreferred(it));
   const staleSame = sameArtist.filter(isRecent);
-  const staleRest = otherArtists.filter(isRecent);
+  const stalePreferred = otherArtists.filter((it) => isRecent(it) && isPreferred(it));
+  const staleRest = otherArtists.filter((it) => isRecent(it) && !isPreferred(it));
   return [
     ...shuffled(freshSame, rand),
+    ...shuffled(freshPreferred, rand),
     ...shuffled(freshRest, rand),
     ...shuffled(staleSame, rand),
+    ...shuffled(stalePreferred, rand),
     ...shuffled(staleRest, rand),
   ].slice(0, 30);
 }
@@ -112,10 +127,17 @@ export function useRadioAutoplay(active = true) {
       void Promise.all([
         bridge.libraryTracks(),
         bridge.recentPlays(30).catch((): PlayRecord[] => []),
+        bridge.getStats().catch(() => null),
       ])
-        .then(([items, recent]) => {
+        .then(([items, recent, stats]) => {
           if (items.length === 0) return;
-          const radio = buildRadioQueue(items, ended, recent);
+          const radio = buildRadioQueue(
+            items,
+            ended,
+            recent,
+            Math.random,
+            stats?.topArtists.map((artist) => artist.name) ?? [],
+          );
           if (radio.length === 0) return;
           return bridge.playItems(radio, 0).then(() => {
             window.dispatchEvent(new Event(EVENT));
