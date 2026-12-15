@@ -836,7 +836,15 @@ fn get_wrapped(state: State<AppState>, tz_offsets: Vec<TzOffsetChange>) -> Resul
 fn clear_history(state: State<AppState>) -> Result<(), String> {
     let mut h = state.history.lock().map_err(|e| e.to_string())?;
     h.records.clear();
-    h.save(&state.history_path).map_err(|e| e.to_string())
+    let saved = h.save(&state.history_path);
+    drop(h);
+    // The in-flight listen predates the wipe: re-flushing it at track end
+    // would resurrect history the user just asked to delete. Accounting
+    // restarts cleanly at the next observed playback state.
+    if let Ok(mut l) = state.listen.lock() {
+        l.clear_listen();
+    }
+    saved.map_err(|e| e.to_string())
 }
 
 #[derive(Serialize, Clone)]
@@ -898,19 +906,37 @@ fn storage_info() -> Vec<StorageEntry> {
 /// always safe; history is the user's listening record and is only
 /// cleared on explicit request.
 #[tauri::command]
-fn clear_storage(state: State<AppState>, key: String) -> Result<(), String> {
+fn clear_storage(app: tauri::AppHandle, state: State<AppState>, key: String) -> Result<(), String> {
     let dir = config_dir();
     match key.as_str() {
         "history" => {
             let mut h = state.history.lock().map_err(|e| e.to_string())?;
             h.records.clear();
-            h.save(&state.history_path).map_err(|e| e.to_string())
+            let saved = h.save(&state.history_path);
+            drop(h);
+            if let Ok(mut l) = state.listen.lock() {
+                l.clear_listen();
+            }
+            saved.map_err(|e| e.to_string())
         }
         "lyrics" | "artwork" => {
             let sub = if key == "lyrics" { "lyrics" } else { "art" };
             let target = dir.join(sub);
             if target.exists() {
                 std::fs::remove_dir_all(&target).map_err(|e| e.to_string())?;
+            }
+            if key == "artwork" {
+                // Artwork file names are content-derived, so a read-only
+                // rescan rewrites the exact paths the queue already
+                // references — covers come back without touching playback.
+                // (The tag cache treats missing artwork files as poisoned,
+                // which is what forces re-extraction.)
+                std::thread::spawn(move || {
+                    let st = app.state::<AppState>();
+                    if let Ok(dir) = resolve_music_dir(&st, None) {
+                        scan_library_cached(&st, &dir);
+                    }
+                });
             }
             Ok(())
         }
