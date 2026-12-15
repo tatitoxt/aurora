@@ -71,6 +71,14 @@ impl NowPlayingSource for SmtcSource {
                 _ => PlaybackStatus::Stopped,
             })
             .unwrap_or(PlaybackStatus::Stopped);
+        let duration_ms = timeline
+            .as_ref()
+            .and_then(|t| t.EndTime().ok().map(ms))
+            .unwrap_or(0);
+        let position_ms = timeline
+            .as_ref()
+            .and_then(|t| t.Position().ok().map(ms))
+            .unwrap_or(0);
         let track = if title.is_empty() {
             None
         } else {
@@ -82,15 +90,14 @@ impl NowPlayingSource for SmtcSource {
                 // SMTC thumbnails are streams, not URLs; decoded artwork is a
                 // later milestone. Empty for now.
                 artwork_url: String::new(),
-                duration_ms: timeline.and_then(|t| t.EndTime().ok().map(ms)).unwrap_or(0),
+                duration_ms,
             })
         };
         Ok(NowPlaying {
             track,
             status,
-            position_ms: timeline
-                .and_then(|t| t.Position().ok().map(ms))
-                .unwrap_or(0),
+            position_ms,
+            source_position_ms: None,
             source: "smtc".into(),
             updated_at_ms: super::now_ms(),
         })
@@ -99,7 +106,7 @@ impl NowPlayingSource for SmtcSource {
     fn control(&mut self, cmd: Control) -> Result<(), MediaError> {
         let session = self.session()?;
         match cmd {
-            Control::PlayPause => session.TryPlayPauseAsync(),
+            Control::PlayPause => session.TryTogglePlayPauseAsync(),
             Control::Next => session.TrySkipNextAsync(),
             Control::Previous => session.TrySkipPreviousAsync(),
         }

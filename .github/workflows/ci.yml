@@ -22,6 +22,21 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
 
+  core-platform-check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # Platform media backends are cfg-gated on Linux CI. Native cargo
+      # checks keep macOS osascript and Windows SMTC compiling without paying
+      # for full Tauri bundling on every PR.
+      - run: cargo check -p noctbeat-core
+
   frontend:
     runs-on: ubuntu-latest
     steps:
