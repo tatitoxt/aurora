@@ -143,12 +143,18 @@ pub fn extract_palette_bytes(bytes: &[u8]) -> Result<Palette, image::ImageError>
     // K-means cost scales with pixel count, while accent extraction does not
     // need album-art detail. Analyze at most a 128px thumbnail so multi-megapixel
     // covers do not turn every first-time track change into a CPU spike.
-    let img = image::load_from_memory(bytes)?
-        .thumbnail(
+    let decoded = image::load_from_memory(bytes)?;
+    let img = if decoded.width() > PALETTE_ANALYSIS_MAX_DIMENSION
+        || decoded.height() > PALETTE_ANALYSIS_MAX_DIMENSION
+    {
+        decoded.thumbnail(
             PALETTE_ANALYSIS_MAX_DIMENSION,
             PALETTE_ANALYSIS_MAX_DIMENSION,
         )
-        .to_rgb8();
+    } else {
+        decoded
+    }
+    .to_rgb8();
     let (w, h) = img.dimensions();
     Ok(extract_palette(img.as_raw(), w, h))
 }
