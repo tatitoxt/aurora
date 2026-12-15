@@ -617,9 +617,10 @@ mod tests {
         }
         wait_for_connections(&relay, MAX_CONNECTIONS);
 
+        // The cap is enforced before HTTP parsing. Do not send a request in
+        // this probe: unread bytes can race the server's close and produce a
+        // TCP reset even though the connection was rejected correctly.
         let mut denied_stream = TcpStream::connect(&relay.addr).unwrap();
-        let _ = denied_stream
-            .write_all(post_request("overflow-room", "secret", "203.0.113.50").as_bytes());
         let mut denied = String::new();
         let _ = denied_stream.read_to_string(&mut denied);
         assert!(

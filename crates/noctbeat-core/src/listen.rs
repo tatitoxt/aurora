@@ -1685,8 +1685,17 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
 
+        // The cap is enforced before HTTP parsing. Do not send a request in
+        // this probe: unread bytes can race the server's close and produce a
+        // TCP reset even though the connection was rejected correctly.
+        let mut denied_stream = TcpStream::connect(("127.0.0.1", host.port)).unwrap();
+        denied_stream
+            .set_read_timeout(Some(Duration::from_secs(1)))
+            .unwrap();
+        let mut denied = String::new();
+        let _ = denied_stream.read_to_string(&mut denied);
         assert!(
-            raw_get(host.port, &host.key).starts_with("HTTP/1.1 429 Too Many Requests"),
+            denied.starts_with("HTTP/1.1 429 Too Many Requests"),
             "overflow connection must be rejected"
         );
 
