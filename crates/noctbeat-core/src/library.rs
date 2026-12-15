@@ -141,7 +141,9 @@ struct CachedTrack {
 
 const TAG_CACHE_VERSION: u32 = 1;
 const MAX_PERSISTED_CACHE_BYTES: u64 = 64 * 1024 * 1024;
-const MAX_PERSISTED_ENTRIES: usize = 100_000;
+// Enough for very large consumer libraries while still bounding resident
+// metadata instead of scaling without limit.
+const MAX_TAG_CACHE_ENTRIES: usize = 20_000;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -276,14 +278,28 @@ fn probe_misses(misses: Vec<ScanMiss>) -> Vec<ProbedMiss> {
 /// Metadata-aware tag cache. Walking the library is cheap compared with
 /// probing/decoding every audio file; unchanged files reuse their tags while
 /// edits invalidate through length + mtime, so repeated artist/album/radio
-/// scans stay correct without paying the full scan cost again.
-#[derive(Default)]
+/// scans stay correct without paying the full scan cost again. The index is
+/// LRU-bounded so huge libraries cannot grow resident memory without limit.
 pub struct TagCache {
-    entries: std::collections::HashMap<PathBuf, CachedTrack>,
+    entries: lru::LruCache<PathBuf, CachedTrack>,
     reads: usize,
     persist_path: Option<PathBuf>,
     persisted_loaded: bool,
     dirty: bool,
+}
+
+impl Default for TagCache {
+    fn default() -> Self {
+        Self {
+            entries: lru::LruCache::new(
+                std::num::NonZeroUsize::new(MAX_TAG_CACHE_ENTRIES).unwrap(),
+            ),
+            reads: 0,
+            persist_path: None,
+            persisted_loaded: false,
+            dirty: false,
+        }
+    }
 }
 
 impl TagCache {
@@ -319,28 +335,45 @@ impl TagCache {
         if persisted.version != TAG_CACHE_VERSION {
             return;
         }
-        for entry in persisted.entries.into_iter().take(MAX_PERSISTED_ENTRIES) {
+        // Cache files written by this version are newest→oldest. Loading in
+        // reverse restores that recency; if an oversized legacy file is read,
+        // inserting newer entries last naturally evicts the oldest excess.
+        for entry in persisted.entries.into_iter().rev() {
             if entry.path.is_empty() {
                 continue;
             }
             let modified = std::time::UNIX_EPOCH
                 + std::time::Duration::new(entry.modified_secs, entry.modified_nanos);
-            self.entries.insert(
+            self.insert_cached(
                 PathBuf::from(entry.path),
-                CachedTrack {
+                FileStamp {
                     len: entry.len,
                     modified: Some(modified),
-                    track: entry.track,
+                    exists: true,
                 },
+                entry.track,
             );
         }
+        self.dirty = false;
+    }
+
+    fn insert_cached(&mut self, path: PathBuf, stamp: FileStamp, track: Track) {
+        self.entries.put(
+            path,
+            CachedTrack {
+                len: stamp.len,
+                modified: stamp.modified,
+                track,
+            },
+        );
+        self.dirty = true;
     }
 
     fn persist(&mut self) -> std::io::Result<()> {
         let Some(path) = self.persist_path.clone() else {
             return Ok(());
         };
-        let mut entries = self
+        let entries = self
             .entries
             .iter()
             .filter_map(|(path, cached)| {
@@ -355,8 +388,6 @@ impl TagCache {
                 })
             })
             .collect::<Vec<_>>();
-        entries.sort_by(|a, b| a.path.cmp(&b.path));
-        entries.truncate(MAX_PERSISTED_ENTRIES);
         let persisted = PersistedTagCache {
             version: TAG_CACHE_VERSION,
             entries,
@@ -395,16 +426,14 @@ impl TagCache {
         }
     }
 
-    fn cached_track(&self, path: &Path, stamp: &FileStamp) -> Option<Track> {
-        let cached = self.entries.get(path)?;
-        if cached.len == stamp.len
-            && cached.modified == stamp.modified
-            && persisted_artwork_usable(&cached.track.artwork_url)
-        {
-            Some(cached.track.clone())
-        } else {
-            None
-        }
+    fn cached_track(&mut self, path: &Path, stamp: &FileStamp) -> Option<Track> {
+        // LruCache::get marks hits most-recently used as a side effect.
+        self.entries.get(path).and_then(|cached| {
+            (cached.len == stamp.len
+                && cached.modified == stamp.modified
+                && persisted_artwork_usable(&cached.track.artwork_url))
+            .then(|| cached.track.clone())
+        })
     }
 
     /// Tags for one file, re-probing only when its file metadata changed.
@@ -417,15 +446,7 @@ impl TagCache {
         let track = tag_track(path);
         self.reads += 1;
         if stamp.cacheable() && FileStamp::of(path) == stamp {
-            self.entries.insert(
-                path.to_path_buf(),
-                CachedTrack {
-                    len: stamp.len,
-                    modified: stamp.modified,
-                    track: track.clone(),
-                },
-            );
-            self.dirty = true;
+            self.insert_cached(path.to_path_buf(), stamp, track.clone());
         }
         track
     }
@@ -458,15 +479,7 @@ impl TagCache {
         self.reads += probed.len();
         for miss in probed {
             if miss.cacheable {
-                self.entries.insert(
-                    miss.path.clone(),
-                    CachedTrack {
-                        len: miss.stamp.len,
-                        modified: miss.stamp.modified,
-                        track: miss.track.clone(),
-                    },
-                );
-                self.dirty = true;
+                self.insert_cached(miss.path.clone(), miss.stamp, miss.track.clone());
             }
             tracks[miss.index] = Some(miss.track);
         }
@@ -670,6 +683,100 @@ mod tests {
         std::fs::remove_file(&file).unwrap();
         assert!(cache.scan(&root).is_empty());
         assert!(cache.entries.is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn test_stamp() -> FileStamp {
+        FileStamp {
+            len: 1,
+            modified: Some(std::time::UNIX_EPOCH),
+            exists: true,
+        }
+    }
+
+    fn test_track(title: &str) -> Track {
+        Track {
+            id: title.into(),
+            title: title.into(),
+            artist: "Artist".into(),
+            album: "Album".into(),
+            artwork_url: String::new(),
+            duration_ms: 1_000,
+        }
+    }
+
+    #[test]
+    fn tag_cache_evicts_oldest_entries_at_the_memory_cap() {
+        let mut cache = TagCache::default();
+        for i in 0..(MAX_TAG_CACHE_ENTRIES + 2) {
+            cache.insert_cached(
+                PathBuf::from(format!("/music/{i:05}.mp3")),
+                test_stamp(),
+                test_track(&format!("Track {i}")),
+            );
+        }
+
+        assert_eq!(cache.entries.len(), MAX_TAG_CACHE_ENTRIES);
+        assert!(!cache.entries.contains(Path::new("/music/00000.mp3")));
+        assert!(!cache.entries.contains(Path::new("/music/00001.mp3")));
+        assert!(cache.entries.contains(Path::new("/music/00002.mp3")));
+        assert!(cache.entries.contains(Path::new("/music/20001.mp3")));
+    }
+
+    #[test]
+    fn tag_cache_hit_makes_entry_most_recently_used() {
+        let mut cache = TagCache::default();
+        for i in 0..MAX_TAG_CACHE_ENTRIES {
+            cache.insert_cached(
+                PathBuf::from(format!("/music/{i:05}.mp3")),
+                test_stamp(),
+                test_track(&format!("Track {i}")),
+            );
+        }
+        let first = PathBuf::from("/music/00000.mp3");
+        assert!(cache.cached_track(&first, &test_stamp()).is_some());
+
+        cache.insert_cached(
+            PathBuf::from("/music/new.mp3"),
+            test_stamp(),
+            test_track("New"),
+        );
+
+        assert!(cache.entries.contains(&first));
+        assert!(!cache.entries.contains(Path::new("/music/00001.mp3")));
+        assert_eq!(cache.entries.len(), MAX_TAG_CACHE_ENTRIES);
+    }
+
+    #[test]
+    fn persistent_cache_preserves_lru_order() {
+        let root = std::env::temp_dir().join(format!("noctbeat-lru-cache-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let cache_file = root.join("tag-cache.json");
+        let first = PathBuf::from("/music/00000.mp3");
+
+        {
+            let mut cache = TagCache::persistent(&cache_file);
+            for i in 0..MAX_TAG_CACHE_ENTRIES {
+                cache.insert_cached(
+                    PathBuf::from(format!("/music/{i:05}.mp3")),
+                    test_stamp(),
+                    test_track(&format!("Track {i}")),
+                );
+            }
+            assert!(cache.cached_track(&first, &test_stamp()).is_some());
+            cache.persist().unwrap();
+        }
+        {
+            let mut cache = TagCache::persistent(&cache_file);
+            cache.ensure_persisted_loaded();
+            cache.insert_cached(
+                PathBuf::from("/music/new.mp3"),
+                test_stamp(),
+                test_track("New"),
+            );
+            assert!(cache.entries.contains(&first));
+            assert!(!cache.entries.contains(Path::new("/music/00001.mp3")));
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 }
