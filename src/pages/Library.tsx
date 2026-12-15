@@ -462,11 +462,17 @@ export default function Library({ embedded = false }: { embedded?: boolean }) {
           {queue.items.map((item, i) => {
             const current = queue.currentIndex === i;
             return (
-              <button
-                key={item.path}
+              <div
+                key={`${item.path}-${i}`}
                 className={`lib__row lib__row--num ${current ? "lib__row--current" : ""}`}
-                onClick={() => void bridge.playQueueIndex(i).then(refresh)}
               >
+                <button
+                  type="button"
+                  className="lib__rowhit"
+                  title={`${item.track.title} — ${item.track.artist}`}
+                  aria-label={`${item.track.title} — ${item.track.artist}`}
+                  onClick={() => void bridge.playQueueIndex(i).then(refresh)}
+                />
                 <span className="lib__idx">
                   {current && playing ? (
                     <span className="lib__eq" aria-hidden>
@@ -490,9 +496,8 @@ export default function Library({ embedded = false }: { embedded?: boolean }) {
                   </Link>
                 </span>
                 <span className="lib__dur">
-                  <span
-                    role="button"
-                    tabIndex={0}
+                  <button
+                    type="button"
                     className={`lib__act lib__heart ${favSet.has(`local:${item.track.id}`) ? "lib__heart--on" : ""}`}
                     aria-label={favSet.has(`local:${item.track.id}`) ? t("fs.unlike") : t("fs.like")}
                     title={favSet.has(`local:${item.track.id}`) ? t("fs.unlike") : t("fs.like")}
@@ -500,18 +505,12 @@ export default function Library({ embedded = false }: { embedded?: boolean }) {
                       e.stopPropagation();
                       likeQueued(item);
                     }}
-                    onKeyDown={(e) => {
-                      if (e.key !== "Enter" && e.key !== " ") return;
-                      e.preventDefault();
-                      e.stopPropagation();
-                      likeQueued(item);
-                    }}
                   >
                     <Heart size={12} weight={favSet.has(`local:${item.track.id}`) ? "fill" : "regular"} />
-                  </span>
+                  </button>
                   {item.track.durationMs ? formatTime(item.track.durationMs) : ""}
                 </span>
-              </button>
+              </div>
             );
           })}
         </div>

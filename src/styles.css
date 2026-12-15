@@ -340,12 +340,25 @@ body {
 }
 .lib { display: flex; flex-direction: column; gap: 3px; padding: 0 6px; }
 .lib__row {
+  position: relative;
   display: grid; grid-template-columns: auto 1fr auto; grid-template-rows: auto auto;
   gap: 1px 9px; align-items: center;
   background: none; border: none; border-radius: 6px;
   padding: 4px 8px 4px 4px; cursor: pointer; text-align: left;
   font: inherit; color: var(--text);
   transition: background .15s ease;
+}
+.lib__rowhit {
+  position: absolute; inset: 0; z-index: 1;
+  border: none; padding: 0; border-radius: inherit;
+  background: transparent; cursor: pointer;
+}
+.lib__rowhit:focus-visible {
+  outline: 2px solid var(--sys-accent, rgba(255, 255, 255, 0.55));
+  outline-offset: -2px;
+}
+.lib__row .brw__prevbtn, .lib__row .lib__artist, .lib__row .lib__heart {
+  position: relative; z-index: 2;
 }
 .lib__row:hover { background: rgba(255,255,255,.06); }
 .lib__row--current { background: rgba(255, 255, 255, 0.09); }
@@ -2954,6 +2967,7 @@ select { color-scheme: dark; }
 .brw__nav--drop { outline: 1.5px dashed var(--text); outline-offset: -2px; }
 
 .brw__prevbtn {
+  background: none; padding: 0; font: inherit;
   display: inline-flex; align-items: center; justify-content: center;
   width: 28px; height: 28px; margin: -4px 0; border-radius: 50%; cursor: pointer;
   font-size: 8px; color: var(--muted); border: 1px solid var(--hair);

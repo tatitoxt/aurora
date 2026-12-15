@@ -120,7 +120,7 @@ export default function HomeView({
     <div className="brw__grid">
       {queue.items.slice(0, 12).map((item, i) => (
         <button
-          key={item.path}
+          key={`${item.path}-${i}`}
           className="brw__card"
           title={`${item.track.title} — ${item.track.artist}`}
           onClick={() => void bridge.playQueueIndex(i)}

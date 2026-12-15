@@ -158,17 +158,18 @@ export default function ArtistView({
             </button>
           )}
           {songs.map((s, i) => (
-            <button
-              className="lib__row"
-              key={`${s.title}-${album}-${i}`}
-              title={s.title}
-              onClick={() => playExternal(`${s.title} ${s.artist}`)}
-            >
+            <div className="lib__row" key={`${s.title}-${album}-${i}`}>
+              <button
+                type="button"
+                className="lib__rowhit"
+                title={s.title}
+                aria-label={s.title}
+                onClick={() => playExternal(`${s.title} ${s.artist}`)}
+              />
               <span className="lib__idx">
                 {s.previewUrl ? (
-                  <span
-                    role="button"
-                    tabIndex={0}
+                  <button
+                    type="button"
                     className={`brw__prevbtn ${previewing === s.previewUrl ? "on" : ""}`}
                     aria-label={t("brw.preview")}
                     title={t("brw.preview")}
@@ -176,16 +177,9 @@ export default function ArtistView({
                       e.stopPropagation();
                       togglePreview(s.previewUrl!);
                     }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        togglePreview(s.previewUrl!);
-                      }
-                    }}
                   >
                     {previewing === s.previewUrl ? "❚❚" : "▶"}
-                  </span>
+                  </button>
                 ) : (
                   i + 1
                 )}
@@ -195,7 +189,7 @@ export default function ArtistView({
               <span className="lib__dur">
                 {s.durationMs ? formatTime(s.durationMs) : ""}
               </span>
-            </button>
+            </div>
           ))}
         </Fragment>
       ))}
