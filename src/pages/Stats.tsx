@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { bridge, subscribe, type Stats } from "../bridge";
 import { useI18n } from "../i18n";
 import ArtBackdrop from "../ArtBackdrop";
@@ -10,6 +10,11 @@ import { formatDuration } from "../lib";
  * artists from the persisted play history. */
 export default function Stats() {
   const { t, lang } = useI18n();
+  const location = useLocation();
+  const backTo =
+    (location.state as { from?: string } | null)?.from === "browse"
+      ? "/browse"
+      : "/";
   const [stats, setStats] = useState<Stats | null>(null);
   const fmtDur = (ms: number) => formatDuration(ms, lang);
 
@@ -42,7 +47,7 @@ export default function Stats() {
               <Link to="/wrapped" className="pagehead__link">
                 {t("stats.recap")}
               </Link>
-              <Link to="/" className="pagehead__link">
+              <Link to={backTo} className="pagehead__link">
                 {t("nav.back")}
               </Link>
             </span>

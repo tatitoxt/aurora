@@ -121,6 +121,17 @@ test("stats and recap follow the selected language", async ({ page }) => {
   await expect(page.locator(".settings")).toContainText("Mejor día:");
 });
 
+test("home surfaces listening stats and back returns to browse", async ({ page }) => {
+  await page.goto(`${APP}/#/browse`);
+  await expect(page.getByText("Your top tracks")).toBeVisible();
+  await page.getByRole("link", { name: "Listening stats" }).first().click();
+  await expect(page).toHaveURL(/#\/stats$/);
+  await expect(page.locator(".pagehead__name")).toHaveText("Listening stats");
+  await page.getByRole("link", { name: "Back" }).click();
+  await expect(page).toHaveURL(/#\/browse$/);
+  await expect(page.locator(".brw__greet")).toBeVisible();
+});
+
 test("premium activation explains an empty license key", async ({ page }) => {
   await page.goto(`${APP}/#/settings`);
   await page.getByRole("button", { name: "Activate" }).click();
