@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::media::{now_ms, sanitize_playback_rate, NowPlaying, PlaybackStatus, Track};
-use crate::net::{find, read_chunk, ConnectionGuard};
+use crate::net::{find, read_chunk};
 
 pub const LISTEN_PORT: u16 = 17894;
 /// Default public relay for "Host web" — override with `NOCTBEAT_RELAY`.
@@ -31,6 +31,10 @@ const MAX_PEERS: usize = 256;
 /// live connection threads so a hostile LAN client cannot exhaust the host.
 const MAX_HEAD: usize = 4 * 1024;
 const MAX_CONNECTIONS: usize = 32;
+/// One LAN machine normally needs one follower connection at a time, but
+/// keep headroom for a second profile and reconnect overlap. The global cap
+/// alone would let one unauthenticated peer occupy every worker slot.
+const MAX_CONNECTIONS_PER_IP: usize = 8;
 const HEADER_TIMEOUT: Duration = Duration::from_secs(2);
 /// Position error above which the follower hard-seeks to the host.
 pub const DRIFT_MS: u64 = 1_500;
@@ -317,9 +321,11 @@ impl Host {
         }));
         let alive = Arc::new(AtomicBool::new(true));
         let active = Arc::new(AtomicUsize::new(0));
+        let active_by_ip = Arc::new(Mutex::new(HashMap::new()));
         let s = Arc::clone(&shared);
         let a = Arc::clone(&alive);
         let act = Arc::clone(&active);
+        let act_ip = Arc::clone(&active_by_ip);
         std::thread::spawn(move || {
             while a.load(Ordering::Relaxed) {
                 match listener.accept() {
@@ -330,23 +336,28 @@ impl Host {
                         if stream.set_nonblocking(false).is_err() {
                             continue;
                         }
-                        if act.load(Ordering::Relaxed) >= MAX_CONNECTIONS {
+                        let ip = peer.ip().to_string();
+                        if !admit_connection(&act, &act_ip, &ip) {
                             let mut stream = stream;
                             write_empty_response(&mut stream, 429, "Too Many Requests");
                             continue;
                         }
-                        act.fetch_add(1, Ordering::Relaxed);
                         // Per-connection thread: an idle client that never
                         // finishes its request must not stall other peers.
                         let s2 = Arc::clone(&s);
-                        let ip = peer.ip().to_string();
                         let act2 = Arc::clone(&act);
+                        let act_ip2 = Arc::clone(&act_ip);
+                        let worker_ip = ip.clone();
                         let spawned = std::thread::Builder::new().spawn(move || {
-                            let _guard = ConnectionGuard(act2);
-                            serve_state(stream, &s2, ip);
+                            let _guard = LanConnectionGuard {
+                                active: act2,
+                                active_by_ip: act_ip2,
+                                ip: worker_ip.clone(),
+                            };
+                            serve_state(stream, &s2, worker_ip);
                         });
                         if spawned.is_err() {
-                            act.fetch_sub(1, Ordering::Relaxed);
+                            release_connection(&act, &act_ip, &ip);
                         }
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
@@ -409,6 +420,50 @@ impl Host {
 impl Drop for Host {
     fn drop(&mut self) {
         self.alive.store(false, Ordering::Relaxed);
+    }
+}
+
+fn admit_connection(
+    active: &AtomicUsize,
+    active_by_ip: &Mutex<HashMap<String, usize>>,
+    ip: &str,
+) -> bool {
+    if active.load(Ordering::Relaxed) >= MAX_CONNECTIONS {
+        return false;
+    }
+    let mut by_ip = active_by_ip.lock().unwrap();
+    if by_ip.get(ip).copied().unwrap_or(0) >= MAX_CONNECTIONS_PER_IP {
+        return false;
+    }
+    active.fetch_add(1, Ordering::Relaxed);
+    *by_ip.entry(ip.to_string()).or_insert(0) += 1;
+    true
+}
+
+fn release_connection(
+    active: &AtomicUsize,
+    active_by_ip: &Mutex<HashMap<String, usize>>,
+    ip: &str,
+) {
+    active.fetch_sub(1, Ordering::Relaxed);
+    let mut by_ip = active_by_ip.lock().unwrap();
+    if let Some(count) = by_ip.get_mut(ip) {
+        *count -= 1;
+        if *count == 0 {
+            by_ip.remove(ip);
+        }
+    }
+}
+
+struct LanConnectionGuard {
+    active: Arc<AtomicUsize>,
+    active_by_ip: Arc<Mutex<HashMap<String, usize>>>,
+    ip: String,
+}
+
+impl Drop for LanConnectionGuard {
+    fn drop(&mut self) {
+        release_connection(&self.active, &self.active_by_ip, &self.ip);
     }
 }
 
@@ -1572,14 +1627,36 @@ mod tests {
     }
 
     #[test]
-    fn lan_host_connection_cap_rejects_overflow_and_recovers() {
+    fn lan_host_admission_caps_globally_and_per_ip() {
+        let active = AtomicUsize::new(0);
+        let by_ip = Mutex::new(HashMap::new());
+        for _ in 0..MAX_CONNECTIONS_PER_IP {
+            assert!(admit_connection(&active, &by_ip, "10.0.0.1"));
+        }
+        assert!(
+            !admit_connection(&active, &by_ip, "10.0.0.1"),
+            "one peer must not monopolize the host"
+        );
+        for i in 0..(MAX_CONNECTIONS - MAX_CONNECTIONS_PER_IP) {
+            assert!(admit_connection(&active, &by_ip, &format!("10.0.1.{i}")));
+        }
+        assert!(
+            !admit_connection(&active, &by_ip, "10.0.2.1"),
+            "global cap must remain as a resource-exhaustion backstop"
+        );
+        release_connection(&active, &by_ip, "10.0.0.1");
+        assert!(admit_connection(&active, &by_ip, "10.0.2.1"));
+    }
+
+    #[test]
+    fn lan_host_per_ip_connection_cap_rejects_overflow_and_recovers() {
         let host = Host::start("test host", 0).unwrap();
         let mut idle = Vec::new();
-        for _ in 0..MAX_CONNECTIONS {
+        for _ in 0..MAX_CONNECTIONS_PER_IP {
             idle.push(TcpStream::connect(("127.0.0.1", host.port)).unwrap());
         }
         let deadline = Instant::now() + Duration::from_secs(2);
-        while host.active_connections() < MAX_CONNECTIONS {
+        while host.active_connections() < MAX_CONNECTIONS_PER_IP {
             assert!(
                 Instant::now() < deadline,
                 "host did not accept idle connections"
@@ -1594,7 +1671,7 @@ mod tests {
 
         drop(idle.pop());
         let deadline = Instant::now() + Duration::from_secs(2);
-        while host.active_connections() >= MAX_CONNECTIONS {
+        while host.active_connections() >= MAX_CONNECTIONS_PER_IP {
             assert!(
                 Instant::now() < deadline,
                 "closed connection did not free its slot"
