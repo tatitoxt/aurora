@@ -385,6 +385,8 @@ const zh: Record<keyof typeof en, string> = {
   "pal.sleep60": "睡眠定时 60 分钟",
   "pal.sleepOff": "关闭睡眠定时",
   "pal.sleepEot": "睡眠定时器 曲目结束",
+  "mix.madeForYou": "为你打造",
+  "mix.title": "每日精选 {n}",
   "pal.privateSession": "切换私密会话",
   "pal.fullscreen": "切换全屏",
   "pal.rescan": "重新扫描音乐文件夹",

@@ -1,5 +1,8 @@
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useT } from "../../i18n";
+import { buildDailyMixes, mixDateKey } from "../../dailymix";
+import type { QueueItem } from "../../bridge";
 import {
   bridge,
   type PlaylistFile,
@@ -57,6 +60,25 @@ export default function HomeView({
 }) {
   const t = useT();
   const covers = usePlaylistCovers();
+  /* Library rows only feed the daily mixes, so they load once when home
+     mounts rather than joining the playback state streams. */
+  const [library, setLibrary] = useState<QueueItem[]>([]);
+  useEffect(() => {
+    let live = true;
+    void bridge
+      .libraryTracks()
+      .then((items) => {
+        if (live) setLibrary(items);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
+  const mixes = useMemo(
+    () => buildDailyMixes(library, stats, mixDateKey()),
+    [library, stats],
+  );
   return (
 <>
   <div className="brw__homehead">
@@ -78,6 +100,31 @@ export default function HomeView({
         </button>
       ))}
     </div>
+  )}
+
+  {mixes.length > 0 && (
+    <section className="brw__section">
+      <span className="brw__sechead">
+        <span className="brw__kick">{t("mix.madeForYou")}</span>
+      </span>
+      <div className="brw__grid">
+        {mixes.map((m) => (
+          <button
+            key={m.id}
+            className="brw__card"
+            title={m.artists.join(" · ")}
+            onClick={() => void bridge.playItems(m.tracks, 0)}
+          >
+            <Art url={m.tracks[0]?.track.artworkUrl} />
+            <span className="brw__cardplay" aria-hidden>
+              <Play weight="fill" />
+            </span>
+            <span className="brw__cardt">{t("mix.title", { n: m.n })}</span>
+            <span className="brw__cards">{m.artists.join(" · ")}</span>
+          </button>
+        ))}
+      </div>
+    </section>
   )}
 
   {recent.length > 0 && (

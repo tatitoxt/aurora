@@ -404,6 +404,8 @@ const es: Record<keyof typeof en, string> = {
   "pal.sleep60": "Temporizador 60 min",
   "pal.sleepOff": "Desactivar temporizador",
   "pal.sleepEot": "Temporizador fin del tema",
+  "mix.madeForYou": "Hecho para ti",
+  "mix.title": "Mix diario {n}",
   "pal.privateSession": "Activar/desactivar sesión privada",
   "pal.fullscreen": "Cambiar pantalla completa",
   "pal.rescan": "Reescanear carpeta de música",
