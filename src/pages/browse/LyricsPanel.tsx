@@ -17,15 +17,17 @@ export default function LyricsPanel({ close }: { close: () => void }) {
 
   /* Track changes re-pull the lyrics; plain position ticks only move
      the highlight. */
-  useEffect(
-    () =>
-      subscribe<NowPlaying>("now-playing", (n) => {
-        setNp(n);
-        const s = `${n.track?.id}|${n.status}`;
-        setSig((p) => (p === s ? p : s));
-      }),
-    [],
-  );
+  useEffect(() => {
+    const apply = (n: NowPlaying) => {
+      setNp(n);
+      const s = `${n.track?.id}|${n.status}`;
+      setSig((p) => (p === s ? p : s));
+    };
+    // Paused/stopped snapshots are emitted only when they change, so
+    // load the current one explicitly when this panel mounts.
+    void bridge.getNowPlaying().then(apply).catch(() => {});
+    return subscribe<NowPlaying>("now-playing", apply);
+  }, []);
   const lines = useTrackLyrics(sig || null);
 
   const lyricPos = (np?.positionMs ?? 0) + lyricOffsetFor(np);

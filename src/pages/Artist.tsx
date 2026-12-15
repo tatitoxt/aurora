@@ -46,6 +46,7 @@ export default function Artist() {
       .catch((e) => setError(String(e)))
       .finally(() => setLoading(false));
     void bridge.getArtistStats(artist).then(setStats).catch(() => {});
+    void bridge.getNowPlaying().then(setNp).catch(() => {});
     const off = subscribe<NowPlaying>("now-playing", setNp);
     return off;
   }, [artist]);

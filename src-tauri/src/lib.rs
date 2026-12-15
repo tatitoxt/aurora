@@ -2837,6 +2837,39 @@ fn apply_listen_sync(app: &tauri::AppHandle, state: &State<AppState>, local: &No
     }
 }
 
+#[derive(Debug, PartialEq)]
+struct NowPlayingEmitKey {
+    track: Option<Track>,
+    status: PlaybackStatus,
+    position_ms: u64,
+    source: String,
+}
+
+fn now_playing_emit_key(np: &NowPlaying) -> NowPlayingEmitKey {
+    NowPlayingEmitKey {
+        track: np.track.clone(),
+        status: np.status,
+        position_ms: np.position_ms,
+        source: np.source.clone(),
+    }
+}
+
+fn energy_equivalent(a: &EnergyUpdate, b: &EnergyUpdate) -> bool {
+    const EPSILON: f32 = 0.002;
+    let bpm_close = match (a.bpm, b.bpm) {
+        (Some(x), Some(y)) => (x - y).abs() <= EPSILON,
+        (None, None) => true,
+        _ => false,
+    };
+    a.beat == b.beat
+        && (a.level - b.level).abs() <= EPSILON
+        && bpm_close
+        && a.bands
+            .iter()
+            .zip(b.bands.iter())
+            .all(|(x, y)| (x - y).abs() <= EPSILON)
+}
+
 fn spawn_poller(app: &tauri::AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
@@ -2845,6 +2878,8 @@ fn spawn_poller(app: &tauri::AppHandle) {
         let mut last_fs = false;
         let mut last_qidx: Option<usize> = None;
         let mut last_track_id: Option<String> = None;
+        let mut last_np_emitted: Option<NowPlayingEmitKey> = None;
+        let mut last_energy_emitted: Option<EnergyUpdate> = None;
         loop {
             std::thread::sleep(std::time::Duration::from_millis(200));
             ticks += 1;
@@ -3007,8 +3042,23 @@ fn spawn_poller(app: &tauri::AppHandle) {
             if let Ok(mut t) = state.listen.lock() {
                 t.update(&np, tick_ms, &state.history, &state.history_path);
             }
-            let _ = app.emit("now-playing", &np);
-            let _ = app.emit("energy", energy);
+            // Playing snapshots keep their per-tick position stream, but a
+            // paused/stopped source otherwise repeats the same payload five
+            // times a second. Emit only meaningful changes so idle windows do
+            // not deserialize and discard hundreds of duplicate events.
+            let np_key = now_playing_emit_key(&np);
+            if last_np_emitted.as_ref() != Some(&np_key) {
+                let _ = app.emit("now-playing", &np);
+                last_np_emitted = Some(np_key);
+            }
+            let energy_changed = match &last_energy_emitted {
+                Some(last) => !energy_equivalent(last, &energy),
+                None => true,
+            };
+            if energy_changed {
+                let _ = app.emit("energy", energy);
+                last_energy_emitted = Some(energy);
+            }
             // Next/Prev and natural advance move the queue cursor without a
             // queue mutation: re-emit so panels keep the highlight current.
             let qidx = state.player.lock().ok().and_then(|p| p.current_index());
@@ -3676,6 +3726,63 @@ mod tests {
             repeat: RepeatMode::All,
             shuffle: false,
         }
+    }
+
+    fn sample_now_playing(position_ms: u64, updated_at_ms: u64) -> NowPlaying {
+        NowPlaying {
+            track: Some(Track {
+                id: "artist — title".into(),
+                title: "title".into(),
+                artist: "artist".into(),
+                album: "album".into(),
+                artwork_url: String::new(),
+                duration_ms: 180_000,
+            }),
+            status: PlaybackStatus::Paused,
+            position_ms,
+            source: "local".into(),
+            updated_at_ms,
+        }
+    }
+
+    #[test]
+    fn now_playing_emit_key_ignores_only_the_snapshot_timestamp() {
+        let mut np = sample_now_playing(42_000, 100);
+        let first = now_playing_emit_key(&np);
+        np.updated_at_ms = 200;
+        assert_eq!(first, now_playing_emit_key(&np));
+        np.position_ms += 200;
+        assert_ne!(first, now_playing_emit_key(&np));
+    }
+
+    #[test]
+    fn now_playing_emit_key_includes_metadata_changes() {
+        let mut np = sample_now_playing(42_000, 100);
+        let first = now_playing_emit_key(&np);
+        np.track.as_mut().unwrap().artwork_url = "file:///art.jpg".into();
+        assert_ne!(first, now_playing_emit_key(&np));
+    }
+
+    #[test]
+    fn energy_equivalence_filters_invisible_noise_but_not_real_changes() {
+        let base = EnergyUpdate {
+            level: 0.5,
+            beat: false,
+            bpm: Some(120.0),
+            bands: [0.25; noctbeat_core::energy::BANDS],
+        };
+        let mut noise = base;
+        noise.level += 0.001;
+        noise.bands[3] += 0.001;
+        noise.bpm = noise.bpm.map(|bpm| bpm + 0.001);
+        assert!(energy_equivalent(&base, &noise));
+
+        let mut visible = base;
+        visible.level += 0.01;
+        assert!(!energy_equivalent(&base, &visible));
+        let mut beat = base;
+        beat.beat = true;
+        assert!(!energy_equivalent(&base, &beat));
     }
 
     #[test]

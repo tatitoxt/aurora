@@ -133,11 +133,15 @@ export default function Library({ embedded = false }: { embedded?: boolean }) {
   useEffect(() => {
     refresh();
     refreshPlaylists();
-    const off = subscribe<NowPlaying>("now-playing", () => refresh());
+    // Paused/stopped playback is change-based now: initialize playback
+    // state explicitly and follow queue mutations through their own
+    // event instead of relying on duplicate now-playing ticks.
+    void bridge.getNowPlaying().then(setNp).catch(() => {});
+    const offQ = subscribe<QueueState>("queue", setQueue);
     const offNp = subscribe<NowPlaying>("now-playing", setNp);
     const offFavs = subscribeFavs(() => setFavs(loadFavs()));
     return () => {
-      off();
+      offQ();
       offNp();
       offFavs();
     };

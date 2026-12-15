@@ -57,19 +57,21 @@ export function GenCover({ name }: { name: string }) {
   );
 }
 
-/* The engine emits now-playing every tick; the page only needs
-   track/status/source changes, so the per-tick positionMs stream
-   lives inside the two components that display it — otherwise the
-   whole Browse tree would re-render on every tick. */
+/* Playing emits a position stream; the page only needs
+   track/status/source changes, so that positionMs stream lives inside
+   the two components that display it — otherwise the whole Browse tree
+   would re-render on every playback tick. */
 export function usePosMs() {
   const [pos, setPos] = useState(0);
-  useEffect(
-    () =>
-      subscribe<NowPlaying>("now-playing", (n) =>
-        setPos(n.positionMs ?? 0),
-      ),
-    [],
-  );
+  useEffect(() => {
+    void bridge
+      .getNowPlaying()
+      .then((n) => setPos(n.positionMs ?? 0))
+      .catch(() => {});
+    return subscribe<NowPlaying>("now-playing", (n) =>
+      setPos(n.positionMs ?? 0),
+    );
+  }, []);
   return pos;
 }
 
