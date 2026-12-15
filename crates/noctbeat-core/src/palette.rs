@@ -172,10 +172,56 @@ const _: () = assert!(
     "standard 3000px hi-res covers must remain supported"
 );
 
+fn is_animated_webp(bytes: &[u8]) -> bool {
+    if bytes.len() < 12 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WEBP" {
+        return false;
+    }
+    let mut offset = 12usize;
+    while offset + 8 <= bytes.len() {
+        let chunk = &bytes[offset..offset + 4];
+        if chunk == b"ANIM" || chunk == b"ANMF" {
+            return true;
+        }
+        let size = u32::from_le_bytes([
+            bytes[offset + 4],
+            bytes[offset + 5],
+            bytes[offset + 6],
+            bytes[offset + 7],
+        ]) as usize;
+        if chunk == b"VP8X"
+            && size > 0
+            && bytes.get(offset + 8).is_some_and(|flags| flags & 0x02 != 0)
+        {
+            return true;
+        }
+        let payload = size.saturating_add(size % 2);
+        let Some(next) = offset.checked_add(8).and_then(|n| n.checked_add(payload)) else {
+            return false;
+        };
+        if next <= offset {
+            return false;
+        }
+        offset = next;
+    }
+    false
+}
+
 /// Decode artwork with tight resource limits. `image` otherwise permits up
 /// to 512 MiB of decoder allocations, so one malformed or absurd cover could
-/// create a large RAM spike while changing tracks.
+/// create a large RAM spike while changing tracks. Animated covers are
+/// rejected rather than decoded as a deceptively cheap first frame: WebP
+/// animation compositing can hold multiple full-size canvases at once.
 pub fn decode_artwork(bytes: &[u8]) -> Result<image::DynamicImage, image::ImageError> {
+    if is_animated_webp(bytes) {
+        return Err(image::ImageError::Unsupported(
+            image::error::UnsupportedError::from_format_and_kind(
+                image::error::ImageFormatHint::Exact(image::ImageFormat::WebP),
+                image::error::UnsupportedErrorKind::GenericFeature(
+                    "animated artwork is not supported".into(),
+                ),
+            ),
+        ));
+    }
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(ARTWORK_MAX_DIMENSION);
@@ -347,6 +393,19 @@ mod tests {
             .unwrap();
         let decoded = decode_artwork(encoded.get_ref()).unwrap();
         assert_eq!((decoded.width(), decoded.height()), (17, 13));
+    }
+
+    #[test]
+    fn animated_webp_artwork_is_rejected_before_decode() {
+        let mut bytes = b"RIFF    WEBP".to_vec();
+        bytes.extend_from_slice(
+            b"VP8X
+   ",
+        );
+        bytes.extend_from_slice(&[0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        bytes.extend_from_slice(b"ANIM         ");
+        assert!(is_animated_webp(&bytes));
+        assert!(decode_artwork(&bytes).is_err());
     }
 
     #[test]
