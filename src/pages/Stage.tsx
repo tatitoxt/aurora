@@ -339,7 +339,11 @@ export default function Stage() {
   const [vol, setVol] = useState(1);
   const [volOpen, setVolOpen] = useState(false);
   const [share, setShare] = useState(false);
-  const [sharePos, setSharePos] = useState(0);
+  const [shareSnapshot, setShareSnapshot] = useState<{
+    track: Track | null;
+    artUrl: string;
+    posMs: number;
+  } | null>(null);
   const [speed, setSpeed] = useState(1.0);
   const [lyricsOn, setLyricsOn] = useState(true);
   const [thumbsOn, setThumbsOn] = useState(
@@ -431,13 +435,23 @@ export default function Stage() {
   const [favs, setFavs] = useState<FavEntry[]>(loadFavs);
   useEffect(() => subscribeFavs(() => setFavs(loadFavs())), []);
   const openShareCard = () => {
-    // The card freezes one moment in time; ask for a fresh clock instead of
-    // keeping Stage subscribed to every position tick just for this modal.
-    void bridge
-      .getNowPlaying()
-      .then((n) => setSharePos(n.positionMs))
-      .catch(() => setSharePos(0))
-      .finally(() => setShare(true));
+    // The card freezes one coherent moment in time: song, artwork and clock
+    // must move together even if the queue advances while the dialog is open.
+    void (async () => {
+      let snapshot = { track: null as Track | null, artUrl: "", posMs: 0 };
+      try {
+        const n = await bridge.getNowPlaying();
+        const artUrl = n.track?.artworkUrl
+          ? await bridge.artSrc(n.track.artworkUrl).catch(() => "")
+          : "";
+        snapshot = { track: n.track, artUrl, posMs: n.positionMs };
+      } catch {
+        // Keep the empty fallback snapshot; ShareCard already renders a
+        // neutral tile when no track/artwork is available.
+      }
+      setShareSnapshot(snapshot);
+      setShare(true);
+    })();
   };
 
   // Palette's "Share now playing" dispatches a window event — the share card
@@ -1686,11 +1700,11 @@ export default function Stage() {
         </div>
       </div>
       <StickerLayer />
-      {share && (
+      {share && shareSnapshot && (
         <ShareCard
-          track={track}
-          artUrl={art}
-          posMs={sharePos}
+          track={shareSnapshot.track}
+          artUrl={shareSnapshot.artUrl}
+          posMs={shareSnapshot.posMs}
           onClose={() => setShare(false)}
         />
       )}
