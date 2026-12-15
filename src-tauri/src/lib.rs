@@ -1813,12 +1813,11 @@ async fn deduped_lyrics(state: &AppState, track: Track, disk_cache: LyricsCache)
         key: key.clone(),
     };
     let result = fetch_lyrics_for_track(track, disk_cache).await;
-    if let Ok(Some(lines)) = result.as_ref() {
-        state
-            .lyrics
-            .lock()
-            .map_err(|e| e.to_string())?
-            .replace((key, lines.clone()));
+    // `Ok(None)` must clear the prior track's in-memory entry. Otherwise a
+    // later replay bypasses the disk cache's TTL and can retain expired lyrics.
+    if let Ok(lines) = result.as_ref() {
+        *state.lyrics.lock().map_err(|e| e.to_string())? =
+            lines.clone().map(|lines| (key.clone(), lines));
     }
     let _ = result_tx.send(Some(result.clone()));
     result
