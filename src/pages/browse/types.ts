@@ -24,6 +24,8 @@ export const RECENT_SEARCHES_KEY = "brw.recentSearches";
 export const LAST_VIEW_KEY = "brw.lastView";
 export const LYRICS_PANEL_KEY = "brw.lyricsPanel";
 export const PINNED_PLAYLISTS_KEY = "brw.pinnedPlaylists";
+/** Rows revealed per long-list page in playlist, liked and queue views. */
+export const LIST_PAGE_SIZE = 200;
 
 /* Spotify's "Browse all" grid on the empty search page — each tile
    seeds a provider query since we have no editorial catalog. */

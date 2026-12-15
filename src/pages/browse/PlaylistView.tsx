@@ -90,7 +90,7 @@ export default function PlaylistView({
   playPlTrack: (i: number) => void;
   removePlTrack: (i: number) => void;
   listLimit: number;
-  listEndRef: React.RefObject<HTMLDivElement>;
+  listEndRef: React.Ref<HTMLDivElement>;
   setCtx: Dispatch<SetStateAction<CtxState>>;
   setDlg: Dispatch<SetStateAction<DlgState>>;
   deletePlaylistNow: (path: string, name: string) => void;

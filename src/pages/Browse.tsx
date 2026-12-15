@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   bridge,
@@ -65,6 +65,7 @@ import { Art, GenCover, SeekCluster, SyncBackdrop } from "./browse/bits";
 import {
   AUTO_ORDER,
   LAST_VIEW_KEY,
+  LIST_PAGE_SIZE,
   LYRICS_PANEL_KEY,
   PINNED_PLAYLISTS_KEY,
   RECENT_SEARCHES_KEY,
@@ -167,7 +168,21 @@ export default function Browse() {
   /* Long lists render in 200-row pages revealed by a sentinel — a
      2 000-track playlist shouldn't mount 2 000 rows of DOM at once. */
   const [listLimit, setListLimit] = useState(200);
-  const listEndRef = useRef<HTMLDivElement>(null);
+  const listEndObserver = useRef<IntersectionObserver | null>(null);
+  // A callback ref owns the observer lifecycle: the sentinel can be
+  // recreated when views/filters change, but ordinary rerenders must not
+  // manufacture a fresh observer whose initial callback reveals another
+  // 200 rows without the user scrolling.
+  const listEndRef = useCallback((el: HTMLDivElement | null) => {
+    listEndObserver.current?.disconnect();
+    listEndObserver.current = null;
+    if (!el) return;
+    const io = new IntersectionObserver((es) => {
+      if (es.some((e) => e.isIntersecting)) setListLimit((l) => l + LIST_PAGE_SIZE);
+    });
+    io.observe(el);
+    listEndObserver.current = io;
+  }, []);
   /* Multi-select on playlist rows: indices into plTracks (the stored
      file order), so they stay valid under find/sort. */
   const [sel, setSel] = useState<Set<number>>(new Set());
@@ -792,7 +807,7 @@ export default function Browse() {
   );
 
   /* A new view or filter restarts the reveal window. */
-  useEffect(() => setListLimit(200), [view, plQuery]);
+  useEffect(() => setListLimit(LIST_PAGE_SIZE), [view, plQuery]);
   useEffect(() => {
     setSel(new Set());
     selAnchor.current = null;
@@ -803,15 +818,6 @@ export default function Browse() {
   useEffect(() => {
     selAnchor.current = null;
   }, [plQuery, plSort, plTracks]);
-  useEffect(() => {
-    const el = listEndRef.current;
-    if (!el) return;
-    const io = new IntersectionObserver((es) => {
-      if (es.some((e) => e.isIntersecting)) setListLimit((l) => l + 200);
-    });
-    io.observe(el);
-    return () => io.disconnect();
-  });
   const toggleSort = (key: "title" | "artist" | "duration") =>
     setPlSort((p) =>
       p.key !== key

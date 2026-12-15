@@ -36,7 +36,7 @@ export default function LikedView({
   setAddTo: (a: { key: string; x: number; y: number } | null) => void;
   flash: (msg: string) => void;
   fail: (e: unknown) => void;
-  listEndRef: React.RefObject<HTMLDivElement>;
+  listEndRef: React.Ref<HTMLDivElement>;
 }) {
   const t = useT();
   return (
