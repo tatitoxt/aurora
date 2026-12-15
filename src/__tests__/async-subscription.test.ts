@@ -26,4 +26,33 @@ describe("asyncSubscription", () => {
     cleanup();
     expect(unregister).toHaveBeenCalledTimes(1);
   });
+
+  it("retries a transient registration failure while still mounted", async () => {
+    vi.useFakeTimers();
+    const unregister = vi.fn();
+    const start = vi
+      .fn<() => Promise<() => void>>()
+      .mockRejectedValueOnce(new Error("IPC not ready"))
+      .mockResolvedValue(unregister);
+    const cleanup = asyncSubscription(start);
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(start).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(start).toHaveBeenCalledTimes(2);
+    cleanup();
+    vi.useRealTimers();
+  });
+
+  it("does not retry registration after cleanup", async () => {
+    vi.useFakeTimers();
+    const start = vi.fn<() => Promise<() => void>>().mockRejectedValue(new Error("IPC not ready"));
+    const cleanup = asyncSubscription(start);
+
+    await vi.advanceTimersByTimeAsync(0);
+    cleanup();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(start).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+  });
 });

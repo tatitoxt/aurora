@@ -553,16 +553,27 @@ export function onFileDrop(cb: (paths: string[]) => void): () => void {
  * component unmounted during registration would leak the listener forever. */
 export function asyncSubscription(start: () => Promise<() => void>): () => void {
   let off: (() => void) | undefined;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
-  void start()
-    .then((u) => {
-      if (disposed) u();
-      else off = u;
-    })
-    .catch(() => {});
+  const attemptStart = (attempt: number) => {
+    void start()
+      .then((u) => {
+        if (disposed) u();
+        else off = u;
+      })
+      .catch(() => {
+        /* Webviews can finish their first render before Tauri's IPC plugin is
+           ready. Event registration is fire-and-forget, so without a retry a
+           cold-start failure would silently remove live updates forever. */
+        if (disposed || attempt + 1 >= 50) return;
+        retryTimer = setTimeout(() => attemptStart(attempt + 1), 100);
+      });
+  };
+  attemptStart(0);
   return () => {
     if (disposed) return;
     disposed = true;
+    if (retryTimer) clearTimeout(retryTimer);
     off?.();
   };
 }
