@@ -219,15 +219,17 @@ export default function HomeView({
       </span>
       <div className="brw__grid brw__grid--round">
         {stats.topArtists.slice(0, 8).map((a) => (
-          <button
-            key={a.name}
-            className="brw__card brw__card--round"
-            title={a.name}
-            onClick={() => go(`ar:${encodeURIComponent(a.name)}`)}
-          >
+          <div key={a.name} className="brw__card brw__card--round">
             <span className="brw__art brw__art--round brw__art--ph" aria-hidden>
               <User />
             </span>
+            <button
+              type="button"
+              className="brw__cardhit"
+              aria-label={a.name}
+              title={a.name}
+              onClick={() => go(`ar:${encodeURIComponent(a.name)}`)}
+            />
             <button
               type="button"
               className="brw__cardplay"
@@ -245,7 +247,7 @@ export default function HomeView({
             <span className="brw__cards">
               {a.plays} {t("brw.plays")}
             </span>
-          </button>
+          </div>
         ))}
       </div>
     </section>
@@ -256,12 +258,7 @@ export default function HomeView({
       <span className="brw__kick">{t("lib.playlists")}</span>
       <div className="brw__grid">
         {playlists.map((p) => (
-          <button
-            key={p.path}
-            className="brw__card"
-            title={p.name}
-            onClick={() => openPlaylist(p)}
-          >
+          <div key={p.path} className="brw__card">
             {covers[p.path] ? (
               <img
                 className="brw__art"
@@ -283,6 +280,13 @@ export default function HomeView({
             )}
             <button
               type="button"
+              className="brw__cardhit"
+              aria-label={p.name}
+              title={p.name}
+              onClick={() => openPlaylist(p)}
+            />
+            <button
+              type="button"
               className="brw__cardplay"
               aria-label={`${t("fs.playBtn")} ${p.name}`}
               title={`${t("fs.playBtn")} ${p.name}`}
@@ -296,7 +300,7 @@ export default function HomeView({
             </button>
             <span className="brw__cardt">{p.name}</span>
             <span className="brw__cards">{t("lib.playlistLower")}</span>
-          </button>
+          </div>
         ))}
       </div>
     </section>
