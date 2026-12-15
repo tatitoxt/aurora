@@ -423,17 +423,16 @@ impl LocalPlayer {
             .cloned()
             .ok_or_else(|| format!("no item at index {index}"))?;
         let path = self.item_path(&item)?;
+        // `open` decodes before touching anything, so on the error path
+        // nothing — including an in-flight fade — is disturbed.
         let duration = if let Some(d) = self.audio.take_crossfaded(&path) {
             (d > 0).then_some(d)
         } else {
-            let d = self.audio.open(&path)?;
-            // Success-only cleanup: an in-flight fade of the old queue's
-            // next track must not play on beside the new queue. On the
-            // error path nothing — including the fade — is disturbed.
-            self.audio.cancel_crossfade();
-            self.audio.play();
-            d
+            self.audio.open(&path)?
         };
+        // Selecting a track is an explicit play action: a fade promoted
+        // while paused (pause silences both channels) must still resume.
+        self.audio.play();
         self.xfade_armed = None;
         self.queue = items;
         self.current_duration_ms = duration;
@@ -787,8 +786,12 @@ mod tests {
             Ok(Some(60_000))
         }
         fn take_crossfaded(&self, path: &str) -> Option<u64> {
-            let x = self.xfaded.lock().unwrap().take()?;
-            (x.0 == path).then_some(x.1)
+            // Like `RodioOut`, a non-matching path leaves the fade pending.
+            let mut g = self.xfaded.lock().unwrap();
+            match g.as_ref() {
+                Some(x) if x.0 == path => g.take().map(|x| x.1),
+                _ => None,
+            }
         }
         fn cancel_crossfade(&self) {
             *self.xfaded.lock().unwrap() = None;
@@ -1358,5 +1361,29 @@ mod tests {
         assert_eq!(np.track.unwrap().title, "one");
         assert_eq!(p.queue().len(), 2);
         assert_eq!(p.current_index(), Some(0));
+    }
+
+    #[test]
+    fn play_new_queue_resumes_a_paused_crossfade_handoff() {
+        let (mut p, audio) = player();
+        // A crossfade into "two" is in flight while everything is paused.
+        audio.crossfade_to("/music/two.mp3", 5_000).unwrap();
+        audio.playing.store(false, Ordering::SeqCst);
+        p.play_new_queue(vec![item("one"), item("two")], 1).unwrap();
+        // Selecting the track is a play action even when the fade was paused.
+        assert!(audio.playing.load(Ordering::SeqCst));
+        assert_eq!(p.tick().track.unwrap().title, "two");
+    }
+
+    #[test]
+    fn play_new_queue_failure_keeps_crossfade_armed() {
+        let (mut p, audio) = player();
+        audio.crossfade_to("/music/two.mp3", 5_000).unwrap();
+        audio.fail_open.store(true, Ordering::SeqCst);
+        // The corrupt selection matches nothing in the fade and fails to decode.
+        let result = p.play_new_queue(vec![item("corrupt")], 0);
+        assert!(result.is_err());
+        // The in-flight fade was never touched.
+        assert!(audio.xfaded.lock().unwrap().is_some());
     }
 }
