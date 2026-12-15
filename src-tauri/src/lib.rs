@@ -2731,7 +2731,12 @@ fn converge_listen_index(
 /// Follower convergence, run at ~1Hz from the poller: locate the host's
 /// track in the local queue (then the library), seek on drift, mirror
 /// play/pause.
-fn apply_listen_sync(app: &tauri::AppHandle, state: &State<AppState>, local: &NowPlaying) {
+fn apply_listen_sync(
+    app: &tauri::AppHandle,
+    state: &State<AppState>,
+    local: &NowPlaying,
+    local_active: bool,
+) {
     let (bcast, lost) = state
         .listen_follower
         .lock()
@@ -2747,7 +2752,10 @@ fn apply_listen_sync(app: &tauri::AppHandle, state: &State<AppState>, local: &No
         }
         return;
     };
-    if let Some(host_speed) = listen::mirrored_playback_rate(&bcast, Some(local)) {
+    let mirrored_rate = local_active
+        .then(|| listen::mirrored_playback_rate(&bcast, Some(local)))
+        .flatten();
+    if let Some(host_speed) = mirrored_rate {
         capture_listen_speed(state);
         if let Ok(mut p) = state.player.lock() {
             if (p.speed() - host_speed).abs() > 0.001 {
@@ -3143,7 +3151,7 @@ fn spawn_poller(app: &tauri::AppHandle) {
                     }
                 }
                 if ticks.is_multiple_of(5) {
-                    apply_listen_sync(&app, &state, &np);
+                    apply_listen_sync(&app, &state, &np, np_local);
                 }
                 if ticks.is_multiple_of(10) {
                     let st = listen_status_of(&state);
