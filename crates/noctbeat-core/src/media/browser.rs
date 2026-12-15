@@ -372,6 +372,18 @@ fn header_value<'a>(head: &'a str, name: &str) -> Option<&'a str> {
 }
 
 fn bridge_request_authorized(head: &str) -> bool {
+    // DNS-rebinding defense: even same-origin browser requests carry the
+    // rebound site's Host, while the extension endpoint is hardcoded to the
+    // loopback literal. Requiring that literal also blocks requests routed
+    // through a local hostname alias.
+    let loopback_host = header_value(head, "host").is_some_and(|host| {
+        host.strip_prefix("127.0.0.1:")
+            .and_then(|port| port.parse::<u16>().ok())
+            == Some(PORT)
+    });
+    if !loopback_host {
+        return false;
+    }
     let extension_origin = header_value(head, "origin").is_some_and(|origin| {
         origin.starts_with("chrome-extension://")
             || origin.starts_with("moz-extension://")
@@ -516,22 +528,49 @@ mod tests {
 
     #[test]
     fn bridge_requests_require_a_trusted_marker() {
-        let post = |headers: &str| format!("POST /now-playing HTTP/1.1\r\n{headers}\r\n");
-        assert!(bridge_request_authorized(&post("X-Noctbeat-Bridge: 1")));
+        let post = |host: &str, headers: &str| {
+            format!("POST /now-playing HTTP/1.1\r\nHost: {host}\r\n{headers}\r\n")
+        };
+        let loopback = "127.0.0.1:17893";
         assert!(bridge_request_authorized(&post(
+            loopback,
+            "X-Noctbeat-Bridge: 1"
+        )));
+        assert!(bridge_request_authorized(&post(
+            loopback,
             "Origin: chrome-extension://abc"
         )));
         assert!(bridge_request_authorized(&post(
+            loopback,
             "Origin: moz-extension://abc"
         )));
         assert!(bridge_request_authorized(&post(
+            loopback,
             "Origin: safari-web-extension://abc"
         )));
         assert!(!bridge_request_authorized(&post(
+            loopback,
             "Origin: https://evil.example"
         )));
-        assert!(!bridge_request_authorized(&post("X-Noctbeat-Bridge: yes")));
-        assert!(!bridge_request_authorized(&post("")));
+        assert!(!bridge_request_authorized(&post(
+            loopback,
+            "X-Noctbeat-Bridge: yes"
+        )));
+        assert!(!bridge_request_authorized(&post(loopback, "")));
+    }
+
+    #[test]
+    fn bridge_requests_reject_dns_rebinding_hosts() {
+        let post = |host: &str| {
+            format!("POST /now-playing HTTP/1.1\r\nHost: {host}\r\nX-Noctbeat-Bridge: 1\r\n\r\n")
+        };
+        assert!(bridge_request_authorized(&post("127.0.0.1:17893")));
+        assert!(!bridge_request_authorized(&post("evil.example:17893")));
+        assert!(!bridge_request_authorized(&post("localhost:17893")));
+        assert!(!bridge_request_authorized(&post("127.0.0.1:80")));
+        assert!(!bridge_request_authorized(
+            "POST /now-playing HTTP/1.1\r\nX-Noctbeat-Bridge: 1\r\n\r\n"
+        ));
     }
 
     fn os_now_playing(position_ms: u64, status: PlaybackStatus) -> NowPlaying {
