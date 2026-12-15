@@ -72,6 +72,17 @@ describe("buildRadioQueue", () => {
     expect(radio.map((it) => it.track.title)).toEqual(["Same", "Loved", "Other"]);
   });
 
+  it("does not treat the missing-artist sentinel as a shared favorite", () => {
+    const items = [item("Ended", "Artist A"), item("Unknown", "Unknown artist"), item("Other", "Artist C")];
+    const ended = track("Ended", "Artist A");
+    const withoutPreference = buildRadioQueue(items, ended, [], rand).map((it) => it.track.title);
+    const withSentinel = buildRadioQueue(items, ended, [], rand, ["Unknown artist"]).map(
+      (it) => it.track.title,
+    );
+
+    expect(withSentinel).toEqual(withoutPreference);
+  });
+
   it("keeps preferred artists ahead of other artists even among recently heard fallbacks", () => {
     const radio = buildRadioQueue(
       [item("Ended", "Artist A"), item("Loved", "Artist B"), item("Other", "Artist C")],

@@ -80,7 +80,11 @@ export function buildRadioQueue(
   const isRecent = (it: QueueItem) =>
     recentKeys.has(trackKey(it.track.title, it.track.artist));
   const preferred = new Set(
-    preferredArtists.map((artist) => artist.trim().toLowerCase()).filter(Boolean),
+    preferredArtists
+      .map((artist) => artist.trim().toLowerCase())
+      // Missing tags share this sentinel across unrelated files, so it is a
+      // metadata fallback rather than a meaningful favorite-artist affinity.
+      .filter((artist) => artist && artist !== "unknown artist"),
   );
   const isPreferred = (it: QueueItem) =>
     preferred.has(it.track.artist.trim().toLowerCase());
