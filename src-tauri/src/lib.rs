@@ -118,6 +118,13 @@ pub(crate) struct AppState {
     pub(crate) settings_path: PathBuf,
     pub(crate) beat: Mutex<BeatDetector>,
     pub(crate) last_energy: Mutex<EnergyUpdate>,
+    /// Spectrum analysis is expensive compared with loudness/beat detection,
+    /// so it only runs while the visualizer route is mounted.
+    pub(crate) visualizer_active: std::sync::atomic::AtomicBool,
+    /// Latest energy frame actually emitted to a visualizer. The activation
+    /// command writes through this shared state so the poller cannot compare
+    /// new frames against a stale frame from the visualizer's previous visit.
+    pub(crate) last_energy_emitted: Mutex<Option<EnergyUpdate>>,
     pub(crate) lyrics: Mutex<Option<(String, Vec<LrcLine>)>>,
     pub(crate) lyrics_cache: LyricsCache,
     /// Coalesces simultaneous first-time LRCLIB fetches across webview windows.
@@ -2344,6 +2351,26 @@ fn window_is_fullscreen(app: tauri::AppHandle) -> Result<bool, String> {
     win.is_fullscreen().map_err(|e| e.to_string())
 }
 
+/// Mark whether the spectrum visualizer is mounted. There is one visualizer
+/// route in the player webview; leaving it disables the expensive band filters.
+#[tauri::command]
+fn set_visualizer_active(app: tauri::AppHandle, state: State<'_, AppState>, active: bool) {
+    state
+        .visualizer_active
+        .store(active, std::sync::atomic::Ordering::SeqCst);
+    if active {
+        // The poller suppresses spectrum events while no visualizer is open;
+        // send the latest snapshot so reopening does not wait for a visible
+        // change before bars catch up with the current track.
+        let energy = *state.last_energy.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = app.emit("energy", energy);
+        *state
+            .last_energy_emitted
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(energy);
+    }
+}
+
 #[tauri::command]
 async fn get_license_state(
     app: tauri::AppHandle,
@@ -3513,7 +3540,6 @@ fn spawn_poller(app: &tauri::AppHandle) {
         let mut last_qidx: Option<usize> = None;
         let mut last_track_id: Option<String> = None;
         let mut last_np_emitted: Option<NowPlayingEmitKey> = None;
-        let mut last_energy_emitted: Option<EnergyUpdate> = None;
         let mut last_ext_emitted: Option<Option<ExtStatus>> = None;
         let mut last_volume_emitted: Option<u32> = None;
         loop {
@@ -3676,6 +3702,9 @@ fn spawn_poller(app: &tauri::AppHandle) {
                     }
                 }
             }
+            let spectrum_active = state
+                .visualizer_active
+                .load(std::sync::atomic::Ordering::Relaxed);
             let energy = {
                 let prev = *state.last_energy.lock().unwrap_or_else(|e| e.into_inner());
                 let next = if state.demo {
@@ -3706,10 +3735,10 @@ fn spawn_poller(app: &tauri::AppHandle) {
                         } else {
                             // Let the spectrum decay to rest instead of
                             // freezing while there is still visible energy.
-                            det.push(&[0.0f32; 1024])
+                            det.push_with_spectrum(&[0.0f32; 1024], spectrum_active)
                         }
                     } else {
-                        det.push(&samples)
+                        det.push_with_spectrum(&samples, spectrum_active)
                     }
                 };
                 *state.last_energy.lock().unwrap_or_else(|e| e.into_inner()) = next;
@@ -3729,13 +3758,19 @@ fn spawn_poller(app: &tauri::AppHandle) {
                 let _ = app.emit("now-playing", &np);
                 last_np_emitted = Some(np_key);
             }
-            let energy_changed = match &last_energy_emitted {
-                Some(last) => !energy_equivalent(last, &energy),
-                None => true,
-            };
-            if energy_changed {
-                let _ = app.emit("energy", energy);
-                last_energy_emitted = Some(energy);
+            {
+                let mut last_energy_emitted = state
+                    .last_energy_emitted
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                let energy_changed = match &*last_energy_emitted {
+                    Some(last) => !energy_equivalent(last, &energy),
+                    None => true,
+                };
+                if energy_changed && spectrum_active {
+                    let _ = app.emit("energy", energy);
+                    *last_energy_emitted = Some(energy);
+                }
             }
             // Next/Prev and natural advance move the queue cursor without a
             // queue mutation: re-emit so panels keep the highlight current.
@@ -3850,6 +3885,8 @@ pub fn run() {
             playlist_backups: Mutex::new(std::collections::HashMap::new()),
             settings_path: settings_path.clone(),
             beat: Mutex::new(BeatDetector::new(48_000)),
+            visualizer_active: std::sync::atomic::AtomicBool::new(false),
+            last_energy_emitted: Mutex::new(None),
             last_energy: Mutex::new(EnergyUpdate {
                 level: 0.0,
                 beat: false,
@@ -3923,6 +3960,7 @@ pub fn run() {
             show_player,
             toggle_fullscreen,
             window_is_fullscreen,
+            set_visualizer_active,
             seek,
             set_speed,
             set_volume,

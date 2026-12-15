@@ -714,6 +714,8 @@ export const bridge = {
   /** Browser-extension bridge: { tabs, provider host } — null without a bridge.
    * The web preview simulates a connected Spotify tab so the provider picker
    * and the live-dot state demo what the desktop app looks like bridged. */
+  setVisualizerActive: (active: boolean): Promise<null> =>
+    isTauri() ? invokeCmd<null>("set_visualizer_active", { active }) : Promise.resolve(null),
   systemAccent: (): Promise<string | null> =>
     isTauri() ? invokeCmd<string | null>("system_accent") : Promise.resolve(null),
   getExtStatus: (): Promise<ExtStatus | null> =>
