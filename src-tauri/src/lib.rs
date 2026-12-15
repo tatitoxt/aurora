@@ -839,6 +839,85 @@ fn clear_history(state: State<AppState>) -> Result<(), String> {
     h.save(&state.history_path).map_err(|e| e.to_string())
 }
 
+#[derive(Serialize, Clone)]
+struct StorageEntry {
+    key: String,
+    bytes: u64,
+    files: u64,
+    clearable: bool,
+}
+
+/// Recursive best-effort size of a file or directory, in bytes and files.
+fn storage_size(path: &std::path::Path) -> (u64, u64) {
+    let mut bytes = 0u64;
+    let mut files = 0u64;
+    let mut stack = vec![path.to_path_buf()];
+    while let Some(p) = stack.pop() {
+        let Ok(meta) = std::fs::metadata(&p) else {
+            continue;
+        };
+        if meta.is_dir() {
+            if let Ok(rd) = std::fs::read_dir(&p) {
+                for e in rd.flatten() {
+                    stack.push(e.path());
+                }
+            }
+        } else {
+            bytes += meta.len();
+            files += 1;
+        }
+    }
+    (bytes, files)
+}
+
+fn storage_entry(key: &str, path: std::path::PathBuf, clearable: bool) -> StorageEntry {
+    let (bytes, files) = storage_size(&path);
+    StorageEntry {
+        key: key.to_string(),
+        bytes,
+        files,
+        clearable,
+    }
+}
+
+/// What the app stores on this device, for the settings storage section.
+/// Everything lives under the config dir; nothing leaves the machine.
+#[tauri::command]
+fn storage_info() -> Vec<StorageEntry> {
+    let dir = config_dir();
+    vec![
+        storage_entry("history", dir.join("history.json"), true),
+        storage_entry("lyrics", dir.join("lyrics"), true),
+        storage_entry("artwork", dir.join("art"), true),
+        storage_entry("settings", dir.join("settings.json"), false),
+    ]
+}
+
+/// Delete one regenerable storage category. Lyrics and artwork are pure
+/// caches — they rebuild on the next fetch/scan, so clearing them is
+/// always safe; history is the user's listening record and is only
+/// cleared on explicit request.
+#[tauri::command]
+fn clear_storage(state: State<AppState>, key: String) -> Result<(), String> {
+    let dir = config_dir();
+    match key.as_str() {
+        "history" => {
+            let mut h = state.history.lock().map_err(|e| e.to_string())?;
+            h.records.clear();
+            h.save(&state.history_path).map_err(|e| e.to_string())
+        }
+        "lyrics" | "artwork" => {
+            let sub = if key == "lyrics" { "lyrics" } else { "art" };
+            let target = dir.join(sub);
+            if target.exists() {
+                std::fs::remove_dir_all(&target).map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        }
+        _ => Err(format!("storage key {key} is not clearable")),
+    }
+}
+
 /// Newest-first unique plays (deduped by track) for "recently played".
 #[tauri::command]
 fn recent_plays(state: State<AppState>, limit: usize) -> Result<Vec<PlayRecord>, String> {
@@ -4192,6 +4271,8 @@ pub fn run() {
             get_artist_stats,
             get_wrapped,
             clear_history,
+            storage_info,
+            clear_storage,
             listen_status,
             listen_host_start,
             listen_host_stop,
