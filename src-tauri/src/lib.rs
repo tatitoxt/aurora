@@ -235,6 +235,7 @@ struct ListenTracker {
     ms: u64,
     since_ms: u64,
     last_reported_pos_ms: Option<u64>,
+    was_playing: bool,
 }
 
 impl ListenTracker {
@@ -264,24 +265,45 @@ impl ListenTracker {
             && self
                 .last_reported_pos_ms
                 .is_some_and(|last| reported_pos + 2_000 < last);
+        let boundary = !same_track || rewound;
         let mut flushed = false;
-        if !same_track || rewound {
+        if boundary {
             flushed = self.flush(hist, path);
             self.track = np.track.clone();
             self.source = np.source.clone();
             self.ms = 0;
             self.since_ms = np.updated_at_ms;
             self.last_reported_pos_ms = None;
+            self.was_playing = false;
         }
-        if np.status == PlaybackStatus::Playing && np.track.is_some() {
-            self.ms += tick_ms;
+        let playing = np.status == PlaybackStatus::Playing && np.track.is_some();
+        if playing {
+            if self.was_playing {
+                self.ms += tick_ms;
+            } else if boundary {
+                // The first playing sample may arrive a whole idle poll after
+                // the track started. Positions near zero tell us how much of
+                // that track was actually audible; positions farther in may be
+                // a mid-track join and must not become instant listening time.
+                let rate = if np.playback_rate.is_finite() && np.playback_rate > 0.0 {
+                    np.playback_rate as f64
+                } else {
+                    1.0
+                };
+                let audible_ms = reported_pos as f64 / rate;
+                if audible_ms <= 2_000.0 {
+                    self.ms += audible_ms as u64;
+                }
+            }
         }
+        self.was_playing = playing;
         self.last_reported_pos_ms = Some(reported_pos);
         flushed
     }
 
     fn flush(&mut self, hist: &Mutex<History>, path: &std::path::Path) -> bool {
         self.last_reported_pos_ms = None;
+        self.was_playing = false;
         let Some(t) = self.track.take() else {
             return false;
         };
@@ -4595,6 +4617,30 @@ mod tests {
         let repeat = tracker_now_playing(1_000, PlaybackStatus::Playing, None);
         assert!(tracker.update(&repeat, 200, &hist, &path));
         assert_eq!(hist.lock().unwrap().records.len(), 1);
+    }
+
+    #[test]
+    fn listen_tracker_excludes_idle_time_before_a_resume() {
+        let dir = std::env::temp_dir().join(format!("noctbeat-listen-resume-{}", now_ms()));
+        let hist = Mutex::new(History::default());
+        let path = dir.join("history.json");
+        let mut tracker = ListenTracker::default();
+
+        let started = tracker_now_playing(0, PlaybackStatus::Playing, None);
+        assert!(!tracker.update(&started, 1_000, &hist, &path));
+        assert_eq!(tracker.ms, 0);
+        let playing = tracker_now_playing(200, PlaybackStatus::Playing, None);
+        assert!(!tracker.update(&playing, 200, &hist, &path));
+        assert_eq!(tracker.ms, 200);
+
+        let paused = tracker_now_playing(200, PlaybackStatus::Paused, None);
+        assert!(!tracker.update(&paused, 1_000, &hist, &path));
+        let resumed = tracker_now_playing(200, PlaybackStatus::Playing, None);
+        assert!(!tracker.update(&resumed, 1_000, &hist, &path));
+        assert_eq!(tracker.ms, 200);
+        let progressed = tracker_now_playing(400, PlaybackStatus::Playing, None);
+        assert!(!tracker.update(&progressed, 200, &hist, &path));
+        assert_eq!(tracker.ms, 400);
     }
 
     #[test]
