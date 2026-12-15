@@ -90,26 +90,32 @@ export default function LikedView({
       <div
         key={e.key}
         className="lib__row"
-        role="button"
-        tabIndex={0}
-        draggable={!e.trackId.startsWith("remote:")}
-        onDragStart={(ev) => {
-          ev.dataTransfer.setData("application/x-noctbeat-track", e.trackId);
-          ev.dataTransfer.effectAllowed = "copy";
-        }}
-        onClick={() => playLiked(e)}
         onKeyDown={(ev) => {
           if (ev.key === "ArrowDown") return navRow(ev, 1);
           if (ev.key === "ArrowUp") return navRow(ev, -1);
-          if (
-            (ev.key === "Enter" || ev.key === " ") &&
-            ev.target === ev.currentTarget
-          ) {
-            ev.preventDefault();
-            playLiked(e);
-          }
         }}
       >
+        <button
+          type="button"
+          className="lib__rowhit"
+          title={`${e.title} — ${e.artist}`}
+          aria-label={`${e.title} — ${e.artist}`}
+          draggable={!e.trackId.startsWith("remote:")}
+          onDragStart={(ev) => {
+            ev.dataTransfer.setData("application/x-noctbeat-track", e.trackId);
+            ev.dataTransfer.effectAllowed = "copy";
+            if (ev.currentTarget.parentElement) {
+              ev.dataTransfer.setDragImage(ev.currentTarget.parentElement, 24, 24);
+            }
+          }}
+          onClick={() => playLiked(e)}
+          onKeyDown={(ev) => {
+            if (ev.key === "Enter" || ev.key === " ") {
+              ev.preventDefault();
+              playLiked(e);
+            }
+          }}
+        />
         <Art url={e.artworkUrl} icon={<Heart weight="fill" />} />
         <span className="lib__title">{e.title}</span>
         <span className="lib__sub">{e.artist}</span>

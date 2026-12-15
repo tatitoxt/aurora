@@ -264,17 +264,17 @@ export default function PlaylistView({
         ]
           .filter(Boolean)
           .join(" ")}
-        role="button"
-        tabIndex={0}
         key={`${pt.path}-${i}`}
-        title={pt.title || pt.path.split("/").pop()}
-        /* Sorted/filtered rows don't map to file indices —
-           Spotify locks manual reorder the same way. */
-        draggable={!plQuery.trim() && !plSort.key}
-        onDragStart={(e) => {
-          e.dataTransfer.setData("application/x-noctbeat-track", pt.path);
-          e.dataTransfer.effectAllowed = "copyMove";
-          setDragIdx(i);
+        onKeyDown={(e) => {
+          if (e.key === "ArrowDown") return navRow(e, 1);
+          if (e.key === "ArrowUp") return navRow(e, -1);
+          if (
+            (e.key === "Delete" || e.key === "Backspace") &&
+            sel.size > 0
+          ) {
+            e.preventDefault();
+            removeSelected();
+          }
         }}
         onDragOver={(e) => {
           e.preventDefault();
@@ -310,69 +310,72 @@ export default function PlaylistView({
           setDragIdx(null);
           setDropIdx(null);
         }}
-        onDragEnd={() => {
-          setDragIdx(null);
-          setDropIdx(null);
-        }}
-        onClick={(e) => {
-          /* Spotify-style multi-select: Shift = range from the
-             last picked row, Cmd/Ctrl toggles one row. A plain
-             click still plays the track. */
-          if (e.shiftKey || e.metaKey || e.ctrlKey) {
-            /* Ranges span display order — under a filter or
-               sort, picking a visible run must not rope in
-               the hidden tracks between them in the file. */
-            setSel((s) => {
-              const n = new Set(s);
-              if (e.shiftKey && selAnchor.current !== null) {
-                const a = Math.min(selAnchor.current, di);
-                const b = Math.max(selAnchor.current, di);
-                for (let k = a; k <= b; k++) {
-                  const row = plShown[k];
-                  if (row) n.add(row.i);
-                }
-              } else if (n.has(i)) n.delete(i);
-              else n.add(i);
-              return n;
-            });
-            selAnchor.current = di;
-            return;
-          }
-          /* Spotify semantics: plain click selects the row, double
-             click plays. Reproducing on single click meant the first
-             click after a ctrl+click selection spree fired playback. */
-          setSel(new Set([i]));
-          selAnchor.current = di;
-        }}
-        onDoubleClick={(e) => {
-          if (e.shiftKey || e.metaKey || e.ctrlKey) return;
-          setSel(new Set());
-          playPlTrack(i);
-        }}
-        onContextMenu={(e) => {
-          e.preventDefault();
-          setCtx({ x: e.clientX, y: e.clientY, kind: "pl", index: i });
-        }}
-        onKeyDown={(e) => {
-          if (e.key === "ArrowDown") return navRow(e, 1);
-          if (e.key === "ArrowUp") return navRow(e, -1);
-          if (
-            (e.key === "Delete" || e.key === "Backspace") &&
-            sel.size > 0
-          ) {
-            e.preventDefault();
-            removeSelected();
-            return;
-          }
-          if (
-            (e.key === "Enter" || e.key === " ") &&
-            e.target === e.currentTarget
-          ) {
-            e.preventDefault();
-            playPlTrack(i);
-          }
-        }}
       >
+        <button
+          type="button"
+          className="lib__rowhit"
+          title={pt.title || pt.path.split("/").pop()}
+          aria-label={pt.title || pt.path.split("/").pop()}
+          /* Sorted/filtered rows don't map to file indices —
+             Spotify locks manual reorder the same way. */
+          draggable={!plQuery.trim() && !plSort.key}
+          onDragStart={(e) => {
+            e.dataTransfer.setData("application/x-noctbeat-track", pt.path);
+            e.dataTransfer.effectAllowed = "copyMove";
+            if (e.currentTarget.parentElement) {
+              e.dataTransfer.setDragImage(e.currentTarget.parentElement, 24, 24);
+            }
+            setDragIdx(i);
+          }}
+          onDragEnd={() => {
+            setDragIdx(null);
+            setDropIdx(null);
+          }}
+          onClick={(e) => {
+            /* Spotify-style multi-select: Shift = range from the
+               last picked row, Cmd/Ctrl toggles one row. */
+            if (e.shiftKey || e.metaKey || e.ctrlKey) {
+              /* Ranges span display order — under a filter or
+                 sort, picking a visible run must not rope in
+                 the hidden tracks between them in the file. */
+              setSel((s) => {
+                const n = new Set(s);
+                if (e.shiftKey && selAnchor.current !== null) {
+                  const a = Math.min(selAnchor.current, di);
+                  const b = Math.max(selAnchor.current, di);
+                  for (let k = a; k <= b; k++) {
+                    const row = plShown[k];
+                    if (row) n.add(row.i);
+                  }
+                } else if (n.has(i)) n.delete(i);
+                else n.add(i);
+                return n;
+              });
+              selAnchor.current = di;
+              return;
+            }
+            /* Spotify semantics: plain click selects the row, double
+               click plays. Reproducing on single click meant the first
+               click after a ctrl+click selection spree fired playback. */
+            setSel(new Set([i]));
+            selAnchor.current = di;
+          }}
+          onDoubleClick={(e) => {
+            if (e.shiftKey || e.metaKey || e.ctrlKey) return;
+            setSel(new Set());
+            playPlTrack(i);
+          }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setCtx({ x: e.clientX, y: e.clientY, kind: "pl", index: i });
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              playPlTrack(i);
+            }
+          }}
+        />
         <span className="lib__idx">
           {current && playing ? (
             <span className="lib__eq" aria-hidden>
