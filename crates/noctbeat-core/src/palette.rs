@@ -160,9 +160,77 @@ pub fn extract_palette_image(decoded: &image::DynamicImage) -> Palette {
     extract_palette(img.as_raw(), w, h)
 }
 
+/// Artwork is only ever displayed as a small cover/tray icon. 3072px keeps
+/// the common 3000×3000 hi-res cover format working while bounding worst-case
+/// codec scratch: progressive JPEGs can hold several full-size coefficient
+/// planes, and lossless WebP uses multiple pixel buffers beyond the final
+/// RGB/RGBA output. At this size those transient buffers stay below 96 MiB.
+pub const ARTWORK_MAX_DIMENSION: u32 = 3_072;
+pub const ARTWORK_MAX_DECODE_BYTES: u64 = 96 * 1024 * 1024;
+const _: () = assert!(
+    ARTWORK_MAX_DIMENSION >= 3_000,
+    "standard 3000px hi-res covers must remain supported"
+);
+
+fn is_animated_webp(bytes: &[u8]) -> bool {
+    if bytes.len() < 12 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WEBP" {
+        return false;
+    }
+    let mut offset = 12usize;
+    while offset + 8 <= bytes.len() {
+        let chunk = &bytes[offset..offset + 4];
+        let size = u32::from_le_bytes([
+            bytes[offset + 4],
+            bytes[offset + 5],
+            bytes[offset + 6],
+            bytes[offset + 7],
+        ]) as usize;
+        if chunk == b"VP8X"
+            && size > 0
+            && bytes.get(offset + 8).is_some_and(|flags| flags & 0x02 != 0)
+        {
+            return true;
+        }
+        let payload = size.saturating_add(size % 2);
+        let Some(next) = offset.checked_add(8).and_then(|n| n.checked_add(payload)) else {
+            return false;
+        };
+        if next <= offset {
+            return false;
+        }
+        offset = next;
+    }
+    false
+}
+
+/// Decode artwork with tight resource limits. `image` otherwise permits up
+/// to 512 MiB of decoder allocations, so one malformed or absurd cover could
+/// create a large RAM spike while changing tracks. Animated covers are
+/// rejected rather than decoded as a deceptively cheap first frame: WebP
+/// animation compositing can hold multiple full-size canvases at once.
+pub fn decode_artwork(bytes: &[u8]) -> Result<image::DynamicImage, image::ImageError> {
+    if is_animated_webp(bytes) {
+        return Err(image::ImageError::Unsupported(
+            image::error::UnsupportedError::from_format_and_kind(
+                image::error::ImageFormatHint::Exact(image::ImageFormat::WebP),
+                image::error::UnsupportedErrorKind::GenericFeature(
+                    "animated artwork is not supported".into(),
+                ),
+            ),
+        ));
+    }
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(ARTWORK_MAX_DIMENSION);
+    limits.max_image_height = Some(ARTWORK_MAX_DIMENSION);
+    limits.max_alloc = Some(ARTWORK_MAX_DECODE_BYTES);
+    reader.limits(limits);
+    reader.decode()
+}
+
 /// Decode image bytes (png/jpeg) and extract a palette.
 pub fn extract_palette_bytes(bytes: &[u8]) -> Result<Palette, image::ImageError> {
-    let decoded = image::load_from_memory(bytes)?;
+    let decoded = decode_artwork(bytes)?;
     Ok(extract_palette_image(&decoded))
 }
 
@@ -310,8 +378,46 @@ mod tests {
         let palette = extract_palette_bytes(encoded.get_ref()).unwrap();
         assert_eq!(palette.dominant, Rgb(180, 20, 90));
 
-        let decoded = image::load_from_memory(encoded.get_ref()).unwrap();
+        let decoded = decode_artwork(encoded.get_ref()).unwrap();
         assert_eq!(extract_palette_image(&decoded), palette);
+    }
+
+    #[test]
+    fn normal_jpeg_artwork_still_decodes_with_limits() {
+        let img = image::RgbImage::from_pixel(17, 13, image::Rgb([180, 20, 90]));
+        let mut encoded = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut encoded, image::ImageFormat::Jpeg)
+            .unwrap();
+        let decoded = decode_artwork(encoded.get_ref()).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (17, 13));
+    }
+
+    #[test]
+    fn animated_webp_artwork_is_rejected_before_decode() {
+        let mut bytes = b"RIFF\x20\x00\x00\x00WEBP".to_vec();
+        bytes.extend_from_slice(b"VP8X\x0a\x00\x00\x00");
+        bytes.extend_from_slice(&[0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        bytes.extend_from_slice(b"ANIM\x06\x00\x00\x00\x00\x00\x00\x00\x00\x00");
+        assert!(is_animated_webp(&bytes));
+        assert!(decode_artwork(&bytes).is_err());
+    }
+
+    #[test]
+    fn inert_anim_chunks_without_the_animation_flag_are_not_rejected() {
+        let mut bytes = b"RIFF\x20\x00\x00\x00WEBP".to_vec();
+        bytes.extend_from_slice(b"VP8X\x0a\x00\x00\x00");
+        bytes.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        bytes.extend_from_slice(b"ANIM\x06\x00\x00\x00\x00\x00\x00\x00\x00\x00");
+        assert!(!is_animated_webp(&bytes));
+    }
+
+    #[test]
+    fn oversized_encoded_artwork_is_rejected_before_decoding() {
+        let img = image::RgbImage::from_pixel(ARTWORK_MAX_DIMENSION + 1, 1, image::Rgb([1, 2, 3]));
+        let mut encoded = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut encoded, image::ImageFormat::Png).unwrap();
+        assert!(decode_artwork(encoded.get_ref()).is_err());
+        assert!(extract_palette_bytes(encoded.get_ref()).is_err());
     }
 
     #[test]
