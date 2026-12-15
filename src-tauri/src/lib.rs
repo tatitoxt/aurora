@@ -2,7 +2,9 @@
 //! Commands/event names are the contract in docs/CONTRACT.md.
 
 use noctbeat_core::energy::{BeatDetector, EnergyUpdate};
-use noctbeat_core::history::{play_threshold_ms, History, PlayRecord, Stats, Wrapped};
+use noctbeat_core::history::{
+    play_threshold_ms, History, PlayRecord, Stats, TzOffsetChange, Wrapped,
+};
 use noctbeat_core::licensing::{LicenseClient, LicenseState, UreqHttp};
 use noctbeat_core::listen::{self, SyncAction};
 use noctbeat_core::lyrics::{active_line, LrcLine, LrclibClient, LyricsCache};
@@ -733,10 +735,15 @@ async fn ext_play(app: tauri::AppHandle, provider: String, query: String) -> Res
     .await
 }
 
+fn sorted_tz_offsets(mut tz_offsets: Vec<TzOffsetChange>) -> Vec<TzOffsetChange> {
+    tz_offsets.sort_by_key(|change| change.at_ms);
+    tz_offsets
+}
+
 #[tauri::command]
-fn get_stats(state: State<AppState>) -> Result<Stats, String> {
+fn get_stats(state: State<AppState>, tz_offsets: Vec<TzOffsetChange>) -> Result<Stats, String> {
     let h = state.history.lock().map_err(|e| e.to_string())?;
-    Ok(h.stats(14, now_ms()))
+    Ok(h.stats_with_timezone(14, now_ms(), &sorted_tz_offsets(tz_offsets)))
 }
 
 /// Per-artist totals + full ranked track list (unlike stats()' top-10).
@@ -751,9 +758,9 @@ fn get_artist_stats(
 
 /// Monthly recap (wrapped) for the calendar month containing now.
 #[tauri::command]
-fn get_wrapped(state: State<AppState>) -> Result<Wrapped, String> {
+fn get_wrapped(state: State<AppState>, tz_offsets: Vec<TzOffsetChange>) -> Result<Wrapped, String> {
     let h = state.history.lock().map_err(|e| e.to_string())?;
-    Ok(h.wrapped(now_ms()))
+    Ok(h.wrapped_with_timezone(now_ms(), &sorted_tz_offsets(tz_offsets)))
 }
 
 #[tauri::command]
@@ -4239,6 +4246,22 @@ mod tests {
         let mut visible = settled;
         visible.level = 0.2;
         assert_eq!(poller_wait_ms(&np, &visible, false), POLL_ACTIVE_MS);
+    }
+
+    #[test]
+    fn timezone_transition_tables_are_sorted_before_aggregation() {
+        let changes = sorted_tz_offsets(vec![
+            TzOffsetChange {
+                at_ms: 20,
+                offset_minutes: 60,
+            },
+            TzOffsetChange {
+                at_ms: 10,
+                offset_minutes: -60,
+            },
+        ]);
+        assert_eq!(changes[0].at_ms, 10);
+        assert_eq!(changes[1].at_ms, 20);
     }
 
     #[test]
