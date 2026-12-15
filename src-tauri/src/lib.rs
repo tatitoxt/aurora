@@ -926,15 +926,29 @@ fn clear_storage(app: tauri::AppHandle, state: State<AppState>, key: String) -> 
                 std::fs::remove_dir_all(&target).map_err(|e| e.to_string())?;
             }
             if key == "artwork" {
-                // Artwork file names are content-derived, so a read-only
-                // rescan rewrites the exact paths the queue already
-                // references — covers come back without touching playback.
-                // (The tag cache treats missing artwork files as poisoned,
-                // which is what forces re-extraction.)
+                // Regenerate covers only for the queued tracks: artwork file
+                // names are content-derived, so re-tagging rewrites the exact
+                // paths the queue already references. The rest of the cache
+                // stays deleted — freeing that space is the point of clearing
+                // it — and rebuilds lazily on future scans. (The tag cache
+                // treats missing artwork files as poisoned, which is what
+                // forces re-extraction.)
                 std::thread::spawn(move || {
                     let st = app.state::<AppState>();
-                    if let Ok(dir) = resolve_music_dir(&st, None) {
-                        scan_library_cached(&st, &dir);
+                    let paths: Vec<std::path::PathBuf> = st
+                        .player
+                        .lock()
+                        .map(|p| {
+                            p.queue()
+                                .iter()
+                                .map(|it| it.path.clone())
+                                .filter(|path| !path.contains("://"))
+                                .map(std::path::PathBuf::from)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    for path in paths {
+                        let _ = tag_track_cached(&st, &path);
                     }
                 });
             }
