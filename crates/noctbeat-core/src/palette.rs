@@ -160,13 +160,17 @@ pub fn extract_palette_image(decoded: &image::DynamicImage) -> Palette {
     extract_palette(img.as_raw(), w, h)
 }
 
-/// Artwork is only ever displayed as a small cover/tray icon. 2048px still
-/// covers normal hi-res artwork while keeping codec scratch buffers inside
-/// the decode budget: lossless WebP can use several bytes per pixel beyond
-/// the final RGB/RGBA output, and progressive JPEGs may hold additional
-/// coefficient planes that the decoder allocation limit does not account for.
-pub const ARTWORK_MAX_DIMENSION: u32 = 2_048;
-pub const ARTWORK_MAX_DECODE_BYTES: u64 = 64 * 1024 * 1024;
+/// Artwork is only ever displayed as a small cover/tray icon. 3072px keeps
+/// the common 3000×3000 hi-res cover format working while bounding worst-case
+/// codec scratch: progressive JPEGs can hold several full-size coefficient
+/// planes, and lossless WebP uses multiple pixel buffers beyond the final
+/// RGB/RGBA output. At this size those transient buffers stay below 96 MiB.
+pub const ARTWORK_MAX_DIMENSION: u32 = 3_072;
+pub const ARTWORK_MAX_DECODE_BYTES: u64 = 96 * 1024 * 1024;
+const _: () = assert!(
+    ARTWORK_MAX_DIMENSION >= 3_000,
+    "standard 3000px hi-res covers must remain supported"
+);
 
 /// Decode artwork with tight resource limits. `image` otherwise permits up
 /// to 512 MiB of decoder allocations, so one malformed or absurd cover could
