@@ -154,6 +154,26 @@ export function useRadioAutoplay(active = true) {
   }, [on, active]);
 }
 
+/** Enrich a radio seed field-wise from the library scan: the file's
+ * tags win, but a playlist row's own metadata is better than a
+ * missing-tag sentinel — a file without an artist tag must not erase
+ * the artist the playlist declared. */
+export function enrichRadioSeed(items: QueueItem[], seed: QueueItem): QueueItem {
+  const tagged = items.find((it) => it.path === seed.path);
+  if (!tagged) return seed;
+  return {
+    path: seed.path,
+    track: {
+      ...tagged.track,
+      artist:
+        tagged.track.artist.trim() &&
+        tagged.track.artist.trim().toLowerCase() !== "unknown artist"
+          ? tagged.track.artist
+          : seed.track.artist,
+    },
+  };
+}
+
 /** Explicit track radio: starts with the seed track itself, then
  * continues with the same affinity-ordered queue the end-of-queue radio
  * would build. Unlike the passive autoplay listener, this is a direct
@@ -169,8 +189,7 @@ export async function startRadio(seed: QueueItem): Promise<void> {
     bridge.recentPlays(30).catch((): PlayRecord[] => []),
     bridge.getStats().catch(() => null),
   ]);
-  const tagged = items.find((it) => it.path === seed.path);
-  const seedItem = tagged ?? seed;
+  const seedItem = enrichRadioSeed(items, seed);
   const radio = buildRadioQueue(
     items,
     seedItem.track,
