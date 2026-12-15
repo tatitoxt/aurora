@@ -154,11 +154,11 @@ export function useRadioAutoplay(active = true) {
   }, [on, active]);
 }
 
-/** Explicit "artist radio": starts with the seed track itself, then
+/** Explicit track radio: starts with the seed track itself, then
  * continues with the same affinity-ordered queue the end-of-queue radio
  * would build. Unlike the passive autoplay listener, this is a direct
  * user action — it ignores the autoplay toggle. */
-export async function startArtistRadio(seed: QueueItem): Promise<void> {
+export async function startRadio(seed: QueueItem): Promise<void> {
   const [items, recent, stats] = await Promise.all([
     bridge.libraryTracks(),
     bridge.recentPlays(30).catch((): PlayRecord[] => []),

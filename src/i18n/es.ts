@@ -406,6 +406,7 @@ const es: Record<keyof typeof en, string> = {
   "pal.sleepEot": "Temporizador fin del tema",
   "mix.madeForYou": "Hecho para ti",
   "art.radio": "Radio",
+  "brw.startRadio": "Iniciar radio",
   "art.radioHint": "Reproduce este artista y elegidos similares",
   "set.storage": "Almacenamiento y privacidad",
   "set.storageNote": "Todo queda en este dispositivo; borrar un caché nunca pierde tu biblioteca.",

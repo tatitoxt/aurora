@@ -387,6 +387,7 @@ const ja: Record<keyof typeof en, string> = {
   "pal.sleepEot": "スリープタイマー 曲の終わり",
   "mix.madeForYou": "あなたのために",
   "art.radio": "ラジオ",
+  "brw.startRadio": "ラジオを開始",
   "art.radioHint": "このアーティストと似た曲を再生",
   "set.storage": "ストレージとプライバシー",
   "set.storageNote": "すべてこのデバイスに残ります。キャッシュを消去してもライブラリは失われません。",
