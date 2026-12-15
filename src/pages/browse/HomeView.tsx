@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { useT } from "../../i18n";
 import {
   bridge,
@@ -168,7 +169,18 @@ export default function HomeView({
 
   {stats && stats.topTracks.length > 0 && (
     <section className="brw__section">
-      <span className="brw__kick">{t("brw.topTracks")}</span>
+      <span className="brw__sechead">
+        <span className="brw__kick">{t("brw.topTracks")}</span>
+        <Link
+          to="/stats"
+          state={{ from: "browse" }}
+          className="brw__showall"
+          aria-label={t("stats.title")}
+          title={t("stats.title")}
+        >
+          {t("brw.showAll")}
+        </Link>
+      </span>
       <div className="brw__rows">
         {stats.topTracks.slice(0, 6).map((e, i) => (
           <button
@@ -193,7 +205,18 @@ export default function HomeView({
 
   {stats && stats.topArtists.length > 0 && (
     <section className="brw__section">
-      <span className="brw__kick">{t("brw.topArtists")}</span>
+      <span className="brw__sechead">
+        <span className="brw__kick">{t("brw.topArtists")}</span>
+        <Link
+          to="/stats"
+          state={{ from: "browse" }}
+          className="brw__showall"
+          aria-label={t("stats.title")}
+          title={t("stats.title")}
+        >
+          {t("brw.showAll")}
+        </Link>
+      </span>
       <div className="brw__grid brw__grid--round">
         {stats.topArtists.slice(0, 8).map((a) => (
           <button
