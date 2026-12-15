@@ -1944,8 +1944,9 @@ button, input, select, textarea { font-family: var(--ui); }
    drag ordering and find-in-page, but Chromium can skip layout/paint work
    for rows far outside the viewport. `auto` preserves the last measured
    size once a row has rendered, so this is a rendering optimization rather
-   than virtualization. */
-.lib__row {
+   than virtualization. Rows opt out while they own the viewport-fixed
+   playlist picker: containment would make that menu row-relative/clipped. */
+.lib__row:not(:has(.brw__plmenu)) {
   content-visibility: auto;
   contain-intrinsic-size: auto 44px;
 }

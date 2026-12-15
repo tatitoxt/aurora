@@ -378,3 +378,36 @@ test.describe("Covers carousel", () => {
     await expect(page.locator(".fs__cvtitle")).not.toHaveText(before ?? "");
   });
 });
+
+test("liked rows keep the add-to-playlist menu viewport anchored", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("noctbeat.favs", JSON.stringify([
+      {
+        key: "demo:track-1",
+        trackId: "track-1",
+        playerSource: "demo",
+        title: "Loved song",
+        artist: "Demo Artist",
+        artworkUrl: "",
+        durationMs: 180_000,
+      },
+    ]));
+  });
+  await page.goto(`${APP}/#/browse`);
+  await page.getByRole("button", { name: "Liked" }).first().click();
+  const plus = page.getByRole("button", { name: /Add to playlist/ }).first();
+  await expect(plus).toBeVisible();
+  await plus.click();
+  const menu = page.locator(".brw__plmenu");
+  await expect(menu).toBeVisible();
+  await expect(menu).toContainText("Favorites");
+  const [plusBox, menuBox] = await Promise.all([
+    plus.boundingBox(),
+    menu.boundingBox(),
+  ]);
+  expect(plusBox).not.toBeNull();
+  expect(menuBox).not.toBeNull();
+  expect(Math.abs(menuBox!.x - plusBox!.x)).toBeLessThan(30);
+  expect(menuBox!.x).toBeGreaterThanOrEqual(0);
+  expect(menuBox!.y).toBeGreaterThanOrEqual(0);
+});
