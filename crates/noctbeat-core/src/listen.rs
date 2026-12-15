@@ -1035,7 +1035,9 @@ pub fn sync_decision(host: &Broadcast, local: Option<&NowPlaying>, drift_ms: u64
         };
     };
     let host_pos = host.position_ms();
-    let host_playing = host.np.status == PlaybackStatus::Playing;
+    // A buffering host is transport-playing but not audible; followers must
+    // wait rather than run ahead and repeatedly rewind into the frozen position.
+    let host_playing = host.np.status == PlaybackStatus::Playing && host.np.progressing;
 
     let same = local
         .and_then(|l| l.track.as_ref())
@@ -1311,6 +1313,18 @@ mod tests {
         let d = sync_decision(
             &b(np("A", "X", 5_000, PlaybackStatus::Paused)),
             Some(&np("A", "X", 5_000, PlaybackStatus::Playing)),
+            DRIFT_MS,
+        );
+        assert_eq!(d, SyncAction::Pause);
+    }
+
+    #[test]
+    fn buffering_host_pauses_instead_of_rewinding_follower() {
+        let mut host = b(np("A", "X", 5_000, PlaybackStatus::Playing));
+        host.np.progressing = false;
+        let d = sync_decision(
+            &host,
+            Some(&np("A", "X", 7_000, PlaybackStatus::Playing)),
             DRIFT_MS,
         );
         assert_eq!(d, SyncAction::Pause);
