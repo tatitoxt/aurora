@@ -88,6 +88,23 @@ fn loop_str(m: RepeatMode) -> &'static str {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum RateWrite {
+    Pause,
+    Ignore,
+    Speed(f64),
+}
+
+fn rate_write(value: f64) -> RateWrite {
+    if !value.is_finite() {
+        RateWrite::Ignore
+    } else if value == 0.0 {
+        RateWrite::Pause
+    } else {
+        RateWrite::Speed(value)
+    }
+}
+
 fn position_drift_ms(
     position_ms: u64,
     previous_position_ms: u64,
@@ -300,11 +317,22 @@ impl PlayerIface {
 
     #[zbus(property)]
     fn set_rate(&self, v: f64) {
-        if !v.is_finite() {
-            return;
+        match rate_write(v) {
+            RateWrite::Ignore => {}
+            // MPRIS reserves Rate 0 as a legacy pause request; the Rate
+            // property itself must remain non-zero.
+            RateWrite::Pause => {
+                if self.with_player(PlaybackStatus::Stopped, |p| p.status())
+                    == PlaybackStatus::Playing
+                {
+                    let _ = self.ctrl(Control::PlayPause);
+                }
+            }
+            RateWrite::Speed(v) => {
+                let state = self.app.state::<AppState>();
+                let _ = state.player.lock().map(|mut p| p.set_speed(v as f32));
+            }
         }
-        let state = self.app.state::<AppState>();
-        let _ = state.player.lock().map(|mut p| p.set_speed(v as f32));
     }
 
     #[zbus(property)]
@@ -530,7 +558,20 @@ impl MprisHandle {
 
 #[cfg(test)]
 mod tests {
-    use super::position_drift_ms;
+    use super::{position_drift_ms, rate_write, RateWrite};
+
+    #[test]
+    fn zero_rate_is_a_pause_request_not_a_speed() {
+        assert_eq!(rate_write(0.0), RateWrite::Pause);
+        assert_eq!(rate_write(-0.0), RateWrite::Pause);
+    }
+
+    #[test]
+    fn nonzero_rates_remain_speeds_and_invalid_rates_are_ignored() {
+        assert_eq!(rate_write(1.5), RateWrite::Speed(1.5));
+        assert_eq!(rate_write(f64::NAN), RateWrite::Ignore);
+        assert_eq!(rate_write(f64::INFINITY), RateWrite::Ignore);
+    }
 
     #[test]
     fn playback_position_extrapolates_at_the_advertised_rate() {
