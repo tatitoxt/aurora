@@ -1738,6 +1738,11 @@ fn set_sleep_timer(app: tauri::AppHandle, minutes: Option<u64>) -> Result<(), St
     s.sleep_end_of_track = false;
     s.save(&state.settings_path).map_err(|e| e.to_string())?;
     let _ = app.emit("settings", s.clone());
+    // Sync the player immediately: waiting for the next poller tick could
+    // miss the boundary of a track ending right now.
+    if let Ok(mut p) = state.player.lock() {
+        p.set_pause_at_end(false);
+    }
     Ok(())
 }
 
@@ -1754,6 +1759,11 @@ fn set_sleep_end_of_track(app: tauri::AppHandle, armed: bool) -> Result<(), Stri
     }
     s.save(&state.settings_path).map_err(|e| e.to_string())?;
     let _ = app.emit("settings", s.clone());
+    // Sync the player immediately: waiting for the next poller tick could
+    // miss the boundary of a track ending right now.
+    if let Ok(mut p) = state.player.lock() {
+        p.set_pause_at_end(armed);
+    }
     Ok(())
 }
 
