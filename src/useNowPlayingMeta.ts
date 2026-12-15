@@ -20,7 +20,13 @@ export function useNowPlayingMeta(): NowPlaying | null {
 
   useEffect(() => {
     const sig = { current: "" };
+    const newestStamp = { current: 0 };
     const apply = (n: NowPlaying) => {
+      // The initial command response can be delivered after a newer event.
+      // Event delivery itself is ordered, so only cross-channel ordering needs
+      // this guard.
+      if (n.updatedAtMs < newestStamp.current) return;
+      newestStamp.current = n.updatedAtMs;
       const next = nowPlayingMetaSignature(n);
       if (next === sig.current) return;
       sig.current = next;
