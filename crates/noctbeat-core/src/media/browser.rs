@@ -881,9 +881,25 @@ mod tests {
             body.len()
         )
         .unwrap();
+        read_response(&mut stream)
+    }
+
+    fn read_response(stream: &mut std::net::TcpStream) -> String {
+        stream
+            .set_read_timeout(Some(Duration::from_secs(1)))
+            .unwrap();
         let mut out = String::new();
         let _ = stream.read_to_string(&mut out);
         out
+    }
+
+    // Over-cap rejections are written before the server parses HTTP. Reading
+    // without sending a request verifies that explicit response without racing
+    // client bytes against the server's close; unread bytes can legitimately
+    // turn the close into a TCP reset even though the rejection worked.
+    fn reject_response(port: u16) -> String {
+        let mut stream = connect_ready(port);
+        read_response(&mut stream)
     }
 
     #[test]
@@ -907,7 +923,7 @@ mod tests {
         }
 
         assert!(
-            post_empty(port).starts_with("HTTP/1.1 429 Too Many Requests"),
+            reject_response(port).starts_with("HTTP/1.1 429 Too Many Requests"),
             "overflow connection must be rejected"
         );
 
