@@ -265,6 +265,17 @@ export default function PlaylistView({
           .filter(Boolean)
           .join(" ")}
         key={`${pt.path}-${i}`}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowDown") return navRow(e, 1);
+          if (e.key === "ArrowUp") return navRow(e, -1);
+          if (
+            (e.key === "Delete" || e.key === "Backspace") &&
+            sel.size > 0
+          ) {
+            e.preventDefault();
+            removeSelected();
+          }
+        }}
         onDragOver={(e) => {
           e.preventDefault();
           setDropIdx(i);
@@ -359,16 +370,6 @@ export default function PlaylistView({
             setCtx({ x: e.clientX, y: e.clientY, kind: "pl", index: i });
           }}
           onKeyDown={(e) => {
-            if (e.key === "ArrowDown") return navRow(e, 1);
-            if (e.key === "ArrowUp") return navRow(e, -1);
-            if (
-              (e.key === "Delete" || e.key === "Backspace") &&
-              sel.size > 0
-            ) {
-              e.preventDefault();
-              removeSelected();
-              return;
-            }
             if (e.key === "Enter" || e.key === " ") {
               e.preventDefault();
               playPlTrack(i);

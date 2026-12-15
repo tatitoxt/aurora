@@ -78,6 +78,10 @@ export default function QueueView({
             </div>
           )}
           <div
+          onKeyDown={(e) => {
+            if (e.key === "ArrowDown") return navRow(e, 1);
+            if (e.key === "ArrowUp") return navRow(e, -1);
+          }}
           className={[
             "lib__row",
             "lib__row--num",
@@ -126,8 +130,6 @@ export default function QueueView({
               setCtx({ x: e.clientX, y: e.clientY, kind: "queue", index: i });
             }}
             onKeyDown={(e) => {
-              if (e.key === "ArrowDown") return navRow(e, 1);
-              if (e.key === "ArrowUp") return navRow(e, -1);
               if (e.key === "Enter" || e.key === " ") {
                 e.preventDefault();
                 void bridge.playQueueIndex(i);

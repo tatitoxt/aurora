@@ -87,7 +87,14 @@ export default function LikedView({
   {liked.length === 0 && <span className="brw__empty">{t("lib.likedEmpty")}</span>}
   <div className="lib">
     {likedShown.slice(0, listLimit).map((e) => (
-      <div key={e.key} className="lib__row">
+      <div
+        key={e.key}
+        className="lib__row"
+        onKeyDown={(ev) => {
+          if (ev.key === "ArrowDown") return navRow(ev, 1);
+          if (ev.key === "ArrowUp") return navRow(ev, -1);
+        }}
+      >
         <button
           type="button"
           className="lib__rowhit"
@@ -103,8 +110,6 @@ export default function LikedView({
           }}
           onClick={() => playLiked(e)}
           onKeyDown={(ev) => {
-            if (ev.key === "ArrowDown") return navRow(ev, 1);
-            if (ev.key === "ArrowUp") return navRow(ev, -1);
             if (ev.key === "Enter" || ev.key === " ") {
               ev.preventDefault();
               playLiked(e);

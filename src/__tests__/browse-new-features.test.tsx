@@ -106,7 +106,15 @@ describe("playlist row actions", () => {
     { title: "Two", artist: "Artist", durationMs: 2000, path: "/music/two.mp3", remote: false },
   ];
 
-  function renderPlaylistView(playPlTrack: (i: number) => void, removePlTrack: (i: number) => void) {
+  function renderPlaylistView(
+    playPlTrack: (i: number) => void,
+    removePlTrack: (i: number) => void,
+    options: {
+      sel?: Set<number>;
+      navRow?: (e: React.KeyboardEvent, dir: 1 | -1) => void;
+      removeSelected?: () => void;
+    } = {},
+  ) {
     return render(
       <PlaylistView
         view="pl:/p/mix.m3u"
@@ -123,15 +131,15 @@ describe("playlist row actions", () => {
         plShown={tracks.map((t, i) => ({ t, i }))}
         isNow={() => false}
         playing={false}
-        sel={new Set()}
+        sel={options.sel ?? new Set()}
         setSel={() => {}}
         selAnchor={{ current: null }}
         dragIdx={null}
         setDragIdx={() => {}}
         dropIdx={null}
         setDropIdx={() => {}}
-        navRow={() => {}}
-        removeSelected={() => {}}
+        navRow={options.navRow ?? (() => {})}
+        removeSelected={options.removeSelected ?? (() => {})}
         playPlTrack={playPlTrack}
         removePlTrack={removePlTrack}
         listLimit={50}
@@ -162,9 +170,25 @@ describe("playlist row actions", () => {
   });
 
 
+  it("keeps playlist row shortcuts available from secondary actions", () => {
+    const navRow = vi.fn();
+    const removeSelected = vi.fn();
+    renderPlaylistView(() => {}, () => {}, {
+      sel: new Set([0]),
+      navRow,
+      removeSelected,
+    });
+    const removeBtn = screen.getAllByRole("button", { name: /remove from playlist/i })[0];
+    fireEvent.keyDown(removeBtn, { key: "Delete" });
+    expect(removeSelected).toHaveBeenCalled();
+    fireEvent.keyDown(removeBtn, { key: "ArrowDown" });
+    expect(navRow).toHaveBeenCalledWith(expect.anything(), 1);
+  });
+
   it("keeps browse queue play/remove actions as sibling buttons", () => {
     const playSpy = vi.spyOn(bridge, "playQueueIndex").mockResolvedValue(null);
     const removeSpy = vi.spyOn(bridge, "queueRemove").mockResolvedValue(null);
+    const navRow = vi.fn();
     try {
       render(
         <QueueView
@@ -186,7 +210,7 @@ describe("playlist row actions", () => {
           }}
           playing={false}
           queueLeftMs={1000}
-          navRow={() => {}}
+          navRow={navRow}
           dragIdx={null}
           setDragIdx={() => {}}
           dropIdx={null}
@@ -203,6 +227,8 @@ describe("playlist row actions", () => {
       fireEvent.click(remove);
       expect(removeSpy).toHaveBeenCalledWith(0);
       expect(playSpy).not.toHaveBeenCalled();
+      fireEvent.keyDown(remove, { key: "ArrowDown" });
+      expect(navRow).toHaveBeenCalledWith(expect.anything(), 1);
       fireEvent.click(open);
       expect(playSpy).toHaveBeenCalledWith(0);
     } finally {
@@ -222,6 +248,7 @@ describe("playlist row actions", () => {
       durationMs: 1000,
     };
     const play = vi.fn();
+    const navRow = vi.fn();
     render(
       <LikedView
         liked={[fav]}
@@ -231,7 +258,7 @@ describe("playlist row actions", () => {
         setPlQuery={() => {}}
         likedShown={[fav]}
         listLimit={50}
-        navRow={() => {}}
+        navRow={navRow}
         playlists={[{ path: "/p/mix.m3u", name: "Mix" }]}
         addTo={null}
         setAddTo={() => {}}
@@ -245,6 +272,8 @@ describe("playlist row actions", () => {
     expect(open.contains(add)).toBe(false);
     fireEvent.click(add);
     expect(play).not.toHaveBeenCalled();
+    fireEvent.keyDown(add, { key: "ArrowDown" });
+    expect(navRow).toHaveBeenCalledWith(expect.anything(), 1);
     fireEvent.click(open);
     expect(play).toHaveBeenCalledWith(fav);
   });
