@@ -82,6 +82,8 @@ export interface Settings {
   deskLyricsPosition: [number, number] | null;
   /** Epoch ms when the sleep timer fires; null = off. */
   sleepTimerEndsMs: number | null;
+  /** End-of-track sleep timer: pause when the current local track ends. */
+  sleepEndOfTrack: boolean;
   /** Restore the last queue paused at its position on launch. */
   resumeOnLaunch: boolean;
   /** Desktop notification when the track changes. */
@@ -105,6 +107,7 @@ export type SettingsPatch = Partial<
     | "hudPosition"
     | "deskLyricsPosition"
     | "sleepTimerEndsMs"
+    | "sleepEndOfTrack"
     | "eqPreset"
     | "eqBands"
     | "soundFx"
@@ -278,6 +281,7 @@ export const DEFAULT_SETTINGS: Settings = {
   deskLyricsEnabled: false,
   deskLyricsPosition: null,
   sleepTimerEndsMs: null,
+  sleepEndOfTrack: false,
   resumeOnLaunch: true,
   notifyTrackChange: true,
   privateSession: false,
@@ -1012,6 +1016,18 @@ export const bridge = {
     settingsStore = {
       ...settingsStore,
       sleepTimerEndsMs: minutes === null ? null : Date.now() + minutes * 60_000,
+      sleepEndOfTrack: false,
+    };
+    listeners.get("settings")?.forEach((l) => l(settingsStore));
+    return Promise.resolve(null);
+  },
+  /** Arm or clear the end-of-track sleep timer (local playback). */
+  setSleepEndOfTrack: (armed: boolean): Promise<null> => {
+    if (isTauri()) return invokeCmd<null>("set_sleep_end_of_track", { armed });
+    settingsStore = {
+      ...settingsStore,
+      sleepEndOfTrack: armed,
+      sleepTimerEndsMs: armed ? null : settingsStore.sleepTimerEndsMs,
     };
     listeners.get("settings")?.forEach((l) => l(settingsStore));
     return Promise.resolve(null);

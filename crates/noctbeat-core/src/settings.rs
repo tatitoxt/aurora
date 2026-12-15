@@ -109,6 +109,10 @@ pub struct Settings {
     /// Last on-screen position of the lyrics overlay, restored on launch.
     #[serde(default)]
     pub desk_lyrics_position: Option<(i32, i32)>,
+    /// End-of-track sleep timer: pause instead of advancing when the
+    /// current track finishes naturally (local playback).
+    #[serde(default)]
+    pub sleep_end_of_track: bool,
     /// Absolute epoch ms when the sleep timer fires and playback pauses.
     /// Persisted so a relaunched app still honors a running timer.
     #[serde(default)]
@@ -190,6 +194,7 @@ impl Default for Settings {
             lyric_anim: default_lyric_anim(),
             desk_lyrics_enabled: false,
             desk_lyrics_position: None,
+            sleep_end_of_track: false,
             sleep_timer_ends_ms: None,
             resume_on_launch: true,
             notify_track_change: true,

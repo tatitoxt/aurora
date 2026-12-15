@@ -1567,6 +1567,7 @@ fn portable_settings_value(s: &Settings) -> Result<serde_json::Value, String> {
         obj.remove("hudPosition");
         obj.remove("deskLyricsPosition");
         obj.remove("sleepTimerEndsMs");
+        obj.remove("sleepEndOfTrack");
     }
     Ok(value)
 }
@@ -1652,6 +1653,8 @@ fn preserve_machine_settings(incoming: &mut Settings, current: &Settings) {
     incoming.hud_position = current.hud_position;
     incoming.desk_lyrics_position = current.desk_lyrics_position;
     incoming.sleep_timer_ends_ms = current.sleep_timer_ends_ms;
+    // Transient armed timer state is machine-local like the minute deadline.
+    incoming.sleep_end_of_track = current.sleep_end_of_track;
 }
 
 /// Whole settings objects can be rendered stale by one webview, while these
@@ -1674,6 +1677,7 @@ const COMMAND_OWNED_SETTINGS_KEYS: &[&str] = &[
     "hudPosition",
     "deskLyricsPosition",
     "sleepTimerEndsMs",
+    "sleepEndOfTrack",
     "eqPreset",
     "eqBands",
     "soundFx",
@@ -1730,8 +1734,37 @@ fn set_sleep_timer(app: tauri::AppHandle, minutes: Option<u64>) -> Result<(), St
     let state = app.state::<AppState>();
     let mut s = state.settings.lock().map_err(|e| e.to_string())?;
     s.sleep_timer_ends_ms = minutes.map(|m| now_ms() + m.saturating_mul(60_000));
+    // The minute deadline and the end-of-track timer are mutually exclusive:
+    // arming (or turning off) one disarms the other.
+    s.sleep_end_of_track = false;
     s.save(&state.settings_path).map_err(|e| e.to_string())?;
     let _ = app.emit("settings", s.clone());
+    // Sync the player immediately: waiting for the next poller tick could
+    // miss the boundary of a track ending right now.
+    if let Ok(mut p) = state.player.lock() {
+        p.set_pause_at_end(false);
+    }
+    Ok(())
+}
+
+/// Arm or clear the end-of-track sleep timer (local playback): when the
+/// current track finishes naturally, playback pauses instead of advancing.
+/// Arming it clears any minute deadline — the two are mutually exclusive.
+#[tauri::command]
+fn set_sleep_end_of_track(app: tauri::AppHandle, armed: bool) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let mut s = state.settings.lock().map_err(|e| e.to_string())?;
+    s.sleep_end_of_track = armed;
+    if armed {
+        s.sleep_timer_ends_ms = None;
+    }
+    s.save(&state.settings_path).map_err(|e| e.to_string())?;
+    let _ = app.emit("settings", s.clone());
+    // Sync the player immediately: waiting for the next poller tick could
+    // miss the boundary of a track ending right now.
+    if let Ok(mut p) = state.player.lock() {
+        p.set_pause_at_end(armed);
+    }
     Ok(())
 }
 
@@ -3751,6 +3784,35 @@ fn spawn_poller(app: &tauri::AppHandle) {
                     }
                 }
             }
+            // End-of-track sleep timer (local playback): the player
+            // consumes its armed flag when a track finishes naturally and
+            // pauses instead of advancing. Clear the persisted setting on
+            // that one-shot fire, then keep the player flag in sync — the
+            // order matters, or the sync below would instantly re-arm it.
+            {
+                let fired = state
+                    .player
+                    .lock()
+                    .map(|mut p| p.take_end_pause_fired())
+                    .unwrap_or(false);
+                if fired {
+                    if let Ok(mut s) = state.settings.lock() {
+                        if s.sleep_end_of_track {
+                            s.sleep_end_of_track = false;
+                            let _ = s.save(&state.settings_path);
+                            let _ = app.emit("settings", s.clone());
+                        }
+                    }
+                }
+                let armed = state
+                    .settings
+                    .lock()
+                    .map(|s| s.sleep_end_of_track)
+                    .unwrap_or(false);
+                if let Ok(mut p) = state.player.lock() {
+                    p.set_pause_at_end(armed);
+                }
+            }
             // Listen Along: hosts publish the snapshot; followers converge
             // on the host's track/position ~once a second.
             {
@@ -4065,6 +4127,7 @@ pub fn run() {
             export_settings,
             import_settings,
             set_sleep_timer,
+            set_sleep_end_of_track,
             playlists_cmds::import_playlist,
             playlists_cmds::export_playlist,
             playlists_cmds::list_playlists,
@@ -4560,6 +4623,7 @@ mod tests {
             hud_position: Some((10, 20)),
             desk_lyrics_position: Some((30, 40)),
             sleep_timer_ends_ms: Some(123),
+            sleep_end_of_track: true,
             ..Default::default()
         };
         let mut incoming = Settings::default();
@@ -4569,6 +4633,7 @@ mod tests {
         assert_eq!(incoming.hud_position, Some((10, 20)));
         assert_eq!(incoming.desk_lyrics_position, Some((30, 40)));
         assert_eq!(incoming.sleep_timer_ends_ms, Some(123));
+        assert!(incoming.sleep_end_of_track);
     }
 
     #[test]

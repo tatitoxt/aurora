@@ -31,6 +31,7 @@ const es: Record<keyof typeof en, string> = {
   "set.sleepTimer": "Temporizador de apagado",
   "set.off": "Apagado",
   "set.armed": "Programado",
+  "set.endOfTrack": "Fin del tema",
   "set.minutes15": "15 min",
   "set.minutes30": "30 min",
   "set.minutes45": "45 min",

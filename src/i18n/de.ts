@@ -30,6 +30,7 @@ const de: Record<keyof typeof en, string> = {
   "set.sleepTimer": "Sleep-Timer",
   "set.off": "Aus",
   "set.armed": "Aktiviert",
+  "set.endOfTrack": "Ende des Titels",
   "set.minutes15": "15 Min",
   "set.minutes30": "30 Min",
   "set.minutes45": "45 Min",

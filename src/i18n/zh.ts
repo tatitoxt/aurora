@@ -30,6 +30,7 @@ const zh: Record<keyof typeof en, string> = {
   "set.sleepTimer": "\u7761\u7720\u5b9a\u65f6\u5668",
   "set.off": "\u5173\u95ed",
   "set.armed": "\u5df2\u8bbe\u7f6e",
+  "set.endOfTrack": "曲目结束",
   "set.minutes15": "15\u5206\u949f",
   "set.minutes30": "30\u5206\u949f",
   "set.minutes45": "45\u5206\u949f",
