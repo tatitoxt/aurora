@@ -1615,7 +1615,12 @@ fn palette_out(palette: &Palette) -> PaletteOut {
     }
 }
 
-type PaletteJob = tauri::async_runtime::Mutex<Option<Result<Palette, String>>>;
+/// Receivers clone cheaply while the sender stays private to the leader. If
+/// the leader is cancelled, dropping its sender closes the channel so waiters
+/// fall back instead of mistaking the initial pending value for cancellation.
+struct PaletteJob {
+    result: tokio::sync::watch::Receiver<Option<Result<Palette, String>>>,
+}
 
 /// Removes an abandoned keyed job if the leader future is cancelled before
 /// publishing. Without this, a closed/reloaded webview could leave a job
@@ -1651,34 +1656,42 @@ async fn extract_palette_for_url(url: String) -> Result<Palette, String> {
 
 /// First-time palette extraction is fan-in: player, HUD and desktop lyrics
 /// often ask for the same new cover in the same instant. The first caller
-/// performs the one fetch/decode/k-means; simultaneous callers await its
-/// keyed async mutex and receive the same result instead of duplicating it.
+/// performs the one fetch/decode/k-means; simultaneous callers watch its
+/// keyed result channel instead of duplicating network and CPU work.
 async fn deduped_palette(state: &AppState, artwork_url: String) -> Result<Palette, String> {
-    let (job, leader) = {
+    let (job, result_tx) = {
         let mut jobs = state.palette_jobs.lock().map_err(|e| e.to_string())?;
         if let Some(existing) = jobs.get(&artwork_url) {
-            (existing.clone(), false)
+            (existing.clone(), None)
         } else {
-            let job = std::sync::Arc::new(PaletteJob::new(None));
+            let (tx, rx) = tokio::sync::watch::channel(None);
+            let job = std::sync::Arc::new(PaletteJob { result: rx });
             jobs.insert(artwork_url.clone(), job.clone());
-            (job, true)
+            (job, Some(tx))
         }
     };
 
-    if !leader {
-        return match job.lock().await.clone() {
-            Some(result) => result,
-            // Only possible if the leader's future was cancelled before it
-            // could publish. Rarely duplicating is safer than failing here.
-            None => extract_palette_for_url(artwork_url).await,
-        };
-    }
+    let Some(result_tx) = result_tx else {
+        let mut rx = job.result.clone();
+        loop {
+            if let Some(result) = rx.borrow().clone() {
+                return result;
+            }
+            if rx.changed().await.is_err() {
+                // The leader was cancelled before publishing. Rarely
+                // duplicating is safer than failing or waiting forever.
+                if let Some(result) = rx.borrow().clone() {
+                    return result;
+                }
+                return extract_palette_for_url(artwork_url).await;
+            }
+        }
+    };
 
     let _cleanup = PaletteJobCleanup {
         jobs: &state.palette_jobs,
         key: artwork_url.clone(),
     };
-    let mut slot = job.lock().await;
     let result = extract_palette_for_url(artwork_url.clone()).await;
     if let Ok(palette) = result.as_ref() {
         state
@@ -1687,7 +1700,7 @@ async fn deduped_palette(state: &AppState, artwork_url: String) -> Result<Palett
             .map_err(|e| e.to_string())?
             .insert(artwork_url.clone(), palette.clone());
     }
-    *slot = Some(result.clone());
+    let _ = result_tx.send(Some(result.clone()));
     result
 }
 
@@ -4281,9 +4294,12 @@ mod tests {
         let jobs: Mutex<std::collections::HashMap<String, std::sync::Arc<PaletteJob>>> =
             Mutex::new(std::collections::HashMap::new());
         let key = "https://images.example/cover.jpg".to_string();
-        jobs.lock()
-            .unwrap()
-            .insert(key.clone(), std::sync::Arc::new(PaletteJob::new(None)));
+        jobs.lock().unwrap().insert(
+            key.clone(),
+            std::sync::Arc::new(PaletteJob {
+                result: tokio::sync::watch::channel(None).1,
+            }),
+        );
         {
             let _cleanup = PaletteJobCleanup {
                 jobs: &jobs,
