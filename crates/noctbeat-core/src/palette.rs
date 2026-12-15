@@ -13,7 +13,6 @@ pub struct Palette {
 
 const K: usize = 6;
 const ITERS: usize = 12;
-const SAMPLE_STRIDE: usize = 4;
 
 fn srgb_to_lin(v: u8) -> f32 {
     let c = v as f32 / 255.0;
@@ -49,8 +48,8 @@ fn vibrancy(c: Rgb) -> f32 {
 /// Deterministic for identical inputs.
 pub fn extract_palette(pixels: &[u8], width: u32, height: u32) -> Palette {
     let count = (width as usize) * (height as usize);
-    let mut pts: Vec<[f32; 3]> = Vec::with_capacity(count / SAMPLE_STRIDE + 1);
-    for i in (0..count).step_by(SAMPLE_STRIDE) {
+    let mut pts: Vec<[f32; 3]> = Vec::with_capacity(count);
+    for i in 0..count {
         let b = i * 3;
         if b + 2 < pixels.len() {
             pts.push([pixels[b] as f32, pixels[b + 1] as f32, pixels[b + 2] as f32]);
@@ -244,6 +243,34 @@ mod tests {
         };
         assert!(has(220, 40, 40), "red region missing: {hexes:?}");
         assert!(has(40, 40, 220), "blue region missing: {hexes:?}");
+    }
+
+    #[test]
+    fn narrow_stripes_are_all_sampled() {
+        let (w, h) = (32u32, 8u32);
+        let mut px = vec![0u8; (w * h * 3) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let i = ((y * w + x) * 3) as usize;
+                let color = if x % 4 < 2 {
+                    [230, 30, 30]
+                } else {
+                    [30, 30, 230]
+                };
+                px[i..i + 3].copy_from_slice(&color);
+            }
+        }
+
+        let p = extract_palette(&px, w, h);
+        let colors: Vec<Rgb> = std::iter::once(p.dominant).chain(p.accents).collect();
+        assert!(
+            colors.iter().any(|c| c.0 > 180 && c.2 < 100),
+            "red stripe missing: {colors:?}"
+        );
+        assert!(
+            colors.iter().any(|c| c.0 < 100 && c.2 > 180),
+            "blue stripe missing: {colors:?}"
+        );
     }
 
     #[test]
