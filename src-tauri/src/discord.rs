@@ -66,8 +66,10 @@ impl DiscordRpc {
         };
         // Discord's own timestamp always advances at 1×; its API cannot
         // represent a non-1× media clock. Seek detection therefore models
-        // playback continuity instead of treating speed itself as a seek.
-        if self.last_sig.as_deref() == Some(sig.as_str()) && !jumped {
+        // playback continuity, while timer drift is corrected separately at
+        // the same visible-error threshold instead of being mistaken for a seek.
+        let timer_drifted = self.timer_drifted(np);
+        if self.last_sig.as_deref() == Some(sig.as_str()) && !jumped && !timer_drifted {
             return;
         }
         if self.client.is_none() && !self.connect() {
@@ -136,6 +138,21 @@ impl DiscordRpc {
             .unwrap_or(false);
         self.last_seen = Some((np.position_ms, now, np.playback_rate.max(0.01)));
         jumped
+    }
+
+    /// Discord advances published timestamps at wall-clock 1×. At another
+    /// playback speed the visible timer accumulates real drift even without
+    /// a seek; republish once that error crosses the same 4 s threshold.
+    fn timer_drifted(&self, np: &NowPlaying) -> bool {
+        if np.status != PlaybackStatus::Playing {
+            return false;
+        }
+        let Some((published_pos, published_at)) = self.last_pub else {
+            return false;
+        };
+        let elapsed = published_at.elapsed().as_millis() as u64;
+        let discord_position = published_pos + elapsed;
+        np.position_ms.abs_diff(discord_position) > 4_000
     }
 
     fn backoff(&mut self) {
@@ -272,5 +289,26 @@ mod tests {
         ));
         slowed.position_ms = 7_900;
         assert!(rpc.position_jumped(&slowed));
+    }
+
+    #[test]
+    fn non_1x_playback_eventually_refreshes_discords_1x_timer() {
+        let mut rpc = DiscordRpc::new("client");
+        let mut fast = np(PlaybackStatus::Playing, 10_000);
+        fast.playback_rate = 2.0;
+        assert!(!rpc.timer_drifted(&fast));
+        rpc.last_pub = Some((
+            10_000,
+            std::time::Instant::now() - std::time::Duration::from_millis(5_000),
+        ));
+        fast.position_ms = 20_000;
+        assert!(rpc.timer_drifted(&fast));
+
+        // Returning to 1× does not erase drift already accumulated at 2×.
+        fast.playback_rate = 1.0;
+        assert!(rpc.timer_drifted(&fast));
+
+        fast.position_ms = 15_000;
+        assert!(!rpc.timer_drifted(&fast));
     }
 }
