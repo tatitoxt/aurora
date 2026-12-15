@@ -1496,6 +1496,8 @@ export default function Browse() {
             setDlgName={setDlgName}
             setDlg={setDlg}
             fail={fail}
+            listLimit={listLimit}
+            listEndRef={listEndRef}
           />
         )}
 

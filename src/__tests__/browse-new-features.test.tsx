@@ -8,7 +8,7 @@ import QueueView from "../pages/browse/QueueView";
 import LikedView from "../pages/browse/LikedView";
 import Library from "../pages/Library";
 import SearchPanel from "../SearchPanel";
-import { bridge, type CatalogSong, type PlaylistTrack } from "../bridge";
+import { bridge, type CatalogSong, type PlaylistTrack, type QueueItem } from "../bridge";
 import type { FavEntry } from "../favs";
 
 afterEach(cleanup);
@@ -20,6 +20,18 @@ const song = (artist: string, preview = true): CatalogSong => ({
   durationMs: 1000,
   artworkUrl: "",
   previewUrl: preview ? "https://x.test/p.mp3" : undefined,
+});
+
+const queueItem = (n: number): QueueItem => ({
+  path: `/music/track-${n}.mp3`,
+  track: {
+    id: `/music/track-${n}.mp3`,
+    title: `Track ${n}`,
+    artist: "Artist",
+    album: "",
+    artworkUrl: "",
+    durationMs: 1000,
+  },
 });
 
 describe("ArtistView new features", () => {
@@ -219,6 +231,8 @@ describe("playlist row actions", () => {
           setDlgName={() => {}}
           setDlg={() => {}}
           fail={() => {}}
+          listLimit={50}
+          listEndRef={{ current: null }}
         />,
       );
       const open = screen.getByRole("button", { name: "One — Artist" });
@@ -235,6 +249,38 @@ describe("playlist row actions", () => {
       playSpy.mockRestore();
       removeSpy.mockRestore();
     }
+  });
+
+  it("pages long queues without hiding the playing row", () => {
+    const items = Array.from({ length: 205 }, (_, i) => queueItem(i + 1));
+    const renderQueue = (currentIndex: number | null) =>
+      render(
+        <QueueView
+          queue={{ items, currentIndex }}
+          playing={false}
+          queueLeftMs={1000}
+          navRow={() => {}}
+          dragIdx={null}
+          setDragIdx={() => {}}
+          dropIdx={null}
+          setDropIdx={() => {}}
+          setCtx={() => {}}
+          setDlgName={() => {}}
+          setDlg={() => {}}
+          fail={() => {}}
+          listLimit={200}
+          listEndRef={{ current: null }}
+        />,
+      );
+
+    const first = renderQueue(null);
+    expect(document.querySelectorAll(".lib__rowhit")).toHaveLength(200);
+    expect(screen.queryByRole("button", { name: "Track 201 — Artist" })).toBeNull();
+    first.unmount();
+
+    renderQueue(204);
+    expect(document.querySelectorAll(".lib__rowhit")).toHaveLength(205);
+    expect(screen.getByRole("button", { name: "Track 205 — Artist" })).toBeTruthy();
   });
 
   it("keeps liked play/add actions as sibling buttons", () => {
