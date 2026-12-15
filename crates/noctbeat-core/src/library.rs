@@ -427,13 +427,16 @@ impl TagCache {
     }
 
     fn cached_track(&mut self, path: &Path, stamp: &FileStamp) -> Option<Track> {
-        // LruCache::get marks hits most-recently used as a side effect.
-        self.entries.get(path).and_then(|cached| {
-            (cached.len == stamp.len
+        // Peek first so stale entries do not become most-recently used.
+        let valid = self.entries.peek(path).is_some_and(|cached| {
+            cached.len == stamp.len
                 && cached.modified == stamp.modified
-                && persisted_artwork_usable(&cached.track.artwork_url))
-            .then(|| cached.track.clone())
-        })
+                && persisted_artwork_usable(&cached.track.artwork_url)
+        });
+        if !valid {
+            return None;
+        }
+        self.entries.get(path).map(|cached| cached.track.clone())
     }
 
     /// Tags for one file, re-probing only when its file metadata changed.
