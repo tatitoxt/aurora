@@ -154,10 +154,13 @@ export function useRadioAutoplay(active = true) {
   }, [on, active]);
 }
 
-/** Enrich a radio seed field-wise from the library scan: the file's
- * tags win, but a playlist row's own metadata is better than a
- * missing-tag sentinel — a file without an artist tag must not erase
- * the artist the playlist declared. */
+/** Affinity identity of a radio seed: the file's tags win, but a
+ * playlist row's own metadata is better than a missing-tag sentinel —
+ * a file without an artist tag must not erase the artist the playlist
+ * declared. This identity feeds ranking only; what gets *played* is the
+ * library scan item unchanged, so listening history stays consistent
+ * with whatever a rescan sees (and the file is never misread as fresh
+ * in a later radio). */
 export function enrichRadioSeed(items: QueueItem[], seed: QueueItem): QueueItem {
   const tagged = items.find((it) => it.path === seed.path);
   if (!tagged) return seed;
@@ -189,15 +192,16 @@ export async function startRadio(seed: QueueItem): Promise<void> {
     bridge.recentPlays(30).catch((): PlayRecord[] => []),
     bridge.getStats().catch(() => null),
   ]);
-  const seedItem = enrichRadioSeed(items, seed);
+  const tagged = items.find((it) => it.path === seed.path);
+  const affinity = enrichRadioSeed(items, seed);
   const radio = buildRadioQueue(
     items,
-    seedItem.track,
+    affinity.track,
     recent,
     Math.random,
     stats?.topArtists.map((artist) => artist.name) ?? [],
   );
-  await bridge.playItems([seedItem, ...radio], 0);
+  await bridge.playItems([tagged ?? seed, ...radio], 0);
   window.dispatchEvent(new Event(EVENT));
 }
 
