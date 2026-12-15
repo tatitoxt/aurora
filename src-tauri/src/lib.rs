@@ -10,7 +10,7 @@ use noctbeat_core::media::{
     now_ms, sanitize_playback_rate, Control, DemoSource, NowPlaying, NowPlayingSource,
     PlaybackStatus, Track,
 };
-use noctbeat_core::palette::{extract_palette_bytes, Palette, Rgb};
+use noctbeat_core::palette::{extract_palette_bytes, Palette, PaletteCache, Rgb};
 use noctbeat_core::player::{LocalPlayer, QueueItem, RepeatMode};
 
 mod audio;
@@ -54,6 +54,9 @@ pub(crate) struct AppState {
     pub(crate) last_energy: Mutex<EnergyUpdate>,
     pub(crate) lyrics: Mutex<Option<(String, Vec<LrcLine>)>>,
     pub(crate) lyrics_cache: LyricsCache,
+    /// Small shared cache so alternating tracks/windows do not repeatedly
+    /// decode artwork and run k-means for the same image.
+    pub(crate) palette_cache: Mutex<PaletteCache>,
     pub(crate) license_path: PathBuf,
     /// Guards the one authoritative vendor revalidation spawned after the
     /// optimistic startup snapshot, shared by every webview window.
@@ -1599,22 +1602,57 @@ struct PaletteOut {
     accents: Vec<String>,
 }
 
+fn palette_out(palette: &Palette) -> PaletteOut {
+    PaletteOut {
+        dominant: noctbeat_core::palette::to_hex(palette.dominant),
+        accents: palette
+            .accents
+            .iter()
+            .map(|c| noctbeat_core::palette::to_hex(*c))
+            .collect(),
+    }
+}
+
+fn cacheable_palette_url(url: &str) -> bool {
+    // MPRIS and other external players can reuse a file:// path after replacing
+    // its image. Noctbeat's own embedded-artwork cache uses bare content-derived
+    // paths instead, so those keys change whenever the image bytes change.
+    !url.starts_with("file://")
+}
+
 #[tauri::command]
-async fn get_palette(artwork_url: String) -> Result<PaletteOut, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let bytes = fetch_artwork(&artwork_url)?;
-        let Palette { dominant, accents } =
-            extract_palette_bytes(&bytes).map_err(|e| e.to_string())?;
-        Ok(PaletteOut {
-            dominant: noctbeat_core::palette::to_hex(dominant),
-            accents: accents
-                .iter()
-                .map(|c| noctbeat_core::palette::to_hex(*c))
-                .collect(),
-        })
+async fn get_palette(
+    state: State<'_, AppState>,
+    artwork_url: String,
+) -> Result<PaletteOut, String> {
+    let cacheable = cacheable_palette_url(&artwork_url);
+    if cacheable {
+        if let Some(palette) = state
+            .palette_cache
+            .lock()
+            .map_err(|e| e.to_string())?
+            .get(&artwork_url)
+        {
+            return Ok(palette_out(&palette));
+        }
+    }
+
+    let fetch_url = artwork_url.clone();
+    let palette = tauri::async_runtime::spawn_blocking(move || {
+        let bytes = fetch_artwork(&fetch_url)?;
+        extract_palette_bytes(&bytes).map_err(|e| e.to_string())
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+
+    if cacheable {
+        state
+            .palette_cache
+            .lock()
+            .map_err(|e| e.to_string())?
+            .insert(artwork_url, palette.clone());
+    }
+    Ok(palette_out(&palette))
 }
 
 fn fetch_artwork(url: &str) -> Result<Vec<u8>, String> {
@@ -3356,6 +3394,7 @@ pub fn run() {
                 dir.join("lyrics"),
                 std::time::Duration::from_secs(7 * 24 * 3600),
             ),
+            palette_cache: Mutex::new(PaletteCache::default()),
             license_path: dir.join("license.json"),
             license_refreshing: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             license_ops: std::sync::Arc::new(Mutex::new(())),
@@ -4162,6 +4201,15 @@ mod tests {
         assert_eq!(writer.write(&path, None), SessionWriteOutcome::Removed);
         assert!(!path.exists());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn external_file_artwork_urls_bypass_palette_cache() {
+        assert!(!cacheable_palette_url("file:///tmp/noctbeat-cover.png"));
+        assert!(cacheable_palette_url(
+            "/home/me/.local/share/noctbeat/art/ab12-100.img"
+        ));
+        assert!(cacheable_palette_url("https://images.example/cover.jpg"));
     }
 
     #[test]
