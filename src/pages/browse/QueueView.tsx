@@ -21,6 +21,8 @@ export default function QueueView({
   setDlgName,
   setDlg,
   fail,
+  listLimit,
+  listEndRef,
 }: {
   queue: QueueState;
   playing: boolean;
@@ -34,8 +36,13 @@ export default function QueueView({
   setDlgName: (s: string) => void;
   setDlg: (d: { kind: "save" } | null) => void;
   fail: (e: unknown) => void;
+  listLimit: number;
+  listEndRef: React.RefObject<HTMLDivElement>;
 }) {
   const t = useT();
+  // Include one row after the cursor so the “next in queue” marker never
+  // lands in the unrevealed tail while the current track is playing.
+  const visibleCount = Math.max(listLimit, (queue.currentIndex ?? -1) + 2);
   return (
 <>
   {queue.items.length > 0 && (
@@ -62,7 +69,7 @@ export default function QueueView({
     </div>
   )}
   <div className="lib">
-    {queue.items.map((item, i) => {
+    {queue.items.slice(0, visibleCount).map((item, i) => {
       const current = queue.currentIndex === i;
       const ci = queue.currentIndex ?? -1;
       return (
@@ -168,6 +175,7 @@ export default function QueueView({
         </Fragment>
       );
     })}
+    {queue.items.length > visibleCount && <div ref={listEndRef} aria-hidden />}
     {queue.items.length === 0 && (
       <span className="brw__empty">{t("lib.queueEmpty")}</span>
     )}
