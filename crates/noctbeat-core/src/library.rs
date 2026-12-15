@@ -98,10 +98,7 @@ pub fn tag_track(path: &Path) -> Track {
         if let Some(pic) = tag.pictures().first() {
             // Cache artwork bytes next to the app data so the UI can file:// it.
             if let Ok(dir) = std::env::var("NOCTBEAT_ART_DIR") {
-                let name = format!("{:x}.img", fxhash(&t.id));
-                let out = Path::new(&dir).join(&name);
-                if std::fs::create_dir_all(&dir).is_ok() && std::fs::write(&out, pic.data()).is_ok()
-                {
+                if let Some(out) = write_artwork_cache(Path::new(&dir), pic.data()) {
                     // Plain absolute path: the webview loads it through
                     // Tauri's asset protocol (convertFileSrc), not file://.
                     t.artwork_url = out.display().to_string();
@@ -112,10 +109,26 @@ pub fn tag_track(path: &Path) -> Track {
     t
 }
 
-fn fxhash(s: &str) -> u64 {
+fn write_artwork_cache(dir: &Path, data: &[u8]) -> Option<PathBuf> {
+    // Album artwork is commonly duplicated across every track. Content-derived
+    // names dedupe those copies; the length makes accidental/crafted hash
+    // collisions much less useful while remaining dependency-free.
+    let name = format!("{:x}-{}.img", fxhash(data), data.len());
+    let out = dir.join(name);
+    std::fs::create_dir_all(dir).ok()?;
+    let correct_len = std::fs::metadata(&out)
+        .map(|meta| meta.len() == data.len() as u64)
+        .unwrap_or(false);
+    if !correct_len {
+        std::fs::write(&out, data).ok()?;
+    }
+    Some(out)
+}
+
+fn fxhash(bytes: &[u8]) -> u64 {
     // FNV-1a: deterministic, dependency-free.
     let mut h = 0xcbf29ce484222325u64;
-    for b in s.as_bytes() {
+    for b in bytes {
         h ^= *b as u64;
         h = h.wrapping_mul(0x100000001b3);
     }
@@ -627,6 +640,22 @@ mod tests {
             assert_eq!(cache.scan(&root).len(), 1);
             assert_eq!(cache.reads, 0);
         }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn artwork_cache_deduplicates_identical_bytes() {
+        let root = std::env::temp_dir().join(format!("noctbeat-art-dedupe-{}", std::process::id()));
+        let art = root.join("art");
+
+        let first = write_artwork_cache(&art, b"same image").unwrap();
+        let second = write_artwork_cache(&art, b"same image").unwrap();
+        let other = write_artwork_cache(&art, b"other image").unwrap();
+
+        assert_eq!(first, second);
+        assert_ne!(first, other);
+        assert_eq!(std::fs::read(&first).unwrap(), b"same image");
+        assert_eq!(std::fs::read_dir(&art).unwrap().count(), 2);
         let _ = std::fs::remove_dir_all(&root);
     }
 
