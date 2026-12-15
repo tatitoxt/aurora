@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { AmazonLogo, AppleLogo, ArrowUpRight, SpotifyLogo, SoundcloudLogo, TidalLogo, YoutubeLogo } from "@phosphor-icons/react";
-import { bridge } from "./bridge";
+import { bridge, subscribe, type ExtStatus } from "./bridge";
 import { useT } from "./i18n";
 
 const services = [
@@ -17,19 +17,23 @@ const services = [
 export default function BrowserSources({ compact = false }: { compact?: boolean }) {
   const t = useT();
   const native = bridge.isTauri();
-  const [status, setStatus] = useState<{ tabs: number; provider: string | null } | null>(null);
+  const [status, setStatus] = useState<ExtStatus | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
     if (!native) return;
     let live = true;
-    const refresh = () => {
-      void bridge.getExtStatus().then((next) => { if (live) setStatus(next); }).catch(() => {
-        if (live) setStatus(null);
-      });
+    const apply = (next: ExtStatus | null) => {
+      if (live) setStatus(next);
     };
-    refresh();
-    const timer = window.setInterval(refresh, 3000);
-    return () => { live = false; window.clearInterval(timer); };
+    // The backend emits ext-status when bridge tabs/providers change. Load
+    // the initial snapshot explicitly, then stay event-driven instead of
+    // polling the bridge every few seconds while this settings panel sits open.
+    const off = subscribe<ExtStatus | null>("ext-status", apply);
+    void bridge.getExtStatus().then(apply).catch(() => apply(null));
+    return () => {
+      live = false;
+      off();
+    };
   }, [native]);
   const connected = status !== null && status.tabs > 0;
   return (
