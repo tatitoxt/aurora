@@ -32,8 +32,6 @@ struct TabState {
 #[derive(Default)]
 struct Shared {
     tabs: HashMap<String, TabState>,
-    /// When poll() last ran; drives position extrapolation between reports.
-    last_poll: Option<Instant>,
     commands: Vec<Control>,
     /// Pending "search and play" for a provider's tab: (provider, query, queued at).
     play: Option<(String, String, Instant)>,
@@ -60,6 +58,14 @@ pub fn provider_id(host: &str) -> &'static str {
     } else {
         "browser"
     }
+}
+
+fn extrapolated_tab_np(t: &TabState, now: Instant) -> NowPlaying {
+    let mut np = t.np.clone();
+    if np.status == PlaybackStatus::Playing {
+        np.position_ms += now.saturating_duration_since(t.received_at).as_millis() as u64;
+    }
+    np
 }
 
 impl Shared {
@@ -105,23 +111,18 @@ impl NowPlayingSource for BrowserSource {
         if !self.fresh() {
             return self.fallback.poll();
         }
-        let mut s = self.shared.lock().unwrap();
-        let mut np = s.active().map(|(_, t)| t.np.clone()).unwrap_or(NowPlaying {
-            track: None,
-            status: PlaybackStatus::Stopped,
-            position_ms: 0,
-            source: "browser".into(),
-            updated_at_ms: 0,
-        });
-        // Extrapolate position between extension reports using the time
-        // since the last poll — tab timestamps stay untouched so snapshots
-        // still expire when a tab goes quiet.
-        if np.status == PlaybackStatus::Playing {
-            if let Some(t) = s.last_poll {
-                np.position_ms += t.elapsed().as_millis() as u64;
-            }
-        }
-        s.last_poll = Some(Instant::now());
+        let s = self.shared.lock().unwrap();
+        let now = Instant::now();
+        let mut np = s
+            .active()
+            .map(|(_, t)| extrapolated_tab_np(t, now))
+            .unwrap_or(NowPlaying {
+                track: None,
+                status: PlaybackStatus::Stopped,
+                position_ms: 0,
+                source: "browser".into(),
+                updated_at_ms: 0,
+            });
         if let Some(tr) = &np.track {
             if tr.duration_ms > 0 {
                 np.position_ms = np.position_ms.min(tr.duration_ms);
@@ -489,6 +490,26 @@ mod tests {
             "open.spotify.com:Artist:Song"
         );
         assert_eq!(t.np.status, PlaybackStatus::Playing);
+    }
+
+    #[test]
+    fn playing_position_extrapolates_from_report_age() {
+        let mut s = empty_shared();
+        apply_update(&mut s, update("open.spotify.com", "Song", true));
+        let (_, t) = s.active().unwrap();
+        let later = t.received_at + Duration::from_millis(1_500);
+        let np = extrapolated_tab_np(t, later);
+        assert_eq!(np.position_ms, 2_500);
+    }
+
+    #[test]
+    fn paused_position_does_not_extrapolate() {
+        let mut s = empty_shared();
+        apply_update(&mut s, update("open.spotify.com", "Song", false));
+        let (_, t) = s.active().unwrap();
+        let later = t.received_at + Duration::from_millis(1_500);
+        let np = extrapolated_tab_np(t, later);
+        assert_eq!(np.position_ms, 1_000);
     }
 
     #[test]
