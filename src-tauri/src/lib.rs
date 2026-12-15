@@ -7,7 +7,8 @@ use noctbeat_core::licensing::{LicenseClient, LicenseState, UreqHttp};
 use noctbeat_core::listen::{self, SyncAction};
 use noctbeat_core::lyrics::{active_line, LrcLine, LrclibClient, LyricsCache};
 use noctbeat_core::media::{
-    now_ms, Control, DemoSource, NowPlaying, NowPlayingSource, PlaybackStatus, Track,
+    now_ms, sanitize_playback_rate, Control, DemoSource, NowPlaying, NowPlayingSource,
+    PlaybackStatus, Track,
 };
 use noctbeat_core::palette::{extract_palette_bytes, Palette, Rgb};
 use noctbeat_core::player::{LocalPlayer, QueueItem, RepeatMode};
@@ -99,6 +100,9 @@ pub(crate) struct AppState {
     pub(crate) listen_missing: Mutex<Option<String>>,
     /// Host track whose library scan is already running on a blocking worker.
     pub(crate) listen_scanning: Mutex<Option<String>>,
+    /// User-selected playback speed before a Listen session temporarily
+    /// mirrored the host. Restored when the session ends or is lost.
+    pub(crate) listen_saved_speed: Mutex<Option<f32>>,
     /// Last listen status emitted; the event only fires on change.
     pub(crate) listen_emitted: Mutex<String>,
     /// Tray icon handle for the live cover + beat ring (iBaila-style).
@@ -2585,6 +2589,28 @@ fn configured_listen_name(state: &State<AppState>) -> Option<String> {
         .and_then(clean_listen_name)
 }
 
+fn capture_listen_speed(state: &State<AppState>) {
+    let current = state.player.lock().ok().map(|p| p.speed());
+    if let (Ok(mut saved), Some(current)) = (state.listen_saved_speed.lock(), current) {
+        if saved.is_none() {
+            *saved = Some(current);
+        }
+    }
+}
+
+fn restore_listen_speed(state: &State<AppState>) {
+    let saved = state
+        .listen_saved_speed
+        .lock()
+        .ok()
+        .and_then(|mut saved| saved.take());
+    if let Some(speed) = saved {
+        if let Ok(mut player) = state.player.lock() {
+            player.set_speed(speed);
+        }
+    }
+}
+
 /// Start hosting: friends on the same network join the share address.
 /// Hosting and following are mutually exclusive — a host plays, it doesn't
 /// mirror someone else's.
@@ -2613,6 +2639,7 @@ fn listen_host_start(
                 .ok_or_else(|| "could not start the session (port busy?)".to_string())?,
         )
     };
+    restore_listen_speed(&state);
     *state.listen_host.lock().map_err(|e| e.to_string())? = Some(host);
     *state.listen_follower.lock().map_err(|e| e.to_string())? = None;
     *state.listen_missing.lock().map_err(|e| e.to_string())? = None;
@@ -2653,6 +2680,7 @@ async fn listen_join(
     })
     .await
     .map_err(|e| e.to_string())??;
+    capture_listen_speed(&state);
     *state.listen_follower.lock().map_err(|e| e.to_string())? = Some(f);
     *state.listen_host.lock().map_err(|e| e.to_string())? = None;
     *state.listen_missing.lock().map_err(|e| e.to_string())? = None;
@@ -2662,6 +2690,7 @@ async fn listen_join(
 
 #[tauri::command]
 fn listen_leave(state: State<AppState>) -> listen::ListenStatus {
+    restore_listen_speed(&state);
     if let Ok(mut f) = state.listen_follower.lock() {
         *f = None;
     }
@@ -2699,14 +2728,28 @@ fn converge_listen_index(
 /// track in the local queue (then the library), seek on drift, mirror
 /// play/pause.
 fn apply_listen_sync(app: &tauri::AppHandle, state: &State<AppState>, local: &NowPlaying) {
-    let Some(bcast) = state
+    let (bcast, lost) = state
         .listen_follower
         .lock()
         .ok()
-        .and_then(|f| f.as_ref().and_then(|f| f.latest()))
-    else {
+        .and_then(|f| {
+            f.as_ref()
+                .map(|f| (f.latest(), f.connection() == listen::ListenConnection::Lost))
+        })
+        .unwrap_or((None, false));
+    let Some(bcast) = bcast else {
+        if lost {
+            restore_listen_speed(state);
+        }
         return;
     };
+    let host_speed = sanitize_playback_rate(bcast.np.playback_rate);
+    capture_listen_speed(state);
+    if let Ok(mut p) = state.player.lock() {
+        if (p.speed() - host_speed).abs() > 0.001 {
+            p.set_speed(host_speed);
+        }
+    }
     match listen::sync_decision(&bcast, Some(local), listen::DRIFT_MS) {
         SyncAction::Nothing => {}
         SyncAction::Seek(pos) => {
@@ -2894,6 +2937,7 @@ struct NowPlayingEmitKey {
     track: Option<Track>,
     status: PlaybackStatus,
     position_ms: u64,
+    playback_rate: f32,
     source: String,
 }
 
@@ -2902,6 +2946,7 @@ fn now_playing_emit_key(np: &NowPlaying) -> NowPlayingEmitKey {
         track: np.track.clone(),
         status: np.status,
         position_ms: np.position_ms,
+        playback_rate: np.playback_rate,
         source: np.source.clone(),
     }
 }
@@ -3286,6 +3331,7 @@ pub fn run() {
             listen_follower: Mutex::new(None),
             listen_missing: Mutex::new(None),
             listen_scanning: Mutex::new(None),
+            listen_saved_speed: Mutex::new(None),
             listen_emitted: Mutex::new(String::new()),
             hud_pos_pending: Mutex::new(None),
             desk_lyrics_pos_pending: Mutex::new(None),

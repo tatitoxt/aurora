@@ -570,7 +570,7 @@ impl LocalPlayer {
                 .map(|q| q.track.clone()),
             status: self.status,
             position_ms: self.position_ms(),
-            playback_rate: 1.0,
+            playback_rate: self.speed,
             source_position_ms: None,
             source: "local".into(),
             updated_at_ms: now_ms(),
@@ -934,6 +934,7 @@ mod tests {
             f32::from_bits(audio.speed_bits.load(Ordering::SeqCst) as u32),
             1.25
         );
+        assert_eq!(p.snapshot().playback_rate, 1.25);
         p.set_speed(9.0);
         assert_eq!(p.speed(), 2.0);
         p.set_speed(0.1);

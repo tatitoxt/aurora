@@ -46,7 +46,7 @@ fn default_playback_rate() -> f32 {
 
 /// Clamp a source-reported speed to the range browser media supports and
 /// fall back to normal speed for missing/invalid values.
-pub(crate) fn sanitize_playback_rate(rate: f32) -> f32 {
+pub fn sanitize_playback_rate(rate: f32) -> f32 {
     if rate.is_finite() && rate > 0.0 {
         rate.clamp(0.0625, 16.0)
     } else {

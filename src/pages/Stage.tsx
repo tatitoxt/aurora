@@ -262,6 +262,12 @@ export default function Stage() {
   const favSet = useMemo(() => favKeys(favs), [favs]);
 
   useEffect(() => {
+    if (np?.source === "local" && typeof np.playbackRate === "number") {
+      setSpeed(np.playbackRate);
+    }
+  }, [np?.source, np?.playbackRate]);
+
+  useEffect(() => {
     bridge.getNowPlaying().then(setNp);
     bridge.getQueue().then(setQueue);
     bridge.getShuffle().then(setShuffle);
