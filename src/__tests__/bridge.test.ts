@@ -59,8 +59,10 @@ describe("browser mock bridge", () => {
   });
 
   it("persists settings in-session", async () => {
-    await bridge.patchSettings({ crossfadeMs: 4000 });
-    expect((await bridge.getSettings()).crossfadeMs).toBe(4000);
+    await bridge.patchSettings({ crossfadeMs: 4000, privateSession: true });
+    const settings = await bridge.getSettings();
+    expect(settings.crossfadeMs).toBe(4000);
+    expect(settings.privateSession).toBe(true);
   });
 
   it("invalidates demo history when the queue is reordered", async () => {

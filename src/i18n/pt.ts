@@ -38,6 +38,8 @@ const pt: Record<keyof typeof en, string> = {
   "set.resumeOnLaunch": "Retomar ao abrir",
   "set.discordRpc": "Discord Rich Presence",
   "set.notifyTrack": "Avisar quando a faixa muda",
+  "set.privateSession": "Sessão privada",
+  "set.privateSessionHint": "A reprodução não é salva no histórico, Stats ou Wrapped, nem compartilhada no Discord",
   "set.liveTrayIcon": "Ícone animado na bandeja",
   "set.floatingHud": "HUD flutuante",
   "set.desktopLyrics": "Letras na área de trabalho",

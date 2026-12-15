@@ -39,6 +39,8 @@ const es: Record<keyof typeof en, string> = {
   "set.resumeOnLaunch": "Reanudar al abrir",
   "set.discordRpc": "Discord Rich Presence",
   "set.notifyTrack": "Avisar cuando cambia el tema",
+  "set.privateSession": "Sesión privada",
+  "set.privateSessionHint": "La reproducción no se guarda en el historial, Stats ni Wrapped, ni se comparte en Discord",
   "set.liveTrayIcon": "Ícono animado en la bandeja",
   "set.floatingHud": "HUD flotante",
   "set.desktopLyrics": "Letras en el escritorio",

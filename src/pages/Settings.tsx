@@ -557,6 +557,15 @@ export default function Settings() {
             onClick={() => patch({ notifyTrackChange: !s.notifyTrackChange })}
           />
         </div>
+        <div className="row">
+          <span>{t("set.privateSession")}</span>
+          <button
+            className={`toggle ${s.privateSession ? "on" : ""}`}
+            aria-label={t("set.privateSession")}
+            title={t("set.privateSessionHint")}
+            onClick={() => patch({ privateSession: !s.privateSession })}
+          />
+        </div>
         {branding.discordClientId !== "" && (
           <div className="row">
             <span>{t("set.discordRpc")}</span>

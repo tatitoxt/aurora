@@ -38,6 +38,8 @@ const ko: Record<keyof typeof en, string> = {
   "set.resumeOnLaunch": "\uc2dc\uc791 \uc2dc \uc774\uc5b4\uc11c \uc7ac\uc0dd",
   "set.discordRpc": "Discord Rich Presence",
   "set.notifyTrack": "\uace1\uc774 \ubc14\ub07d \ub54c \uc54c\ub9bc",
+  "set.privateSession": "\ube44\uacf5\uac1c \uc138\uc158",
+  "set.privateSessionHint": "\uc7ac\uc0dd\uc774 \uccad\ucde8 \uae30\ub85d, Stats \ub610\ub294 Wrapped\uc5d0 \uc800\uc7a5\ub418\uc9c0 \uc54a\uace0 Discord\uc5d0\ub3c4 \uacf5\uc720\ub418\uc9c0 \uc54a\uc2b5\ub2c8\ub2e4",
   "set.liveTrayIcon": "\ub77c\uc774\ube0c \ud2b8\ub808\uc774 \uc544\uc774\ucf58",
   "set.floatingHud": "\ud53c\ub85c\ud305 HUD",
   "set.desktopLyrics": "\ub370\uc2a4\ud06c\ud1b1 \uac00\uc0ac \uc624\ubc84\ub808\uc774",

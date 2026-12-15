@@ -86,6 +86,8 @@ export interface Settings {
   resumeOnLaunch: boolean;
   /** Desktop notification when the track changes. */
   notifyTrackChange: boolean;
+  /** Private session: do not write playback to listening history. */
+  privateSession: boolean;
   discordRpc: boolean;
   /** Display name friends see when this machine hosts a Listen session. */
   listenName: string | null;
@@ -278,6 +280,7 @@ export const DEFAULT_SETTINGS: Settings = {
   sleepTimerEndsMs: null,
   resumeOnLaunch: true,
   notifyTrackChange: true,
+  privateSession: false,
   discordRpc: true,
   listenName: null,
 };
