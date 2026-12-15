@@ -55,6 +55,38 @@ describe("buildRadioQueue", () => {
     expect(radio[1].track.title).toBe("Other");
   });
 
+  it("uses listening affinity before the rest of the library without outranking the seed artist", () => {
+    const radio = buildRadioQueue(
+      [
+        item("Ended", "Artist A"),
+        item("Same", "Artist A"),
+        item("Loved", "Artist B"),
+        item("Other", "Artist C"),
+      ],
+      track("Ended", "Artist A"),
+      [],
+      rand,
+      ["artist b"],
+    );
+
+    expect(radio.map((it) => it.track.title)).toEqual(["Same", "Loved", "Other"]);
+  });
+
+  it("keeps preferred artists ahead of other artists even among recently heard fallbacks", () => {
+    const radio = buildRadioQueue(
+      [item("Ended", "Artist A"), item("Loved", "Artist B"), item("Other", "Artist C")],
+      track("Ended", "Artist A"),
+      [
+        { title: "Loved", artist: "Artist B" },
+        { title: "Other", artist: "Artist C" },
+      ],
+      rand,
+      ["Artist B"],
+    );
+
+    expect(radio.map((it) => it.track.title)).toEqual(["Loved", "Other"]);
+  });
+
   it("falls back to older tracks rather than stopping in a small or heavily played library", () => {
     const radio = buildRadioQueue(
       [item("Ended", "Artist A"), item("Already heard", "Artist A")],
