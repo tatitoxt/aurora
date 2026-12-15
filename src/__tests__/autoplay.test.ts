@@ -72,6 +72,17 @@ describe("buildRadioQueue", () => {
     expect(radio.map((it) => it.track.title)).toEqual(["Same", "Loved", "Other"]);
   });
 
+  it("does not treat an untagged seed as affinity for every untagged track", () => {
+    const radio = buildRadioQueue(
+      [item("Ended", "Unknown artist"), item("Untagged", "Unknown artist"), item("Known", "Artist C")],
+      track("Ended", "Unknown artist"),
+      [],
+      rand,
+    );
+
+    expect(radio.map((it) => it.track.title)).toEqual(["Known", "Untagged"]);
+  });
+
   it("does not treat the missing-artist sentinel as a shared favorite", () => {
     const items = [item("Ended", "Artist A"), item("Unknown", "Unknown artist"), item("Other", "Artist C")];
     const ended = track("Ended", "Artist A");

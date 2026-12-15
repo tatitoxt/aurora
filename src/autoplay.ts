@@ -62,6 +62,9 @@ export function buildRadioQueue(
   preferredArtists: string[] = [],
 ): QueueItem[] {
   const artist = ended.artist.trim().toLowerCase();
+  // Missing tags share this sentinel across unrelated files. It is useful as
+  // display metadata, but it must not become a fake same-artist affinity.
+  const hasKnownSeedArtist = artist !== "" && artist !== "unknown artist";
   const seen = new Set([ended.id]);
   const candidates = items.filter((it) => {
     if (it.track.id === ended.id || it.path === ended.id) return false;
@@ -70,12 +73,12 @@ export function buildRadioQueue(
     seen.add(key);
     return true;
   });
-  const sameArtist = candidates.filter(
-    (it) => it.track.artist.trim().toLowerCase() === artist,
-  );
-  const otherArtists = candidates.filter(
-    (it) => it.track.artist.trim().toLowerCase() !== artist,
-  );
+  const sameArtist = hasKnownSeedArtist
+    ? candidates.filter((it) => it.track.artist.trim().toLowerCase() === artist)
+    : [];
+  const otherArtists = hasKnownSeedArtist
+    ? candidates.filter((it) => it.track.artist.trim().toLowerCase() !== artist)
+    : candidates;
   const recentKeys = new Set(recent.map((r) => trackKey(r.title, r.artist)));
   const isRecent = (it: QueueItem) =>
     recentKeys.has(trackKey(it.track.title, it.track.artist));
