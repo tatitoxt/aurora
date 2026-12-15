@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { bridge, subscribe, type NowPlaying } from "./bridge";
 
-type NowPlayingListener = (n: NowPlaying) => void;
+type NowPlayingListener = (n: NowPlaying, initial: boolean) => void;
 
 /* One backend subscription per webview, fanout locally. Position-sensitive
  * leaves often coexist (lyrics, seek row, video); giving each its own Tauri
@@ -12,13 +12,13 @@ let newestStoreStamp = 0;
 let stopLiveSubscription: (() => void) | null = null;
 let liveGeneration = 0;
 
-function publishNowPlaying(n: NowPlaying) {
+function publishNowPlaying(n: NowPlaying, initial = false) {
   // The initial command response can be delivered after a newer event. Event
   // delivery itself is ordered, so only cross-channel ordering needs this guard.
   if (n.updatedAtMs < newestStoreStamp) return;
   newestStoreStamp = n.updatedAtMs;
   latestNowPlaying = n;
-  liveListeners.forEach((cb) => cb(n));
+  liveListeners.forEach((cb) => cb(n, initial));
 }
 
 function startNowPlayingStore() {
@@ -27,7 +27,7 @@ function startNowPlayingStore() {
   void bridge
     .getNowPlaying()
     .then((n) => {
-      if (generation === liveGeneration) publishNowPlaying(n);
+      if (generation === liveGeneration) publishNowPlaying(n, true);
     })
     .catch(() => {});
   stopLiveSubscription = subscribe<NowPlaying>("now-playing", publishNowPlaying);
@@ -43,12 +43,19 @@ function stopNowPlayingStore() {
 
 function addNowPlayingListener(cb: NowPlayingListener): () => void {
   liveListeners.add(cb);
-  if (latestNowPlaying) cb(latestNowPlaying);
+  if (latestNowPlaying) cb(latestNowPlaying, true);
   if (liveListeners.size === 1) startNowPlayingStore();
   return () => {
     liveListeners.delete(cb);
     if (liveListeners.size === 0) stopNowPlayingStore();
   };
+}
+
+/** Subscribe through the shared per-webview now-playing store. `initial` is
+ * true for the snapshot replayed when a listener joins; consumers that only
+ * react to playback changes can skip it instead of issuing their own command. */
+export function subscribeNowPlaying(cb: NowPlayingListener): () => void {
+  return addNowPlayingListener(cb);
 }
 
 /** Stable signature for everything pages usually render from a now-playing

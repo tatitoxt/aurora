@@ -1,6 +1,7 @@
 import { useT } from "../i18n";
 import { useEffect, useState } from "react";
-import { bridge, subscribe, type NowPlaying } from "../bridge";
+import { bridge } from "../bridge";
+import { useNowPlayingLive } from "../useNowPlayingMeta";
 import { KaraokeLyric } from "../Lyrics";
 import { activeLyricIndex } from "../lib";
 import { lyricOffsetFor, subscribeLyroff } from "../lyroff";
@@ -34,15 +35,10 @@ export default function DeskLyrics() {
 
 function DeskLyricsSurface() {
   const t = useT();
-  const [np, setNp] = useState<NowPlaying | null>(null);
+  const np = useNowPlayingLive();
   const [tick, setTick] = useState(0);
   useEffect(() => subscribeLyroff(() => setTick((t) => t + 1)), []);
   void tick;
-
-  useEffect(() => {
-    bridge.getNowPlaying().then(setNp);
-    return subscribe<NowPlaying>("now-playing", setNp);
-  }, []);
 
   const trackId = np?.track?.id ?? "";
   const lyrics = useTrackLyrics(trackId || null);
