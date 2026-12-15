@@ -364,6 +364,10 @@ impl History {
         let mut plays = 0u64;
         let mut total_ms = 0u64;
         let mut track_keys = std::collections::HashSet::new();
+        // One physical/library playback identity can appear under different
+        // metadata spellings (notably playlist EXTINF overrides). Canonicalize
+        // aliases by track id before counting logical normalized songs.
+        let mut canonical_track_keys = std::collections::HashMap::new();
         let mut artist_names = std::collections::HashSet::new();
         let mut tracks: BTreeMap<(String, String), TrackAggregate> = BTreeMap::new();
         let mut artists: BTreeMap<String, ArtistAggregate> = BTreeMap::new();
@@ -375,7 +379,11 @@ impl History {
             }
             plays += 1;
             total_ms += r.ms_listened;
-            track_keys.insert(track_key(&r.title, &r.artist));
+            let key = track_key(&r.title, &r.artist);
+            let canonical = canonical_track_keys
+                .entry(r.track_id.clone())
+                .or_insert_with(|| key.clone());
+            track_keys.insert(canonical.clone());
             if !r.artist.trim().is_empty() {
                 artist_names.insert(artist_key(&r.artist));
             }
@@ -654,6 +662,29 @@ mod tests {
         let w = h.wrapped(day);
         assert_eq!(w.unique_tracks, 1);
         assert_eq!(w.top_tracks.len(), 1);
+    }
+
+    #[test]
+    fn wrapped_counts_one_playback_identity_once_across_metadata_aliases() {
+        let day = 20_470 * 86_400_000;
+        let mut h = History::default();
+        h.record(rec(
+            "same-file",
+            "Tagged title",
+            "Tagged artist",
+            100_000,
+            day,
+        ));
+        h.record(rec(
+            "same-file",
+            "Playlist title",
+            "Playlist artist",
+            100_000,
+            day,
+        ));
+
+        let w = h.wrapped(day);
+        assert_eq!(w.unique_tracks, 1);
     }
 
     #[test]
