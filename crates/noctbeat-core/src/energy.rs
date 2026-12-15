@@ -18,6 +18,13 @@ fn band_freqs() -> [f32; BANDS] {
     std::array::from_fn(|i| (lo + (hi - lo) * i as f32 / (BANDS - 1) as f32).exp())
 }
 
+fn band_coeffs(sample_rate: u32) -> [(f32, f32); BANDS] {
+    band_freqs().map(|freq| {
+        let w = 2.0 * std::f32::consts::PI * freq / sample_rate as f32;
+        (freq, 2.0 * w.cos())
+    })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EnergyUpdate {
@@ -41,6 +48,8 @@ pub struct BeatDetector {
     prev_energy: f32,
     level: f32,
     band_state: [f32; BANDS],
+    /// (frequency, Goertzel coefficient), fixed while the source rate is fixed.
+    band_coeffs: [(f32, f32); BANDS],
     onset_times_ms: Vec<u64>,
     cursor_ms: u64,
     last_beat_ms: Option<u64>,
@@ -57,6 +66,7 @@ impl BeatDetector {
             prev_energy: 0.0,
             level: 0.0,
             band_state: [0.0; BANDS],
+            band_coeffs: band_coeffs(sample_rate),
             onset_times_ms: Vec::with_capacity(MAX_BPM_SAMPLES),
             cursor_ms: 0,
             last_beat_ms: None,
@@ -92,25 +102,34 @@ impl BeatDetector {
         }
     }
 
-    /// Goertzel magnitude at `freq` over the current window → linear
-    /// amplitude of a full-scale sine (~1.0).
-    fn band_amp(&self, freq: f32) -> f32 {
+    /// Analyze the current window in one pass: RMS plus every Goertzel band.
+    /// Keeping the band states in arrays lets the inner loop vectorize across
+    /// independent bands instead of rereading the whole window 16 times.
+    fn analyze_window(&self) -> (f32, [f32; BANDS]) {
         let n = self.buf.len();
-        let w = 2.0 * std::f32::consts::PI * freq / self.sample_rate as f32;
-        let coeff = 2.0 * w.cos();
-        let (mut s1, mut s2) = (0.0f32, 0.0f32);
+        let mut sumsq = 0.0f32;
+        let mut s1 = [0.0f32; BANDS];
+        let mut s2 = [0.0f32; BANDS];
         for &x in &self.buf {
-            let s0 = x + coeff * s1 - s2;
-            s2 = s1;
-            s1 = s0;
+            sumsq += x * x;
+            for i in 0..BANDS {
+                let coeff = self.band_coeffs[i].1;
+                let s0 = x + coeff * s1[i] - s2[i];
+                s2[i] = s1[i];
+                s1[i] = s0;
+            }
         }
-        let mag = (s1 * s1 + s2 * s2 - coeff * s1 * s2).sqrt();
-        2.0 * mag / n.max(1) as f32
+        let scale = n.max(1) as f32;
+        let bands = std::array::from_fn(|i| {
+            let coeff = self.band_coeffs[i].1;
+            let mag = (s1[i] * s1[i] + s2[i] * s2[i] - coeff * s1[i] * s2[i]).sqrt();
+            2.0 * mag / scale
+        });
+        ((sumsq / scale).sqrt(), bands)
     }
 
     fn process_window(&mut self) -> EnergyUpdate {
-        let n = self.buf.len() as f32;
-        let energy = (self.buf.iter().map(|s| s * s).sum::<f32>() / n).sqrt();
+        let (energy, band_amps) = self.analyze_window();
         self.cursor_ms += (WINDOW as u64 * 1000) / self.sample_rate as u64;
 
         // Smoothed level: fast attack, slow release.
@@ -146,11 +165,11 @@ impl BeatDetector {
         // Spectrum: per-band amplitude with the same attack/release as
         // the level so bars rise fast and fall smoothly.
         let nyquist = self.sample_rate as f32 / 2.0;
-        for (i, &f) in band_freqs().iter().enumerate() {
+        for (i, &(f, _)) in self.band_coeffs.iter().enumerate() {
             // Above Nyquist the Goertzel aliases lower frequencies into the
             // band — report silence instead of fake high-band energy.
             let amp = if f < nyquist {
-                self.band_amp(f).sqrt().min(1.0)
+                band_amps[i].sqrt().min(1.0)
             } else {
                 0.0
             };
