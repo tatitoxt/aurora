@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bridge } from "../bridge";
+import { bridge, subscribe } from "../bridge";
 import { activeLyricIndex, beatPulse, formatTime } from "../lib";
 
 describe("formatTime", () => {
@@ -61,6 +61,16 @@ describe("browser mock bridge", () => {
   it("persists settings in-session", async () => {
     await bridge.patchSettings({ crossfadeMs: 4000 });
     expect((await bridge.getSettings()).crossfadeMs).toBe(4000);
+  });
+
+  it("invalidates demo history when the queue is reordered", async () => {
+    let invalidations = 0;
+    const off = subscribe<boolean>("history", () => {
+      invalidations += 1;
+    });
+    await bridge.queueMove(0, 1);
+    off();
+    expect(invalidations).toBe(1);
   });
 
   it("reports license state", async () => {

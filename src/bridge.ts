@@ -33,6 +33,11 @@ export interface EnergyUpdate {
   bpm?: number;
   bands: number[];
 }
+export interface ExtStatus {
+  tabs: number;
+  provider: string | null;
+  providers?: string[];
+}
 export interface Settings {
   version: number;
   /** Track artwork + beat/progress ring in the tray icon. */
@@ -541,7 +546,7 @@ export function onFileDrop(cb: (paths: string[]) => void): () => void {
   return () => {};
 }
 
-export function subscribe<T>(event: "now-playing" | "energy" | "settings" | "queue" | "listen" | "fullscreen" | "license", cb: (p: T) => void): () => void {
+export function subscribe<T>(event: "now-playing" | "energy" | "settings" | "queue" | "listen" | "fullscreen" | "license" | "ext-status" | "volume" | "history", cb: (p: T) => void): () => void {
   if (isTauri()) {
     let off: (() => void) | undefined;
     import("@tauri-apps/api/event").then(({ listen }) => {
@@ -558,6 +563,14 @@ export function subscribe<T>(event: "now-playing" | "energy" | "settings" | "que
 
 function emitMock(event: string, payload: unknown) {
   listeners.get(event)?.forEach((cb) => cb(payload));
+}
+
+/* The browser demo derives its fake Recently Played list from the demo
+   queue, so queue mutations must invalidate both views. Real history is
+   backend-owned and is not affected by queue edits. */
+function emitMockQueueMutation() {
+  emitMock("queue", mockQueueState());
+  emitMock("history", true);
 }
 
 let mockListen: ListenStatus = {
@@ -640,11 +653,7 @@ export const bridge = {
    * and the live-dot state demo what the desktop app looks like bridged. */
   systemAccent: (): Promise<string | null> =>
     isTauri() ? invokeCmd<string | null>("system_accent") : Promise.resolve(null),
-  getExtStatus: (): Promise<{
-    tabs: number;
-    provider: string | null;
-    providers?: string[];
-  } | null> =>
+  getExtStatus: (): Promise<ExtStatus | null> =>
     isTauri()
       ? invokeCmd("get_ext_status")
       : Promise.resolve({
@@ -798,6 +807,7 @@ export const bridge = {
     if (isTauri()) return invokeCmd<null>("set_volume", { volume });
     previewVolume = Math.max(0, Math.min(1, volume));
     previewVolSubs.forEach((cb) => cb(previewVolume));
+    emitMock("volume", previewVolume);
     return Promise.resolve(null);
   },
   setSpeed: (speed: number) =>
@@ -828,7 +838,7 @@ export const bridge = {
   clearQueue: () => {
     if (isTauri()) return invokeCmd<null>("clear_queue");
     mock.playlist = [];
-    emitMock("queue", mockQueueState());
+    emitMockQueueMutation();
     return Promise.resolve(null);
   },
   queueRemove: (index: number): Promise<null> => {
@@ -836,7 +846,7 @@ export const bridge = {
     if (index !== mock.index) {
       mock.playlist.splice(index, 1);
       if (index < mock.index) mock.index -= 1;
-      emitMock("queue", mockQueueState());
+      emitMockQueueMutation();
     }
     return Promise.resolve(null);
   },
@@ -848,7 +858,7 @@ export const bridge = {
       if (mock.index === from) mock.index = to;
       else if (from < to && mock.index > from && mock.index <= to) mock.index -= 1;
       else if (to < from && mock.index >= to && mock.index < from) mock.index += 1;
-      emitMock("queue", mockQueueState());
+      emitMockQueueMutation();
     }
     return Promise.resolve(null);
   },
@@ -883,7 +893,7 @@ export const bridge = {
     mock.positionMs = 0;
     mock.anchor = Date.now();
     mock.status = "playing";
-    emitMock("queue", mockQueueState());
+    emitMockQueueMutation();
     return Promise.resolve(null);
   },
   resolveVideo: (artist: string, title: string): Promise<string | null> =>
@@ -1015,7 +1025,7 @@ export const bridge = {
       );
       imported++;
     }
-    emitMock("queue", mockQueueState());
+    emitMockQueueMutation();
     return Promise.resolve({ imported, remote, missing: 0 });
   },
   /** Write the queue as an .m3u8 in the music folder; returns the path. */

@@ -154,27 +154,29 @@ struct ListenTracker {
 }
 
 impl ListenTracker {
+    /// Returns true when this update recorded a finished play.
     fn update(
         &mut self,
         np: &NowPlaying,
         tick_ms: u64,
         hist: &Mutex<History>,
         path: &std::path::Path,
-    ) {
+    ) -> bool {
         // Stopped (even with track metadata still attached) ends the
         // listen: flush it and stay idle instead of buffering forever.
         if np.status == PlaybackStatus::Stopped {
-            self.flush(hist, path);
+            let flushed = self.flush(hist, path);
             self.ms = 0;
-            return;
+            return flushed;
         }
         // Boundary: the track id changed, or the position rewound — repeat
         // and restart reset it near zero. A >2 s user seek-back also reads
         // as a new play; an accepted trade-off for catching repeats.
         let same_track = matches!((&self.track, &np.track), (Some(a), Some(b)) if a.id == b.id);
         let rewound = same_track && np.position_ms + 2_000 < self.last_pos_ms;
+        let mut flushed = false;
         if !same_track || rewound {
-            self.flush(hist, path);
+            flushed = self.flush(hist, path);
             self.track = np.track.clone();
             self.source = np.source.clone();
             self.ms = 0;
@@ -184,26 +186,32 @@ impl ListenTracker {
             self.ms += tick_ms;
         }
         self.last_pos_ms = np.position_ms;
+        flushed
     }
 
-    fn flush(&mut self, hist: &Mutex<History>, path: &std::path::Path) {
+    fn flush(&mut self, hist: &Mutex<History>, path: &std::path::Path) -> bool {
         self.last_pos_ms = 0;
-        let Some(t) = self.track.take() else { return };
-        if self.ms >= play_threshold_ms(t.duration_ms) {
-            let rec = PlayRecord {
-                track_id: t.id,
-                title: t.title,
-                artist: t.artist,
-                source: self.source.clone(),
-                duration_ms: t.duration_ms,
-                ms_listened: self.ms,
-                played_at_ms: self.since_ms,
-            };
-            if let Ok(mut h) = hist.lock() {
-                h.record(rec);
-                let _ = h.save(path);
-            }
+        let Some(t) = self.track.take() else {
+            return false;
+        };
+        if self.ms < play_threshold_ms(t.duration_ms) {
+            return false;
         }
+        let rec = PlayRecord {
+            track_id: t.id,
+            title: t.title,
+            artist: t.artist,
+            source: self.source.clone(),
+            duration_ms: t.duration_ms,
+            ms_listened: self.ms,
+            played_at_ms: self.since_ms,
+        };
+        if let Ok(mut h) = hist.lock() {
+            h.record(rec);
+            let _ = h.save(path);
+            return true;
+        }
+        false
     }
 }
 
@@ -271,7 +279,7 @@ async fn get_now_playing(app: tauri::AppHandle) -> Result<NowPlaying, String> {
 /// Browser-extension bridge status for the provider picker: how many
 /// music tabs are reporting right now and which provider host is active.
 /// None when the running source has no extension layer (demo mode).
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, Clone, PartialEq)]
 struct ExtStatus {
     tabs: usize,
     provider: Option<String>,
@@ -2880,6 +2888,8 @@ fn spawn_poller(app: &tauri::AppHandle) {
         let mut last_track_id: Option<String> = None;
         let mut last_np_emitted: Option<NowPlayingEmitKey> = None;
         let mut last_energy_emitted: Option<EnergyUpdate> = None;
+        let mut last_ext_emitted: Option<Option<ExtStatus>> = None;
+        let mut last_volume_emitted: Option<u32> = None;
         loop {
             std::thread::sleep(std::time::Duration::from_millis(200));
             ticks += 1;
@@ -2906,6 +2916,24 @@ fn spawn_poller(app: &tauri::AppHandle) {
                 }
                 poll_np(&state)
             };
+            // Browser-provider connection state is otherwise invisible to
+            // webviews until they poll. Emit only actual changes once a
+            // second so newly opened provider tabs appear without a fixed
+            // frontend refresh loop.
+            if ticks.is_multiple_of(5) {
+                let ext = state.source.lock().ok().and_then(|s| {
+                    let providers = s.ext_providers();
+                    s.ext_status().map(|(tabs, provider)| ExtStatus {
+                        tabs,
+                        provider,
+                        providers,
+                    })
+                });
+                if last_ext_emitted.as_ref() != Some(&ext) {
+                    let _ = app.emit("ext-status", &ext);
+                    last_ext_emitted = Some(ext);
+                }
+            }
             // Discord Rich Presence mirrors the same snapshot (no-op unless
             // a client id is configured and the toggle is on).
             {
@@ -3040,7 +3068,9 @@ fn spawn_poller(app: &tauri::AppHandle) {
                 next
             };
             if let Ok(mut t) = state.listen.lock() {
-                t.update(&np, tick_ms, &state.history, &state.history_path);
+                if t.update(&np, tick_ms, &state.history, &state.history_path) {
+                    let _ = app.emit("history", true);
+                }
             }
             // Playing snapshots keep their per-tick position stream, but a
             // paused/stopped source otherwise repeats the same payload five
@@ -3061,7 +3091,19 @@ fn spawn_poller(app: &tauri::AppHandle) {
             }
             // Next/Prev and natural advance move the queue cursor without a
             // queue mutation: re-emit so panels keep the highlight current.
-            let qidx = state.player.lock().ok().and_then(|p| p.current_index());
+            let player_state = state
+                .player
+                .lock()
+                .ok()
+                .map(|p| (p.current_index(), p.volume()));
+            let qidx = player_state.and_then(|(idx, _)| idx);
+            if let Some((_, volume)) = player_state {
+                let bits = volume.to_bits();
+                if last_volume_emitted != Some(bits) {
+                    last_volume_emitted = Some(bits);
+                    let _ = app.emit("volume", volume);
+                }
+            }
             let fs_now = app
                 .get_webview_window("player")
                 .and_then(|w| w.is_fullscreen().ok())
