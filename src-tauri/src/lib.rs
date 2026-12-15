@@ -249,26 +249,61 @@ fn local_active(state: &AppState) -> bool {
         .unwrap_or(true)
 }
 
-fn poll_np(state: &AppState) -> NowPlaying {
-    if local_active(state) {
+fn null_now_playing() -> NowPlaying {
+    NowPlaying {
+        track: None,
+        status: PlaybackStatus::Stopped,
+        position_ms: 0,
+        source: "null".into(),
+        updated_at_ms: now_ms(),
+    }
+}
+
+fn poll_external_np(state: &AppState) -> Option<NowPlaying> {
+    state.source.lock().ok().and_then(|mut s| s.poll().ok())
+}
+
+fn poll_np_routed(state: &AppState) -> (NowPlaying, bool) {
+    let mut stopped_with_queue = false;
+    let mut external_after_player_error = false;
+    if let Ok(mut p) = state.player.lock() {
+        if p.status() != PlaybackStatus::Stopped {
+            match p.poll() {
+                Ok(np) => return (np, true),
+                Err(_) => external_after_player_error = true,
+            }
+        } else {
+            stopped_with_queue = !p.queue().is_empty();
+        }
+    }
+    if external_after_player_error || !stopped_with_queue {
+        return (
+            poll_external_np(state).unwrap_or_else(null_now_playing),
+            false,
+        );
+    }
+
+    // Stopped local queues only own the transport while the external source
+    // is idle. Probe that source once per arbitration cycle: osascript/MPRIS/
+    // bridge polls can spawn work or IPC, and repeating the same probe in
+    // local_active + poll_np + sleep/MPRIS checks multiplied that cost.
+    let external = poll_external_np(state);
+    let external_idle = external
+        .as_ref()
+        .map(|np| np.status == PlaybackStatus::Stopped)
+        .unwrap_or(true);
+    if external_idle {
         if let Ok(mut p) = state.player.lock() {
             if let Ok(np) = p.poll() {
-                return np;
+                return (np, true);
             }
         }
     }
-    state
-        .source
-        .lock()
-        .ok()
-        .and_then(|mut s| s.poll().ok())
-        .unwrap_or(NowPlaying {
-            track: None,
-            status: PlaybackStatus::Stopped,
-            position_ms: 0,
-            source: "null".into(),
-            updated_at_ms: now_ms(),
-        })
+    (external.unwrap_or_else(null_now_playing), false)
+}
+
+fn poll_np(state: &AppState) -> NowPlaying {
+    poll_np_routed(state).0
 }
 
 #[tauri::command]
@@ -2905,23 +2940,23 @@ fn spawn_poller(app: &tauri::AppHandle) {
             let tick_ms = last_tick.elapsed().as_millis() as u64;
             last_tick = std::time::Instant::now();
             let state = app.state::<AppState>();
-            let np = {
-                if !local_active(&state) {
-                    // Rediscover the platform player source while idle.
-                    if !state.demo
-                        && ticks.is_multiple_of(25)
-                        && state
-                            .source
-                            .lock()
-                            .map(|s| s.name() == "null")
-                            .unwrap_or(false)
-                    {
-                        if let Ok(mut src) = state.source.lock() {
-                            *src = noctbeat_core::media::platform_source();
-                        }
+            let (np, np_local) = {
+                // Rediscovery is periodic, so arbitration only has to be
+                // evaluated once every 5s here rather than on every tick.
+                if !state.demo
+                    && ticks.is_multiple_of(25)
+                    && !local_active(&state)
+                    && state
+                        .source
+                        .lock()
+                        .map(|s| s.name() == "null")
+                        .unwrap_or(false)
+                {
+                    if let Ok(mut src) = state.source.lock() {
+                        *src = noctbeat_core::media::platform_source();
                     }
                 }
-                poll_np(&state)
+                poll_np_routed(&state)
             };
             // Browser-provider connection state is otherwise invisible to
             // webviews until they poll. Emit only actual changes once a
@@ -2991,7 +3026,7 @@ fn spawn_poller(app: &tauri::AppHandle) {
                     .ok()
                     .and_then(|s| s.sleep_timer_ends_ms);
                 if ends.is_some_and(|t| now_ms() >= t) {
-                    if local_active(&state) {
+                    if np_local {
                         if let Ok(mut p) = state.player.lock() {
                             if p.status() == PlaybackStatus::Playing {
                                 let _ = p.control(Control::PlayPause);
@@ -3133,7 +3168,7 @@ fn spawn_poller(app: &tauri::AppHandle) {
             }
             #[cfg(target_os = "linux")]
             if let Some(m) = state.mpris.get() {
-                m.update(&np, local_active(&state));
+                m.update(&np, np_local);
             }
             update_tray(&state, &np, &energy);
             flush_hud_position(&app);
