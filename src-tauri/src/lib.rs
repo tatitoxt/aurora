@@ -83,6 +83,9 @@ pub(crate) struct AppState {
     pub(crate) history_path: PathBuf,
     /// session.json beside settings: queue + position for resume-on-launch.
     pub(crate) session_path: PathBuf,
+    /// Last session snapshot successfully reflected on disk; avoids rewriting
+    /// an unchanged paused/stopped queue every five seconds.
+    pub(crate) session_writer: Mutex<SessionWriter>,
     /// Wall-clock time accumulated on the track currently playing.
     pub(crate) listen: Mutex<ListenTracker>,
     /// Discord Rich Presence client (idle unless a client id is configured).
@@ -713,7 +716,7 @@ struct QueueOut {
 
 /// Last local playback context, persisted so the next launch can offer
 /// "Continue Playing" paused where the user left off.
-#[derive(Serialize, serde::Deserialize)]
+#[derive(Clone, Serialize, serde::Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct SessionState {
     items: Vec<QueueItem>,
@@ -723,24 +726,113 @@ struct SessionState {
     shuffle: bool,
 }
 
-/// Write the player's queue + cursor + position to session.json; an
-/// empty queue removes the file (nothing to continue).
-fn write_session(state: &AppState) {
-    let Ok(p) = state.player.lock() else { return };
-    let (items, index, position_ms, repeat, shuffle) = p.session();
-    if items.is_empty() {
-        let _ = std::fs::remove_file(&state.session_path);
-        return;
+enum SessionWriteCache {
+    Empty,
+    Written(SessionState),
+}
+
+#[derive(Default)]
+struct SessionWriter {
+    reflected: Option<SessionWriteCache>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum SessionWriteOutcome {
+    Written,
+    Removed,
+    Unchanged,
+    Failed,
+}
+
+impl SessionWriter {
+    fn write(&mut self, path: &Path, snapshot: Option<SessionState>) -> SessionWriteOutcome {
+        match snapshot {
+            None => {
+                if matches!(self.reflected, Some(SessionWriteCache::Empty)) && !path.exists() {
+                    return SessionWriteOutcome::Unchanged;
+                }
+                let removed = match std::fs::remove_file(path) {
+                    Ok(()) => true,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+                    Err(_) => false,
+                };
+                if removed {
+                    self.reflected = Some(SessionWriteCache::Empty);
+                    SessionWriteOutcome::Removed
+                } else {
+                    SessionWriteOutcome::Failed
+                }
+            }
+            Some(session) => {
+                if matches!(self.reflected, Some(SessionWriteCache::Written(ref s)) if *s == session)
+                    && path.is_file()
+                {
+                    return SessionWriteOutcome::Unchanged;
+                }
+                let Ok(json) = serde_json::to_string(&session) else {
+                    return SessionWriteOutcome::Failed;
+                };
+                if atomic_write_text(path, &json).is_err() {
+                    return SessionWriteOutcome::Failed;
+                }
+                self.reflected = Some(SessionWriteCache::Written(session));
+                SessionWriteOutcome::Written
+            }
+        }
     }
-    let session = SessionState {
-        items: items.to_vec(),
-        index,
-        position_ms,
-        repeat,
-        shuffle,
+}
+
+static SESSION_WRITE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn atomic_write_text(path: &Path, text: &str) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("session.json");
+    let seq = SESSION_WRITE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = path.with_file_name(format!(".{file_name}.tmp-{}-{seq}", std::process::id()));
+    let write = (|| {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)?;
+        use std::io::Write as _;
+        file.write_all(text.as_bytes())?;
+        drop(file);
+        std::fs::rename(&tmp, path)
+    })();
+    if write.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    write
+}
+
+/// Write the player's queue + cursor + position to session.json; an
+/// empty queue removes the file (nothing to continue). Paused/stopped
+/// snapshots usually do not change between ticks, so unchanged content is
+/// not rewritten and the actual replacement is atomic to avoid a truncated
+/// resume file if the app dies mid-write.
+fn write_session(state: &AppState) {
+    let snapshot = {
+        let Ok(p) = state.player.lock() else { return };
+        let (items, index, position_ms, repeat, shuffle) = p.session();
+        if items.is_empty() {
+            None
+        } else {
+            Some(SessionState {
+                items: items.to_vec(),
+                index,
+                position_ms,
+                repeat,
+                shuffle,
+            })
+        }
     };
-    if let Ok(json) = serde_json::to_string(&session) {
-        let _ = std::fs::write(&state.session_path, json);
+    if let Ok(mut writer) = state.session_writer.lock() {
+        writer.write(&state.session_path, snapshot);
     }
 }
 
@@ -2992,6 +3084,7 @@ pub fn run() {
             history: Mutex::new(History::load(&dir.join("history.json"))),
             history_path: dir.join("history.json"),
             session_path: dir.join("session.json"),
+            session_writer: Mutex::new(SessionWriter::default()),
             listen: Mutex::new(ListenTracker::default()),
             listen_host: Mutex::new(None),
             listen_follower: Mutex::new(None),
@@ -3505,6 +3598,98 @@ mod tests {
         assert!(merge_settings_patch(&current, &serde_json::json!({"language": 3})).is_err());
         assert!(merge_settings_patch(&current, &serde_json::json!({"audioOutput": null})).is_err());
         assert!(merge_settings_patch(&current, &serde_json::json!(null)).is_err());
+    }
+
+    fn session_test_dir(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "noctbeat-session-test-{tag}-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn sample_session(position_ms: u64) -> SessionState {
+        SessionState {
+            items: vec![QueueItem {
+                track: Track {
+                    id: "artist — title".into(),
+                    title: "title".into(),
+                    artist: "artist".into(),
+                    album: "album".into(),
+                    artwork_url: String::new(),
+                    duration_ms: 180_000,
+                },
+                path: "/music/song.mp3".into(),
+            }],
+            index: Some(0),
+            position_ms,
+            repeat: RepeatMode::All,
+            shuffle: false,
+        }
+    }
+
+    #[test]
+    fn atomic_write_text_replaces_files_without_temp_leftovers() {
+        let dir = session_test_dir("atomic");
+        let path = dir.join("nested/session.json");
+        atomic_write_text(&path, "first").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "first");
+        atomic_write_text(&path, "second").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "second");
+        let leftovers = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".tmp-"))
+            .count();
+        assert_eq!(leftovers, 0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn session_writer_skips_unchanged_snapshots_and_recreates_missing_files() {
+        let dir = session_test_dir("unchanged");
+        let path = dir.join("session.json");
+        let mut writer = SessionWriter::default();
+        let session = sample_session(42_000);
+
+        assert_eq!(
+            writer.write(&path, Some(session.clone())),
+            SessionWriteOutcome::Written
+        );
+        assert_eq!(
+            writer.write(&path, Some(session.clone())),
+            SessionWriteOutcome::Unchanged
+        );
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(
+            writer.write(&path, Some(session.clone())),
+            SessionWriteOutcome::Written
+        );
+        assert!(path.is_file());
+        assert_eq!(
+            writer.write(&path, Some(sample_session(43_000))),
+            SessionWriteOutcome::Written
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn session_writer_removes_empty_sessions_once() {
+        let dir = session_test_dir("empty");
+        let path = dir.join("session.json");
+        let mut writer = SessionWriter::default();
+
+        assert_eq!(writer.write(&path, None), SessionWriteOutcome::Removed);
+        assert_eq!(writer.write(&path, None), SessionWriteOutcome::Unchanged);
+        std::fs::write(&path, "{}").unwrap();
+        assert_eq!(writer.write(&path, None), SessionWriteOutcome::Removed);
+        assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
