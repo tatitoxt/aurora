@@ -384,6 +384,7 @@ const ko: Record<keyof typeof en, string> = {
   "pal.sleep30": "수면 타이머 30분",
   "pal.sleep60": "수면 타이머 60분",
   "pal.sleepOff": "수면 타이머 끄기",
+  "pal.sleepEot": "슬립 타이머 곯 종료",
   "pal.privateSession": "비공개 세션 전환",
   "pal.fullscreen": "전체 화면 전환",
   "pal.rescan": "음악 폴더 다시 검색",

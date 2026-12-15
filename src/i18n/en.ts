@@ -413,6 +413,7 @@ const en = {
   "pal.sleep30": "Sleep timer 30 min",
   "pal.sleep60": "Sleep timer 60 min",
   "pal.sleepOff": "Sleep timer off",
+  "pal.sleepEot": "Sleep timer end of track",
   "pal.privateSession": "Toggle private session",
   "pal.fullscreen": "Toggle fullscreen",
   "pal.rescan": "Rescan music folder",

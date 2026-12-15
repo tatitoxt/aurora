@@ -18,6 +18,19 @@ describe("Palette lazy activation", () => {
 });
 
 describe("Palette settings commands", () => {
+  it("arms the end-of-track sleep timer through its dedicated command", async () => {
+    await bridge.setSleepEndOfTrack(false);
+    render(
+      <MemoryRouter>
+        <Palette initialOpen />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(await screen.findByText("Sleep timer end of track"));
+    await expect.poll(() => bridge.getSettings().then((s) => s.sleepEndOfTrack)).toBe(true);
+    await bridge.setSleepEndOfTrack(false);
+  });
+
   it("toggles private session from the current settings, not palette load state", async () => {
     await bridge.patchSettings({ privateSession: true });
     render(

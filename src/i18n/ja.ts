@@ -384,6 +384,7 @@ const ja: Record<keyof typeof en, string> = {
   "pal.sleep30": "スリープタイマー 30分",
   "pal.sleep60": "スリープタイマー 60分",
   "pal.sleepOff": "スリープタイマーをオフ",
+  "pal.sleepEot": "スリープタイマー 曲の終わり",
   "pal.privateSession": "プライベートセッションを切り替え",
   "pal.fullscreen": "全画面を切り替え",
   "pal.rescan": "音楽フォルダーを再スキャン",

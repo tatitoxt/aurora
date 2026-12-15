@@ -155,6 +155,7 @@ export default function Palette({
       { id: "sleep15", label: tr("pal.sleep15"), hint: tr("pal.hint.timer"), run: () => void bridge.setSleepTimer(15) },
       { id: "sleep30", label: tr("pal.sleep30"), hint: tr("pal.hint.timer"), run: () => void bridge.setSleepTimer(30) },
       { id: "sleep60", label: tr("pal.sleep60"), hint: tr("pal.hint.timer"), run: () => void bridge.setSleepTimer(60) },
+      { id: "sleepeot", label: tr("pal.sleepEot"), hint: tr("pal.hint.timer"), run: () => void bridge.setSleepEndOfTrack(true) },
       {
         id: "sleepoff",
         label: tr("pal.sleepOff"),
