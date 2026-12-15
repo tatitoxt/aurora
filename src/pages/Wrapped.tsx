@@ -1,6 +1,6 @@
 import { useI18n } from "../i18n";
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { bridge, subscribe, type Wrapped } from "../bridge";
 import { monthLabel, wrappedModel } from "../wrapped";
 import { ellipsize } from "../share";
@@ -10,6 +10,8 @@ import { formatDuration } from "../lib";
  * the current calendar month. */
 export default function WrappedPage() {
   const { t, lang } = useI18n();
+  const location = useLocation();
+  const from = (location.state as { from?: string } | null)?.from;
   const [wrapped, setWrapped] = useState<Wrapped | null>(null);
 
   useEffect(() => {
@@ -31,7 +33,7 @@ export default function WrappedPage() {
           <div className="pagehead__top">
             <span className="art__kicker">{t("stats.recap")}</span>
             <span className="pagehead__links">
-              <Link to="/stats" className="pagehead__link">
+              <Link to="/stats" state={{ from }} className="pagehead__link">
                 {t("stats.title")}
               </Link>
             </span>

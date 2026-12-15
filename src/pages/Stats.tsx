@@ -11,10 +11,8 @@ import { formatDuration } from "../lib";
 export default function Stats() {
   const { t, lang } = useI18n();
   const location = useLocation();
-  const backTo =
-    (location.state as { from?: string } | null)?.from === "browse"
-      ? "/browse"
-      : "/";
+  const from = (location.state as { from?: string } | null)?.from;
+  const backTo = from === "browse" ? "/browse" : "/";
   const [stats, setStats] = useState<Stats | null>(null);
   const fmtDur = (ms: number) => formatDuration(ms, lang);
 
@@ -44,7 +42,7 @@ export default function Stats() {
           <div className="pagehead__top">
             <span className="art__kicker">{t("stats.insights")}</span>
             <span className="pagehead__links">
-              <Link to="/wrapped" className="pagehead__link">
+              <Link to="/wrapped" state={{ from }} className="pagehead__link">
                 {t("stats.recap")}
               </Link>
               <Link to={backTo} className="pagehead__link">
