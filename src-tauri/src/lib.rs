@@ -174,10 +174,9 @@ impl ListenTracker {
         // and restart reset it near zero. A >2 s user seek-back also reads
         // as a new play; an accepted trade-off for catching repeats.
         let same_track = matches!((&self.track, &np.track), (Some(a), Some(b)) if a.id == b.id);
-        let rewound = same_track
-            && !self.last_pos_estimated
-            && !np.position_estimated
-            && np.position_ms + 2_000 < self.last_pos_ms;
+        let estimate_correction = self.last_pos_estimated && np.status != PlaybackStatus::Playing;
+        let rewound =
+            same_track && !estimate_correction && np.position_ms + 2_000 < self.last_pos_ms;
         let mut flushed = false;
         if !same_track || rewound {
             flushed = self.flush(hist, path);
@@ -3883,6 +3882,21 @@ mod tests {
         assert!(hist.lock().unwrap().records.is_empty());
         let stopped = tracker_now_playing(2_000, PlaybackStatus::Stopped, false);
         assert!(tracker.update(&stopped, 200, &hist, &path));
+        assert_eq!(hist.lock().unwrap().records.len(), 1);
+    }
+
+    #[test]
+    fn listen_tracker_still_splits_estimated_repeats() {
+        let dir = std::env::temp_dir().join(format!("noctbeat-listen-repeat-{}", now_ms()));
+        let hist = Mutex::new(History::default());
+        let path = dir.join("history.json");
+        let mut tracker = ListenTracker::default();
+        for i in 0..150 {
+            let np = tracker_now_playing(1_000 + i * 100, PlaybackStatus::Playing, true);
+            assert!(!tracker.update(&np, 200, &hist, &path));
+        }
+        let repeat = tracker_now_playing(1_000, PlaybackStatus::Playing, true);
+        assert!(tracker.update(&repeat, 200, &hist, &path));
         assert_eq!(hist.lock().unwrap().records.len(), 1);
     }
 
