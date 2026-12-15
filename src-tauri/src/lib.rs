@@ -1496,6 +1496,15 @@ const COMMAND_OWNED_SETTINGS_KEYS: &[&str] = &[
     "soundFx",
 ];
 
+fn continuous_settings_patch(patch: &serde_json::Value) -> bool {
+    patch.as_object().is_some_and(|obj| {
+        !obj.is_empty()
+            && obj
+                .keys()
+                .all(|key| matches!(key.as_str(), "glassOpacity" | "crossfadeMs"))
+    })
+}
+
 /// Merge a partial webview settings patch into the current object. Unknown,
 /// malformed and command-owned keys are rejected instead of silently becoming
 /// no-ops or rewinding state owned by another command.
@@ -2123,7 +2132,10 @@ fn apply_settings(
 /// stale values the way whole-object snapshots can.
 #[tauri::command]
 fn patch_settings(app: tauri::AppHandle, patch: serde_json::Value) -> Result<(), String> {
-    let continuous = patch.get("glassOpacity").is_some() || patch.get("crossfadeMs").is_some();
+    /* Frontend batching can merge a continuous slider movement with a discrete
+    toggle. Only a patch consisting solely of continuous keys may defer:
+    mixed patches keep the discrete caller's synchronous save/error behavior. */
+    let continuous = continuous_settings_patch(&patch);
     apply_settings_with_mode(app, true, continuous, |current| {
         merge_settings_patch(current, &patch)
     })
@@ -4040,6 +4052,24 @@ fn build_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn continuous_settings_patch_excludes_mixed_batches() {
+        assert!(continuous_settings_patch(&serde_json::json!({
+            "glassOpacity": 70
+        })));
+        assert!(continuous_settings_patch(&serde_json::json!({
+            "glassOpacity": 70,
+            "crossfadeMs": 1000
+        })));
+        assert!(!continuous_settings_patch(&serde_json::json!({
+            "glassOpacity": 70,
+            "ambientBg": false
+        })));
+        assert!(!continuous_settings_patch(&serde_json::json!({})));
+        assert!(!continuous_settings_patch(&serde_json::json!(null)));
+    }
+
     #[test]
     fn listen_names_are_trimmed_capped_and_optional() {
         assert_eq!(
