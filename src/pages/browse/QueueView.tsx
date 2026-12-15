@@ -40,7 +40,9 @@ export default function QueueView({
   listEndRef: React.RefObject<HTMLDivElement>;
 }) {
   const t = useT();
-  const visibleCount = Math.max(listLimit, (queue.currentIndex ?? -1) + 1);
+  // Include one row after the cursor so the “next in queue” marker never
+  // lands in the unrevealed tail while the current track is playing.
+  const visibleCount = Math.max(listLimit, (queue.currentIndex ?? -1) + 2);
   return (
 <>
   {queue.items.length > 0 && (

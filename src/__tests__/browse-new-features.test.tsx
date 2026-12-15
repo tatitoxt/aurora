@@ -252,7 +252,7 @@ describe("playlist row actions", () => {
   });
 
   it("pages long queues without hiding the playing row", () => {
-    const items = Array.from({ length: 205 }, (_, i) => queueItem(i + 1));
+    const items = Array.from({ length: 206 }, (_, i) => queueItem(i + 1));
     const renderQueue = (currentIndex: number | null) =>
       render(
         <QueueView
@@ -279,8 +279,9 @@ describe("playlist row actions", () => {
     first.unmount();
 
     renderQueue(204);
-    expect(document.querySelectorAll(".lib__rowhit")).toHaveLength(205);
+    expect(document.querySelectorAll(".lib__rowhit")).toHaveLength(206);
     expect(screen.getByRole("button", { name: "Track 205 — Artist" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Track 206 — Artist" })).toBeTruthy();
   });
 
   it("keeps liked play/add actions as sibling buttons", () => {
