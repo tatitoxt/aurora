@@ -137,25 +137,33 @@ pub fn extract_palette(pixels: &[u8], width: u32, height: u32) -> Palette {
 
 const PALETTE_ANALYSIS_MAX_DIMENSION: u32 = 128;
 
-/// Decode image bytes (png/jpeg) and extract a palette.
-pub fn extract_palette_bytes(bytes: &[u8]) -> Result<Palette, image::ImageError> {
+/// Extract a palette from an already decoded image. Callers that need the
+/// pixels too (for example the tray icon renderer) use this to avoid decoding
+/// the same cover twice.
+pub fn extract_palette_image(decoded: &image::DynamicImage) -> Palette {
     // K-means cost scales with pixel count, while accent extraction does not
     // need album-art detail. Analyze at most a 128px thumbnail so multi-megapixel
     // covers do not turn every first-time track change into a CPU spike.
-    let decoded = image::load_from_memory(bytes)?;
     let img = if decoded.width() > PALETTE_ANALYSIS_MAX_DIMENSION
         || decoded.height() > PALETTE_ANALYSIS_MAX_DIMENSION
     {
-        decoded.thumbnail(
-            PALETTE_ANALYSIS_MAX_DIMENSION,
-            PALETTE_ANALYSIS_MAX_DIMENSION,
-        )
-    } else {
         decoded
-    }
-    .to_rgb8();
+            .thumbnail(
+                PALETTE_ANALYSIS_MAX_DIMENSION,
+                PALETTE_ANALYSIS_MAX_DIMENSION,
+            )
+            .to_rgb8()
+    } else {
+        decoded.to_rgb8()
+    };
     let (w, h) = img.dimensions();
-    Ok(extract_palette(img.as_raw(), w, h))
+    extract_palette(img.as_raw(), w, h)
+}
+
+/// Decode image bytes (png/jpeg) and extract a palette.
+pub fn extract_palette_bytes(bytes: &[u8]) -> Result<Palette, image::ImageError> {
+    let decoded = image::load_from_memory(bytes)?;
+    Ok(extract_palette_image(&decoded))
 }
 
 const PALETTE_CACHE_ENTRIES: usize = 64;
@@ -301,6 +309,9 @@ mod tests {
 
         let palette = extract_palette_bytes(encoded.get_ref()).unwrap();
         assert_eq!(palette.dominant, Rgb(180, 20, 90));
+
+        let decoded = image::load_from_memory(encoded.get_ref()).unwrap();
+        assert_eq!(extract_palette_image(&decoded), palette);
     }
 
     #[test]
