@@ -19,9 +19,14 @@ pub struct DiscordRpc {
     /// Signature of the activity last pushed — reconnects and no-op ticks
     /// skip the socket write.
     last_sig: Option<String>,
-    /// (position_ms, publish instant) of the last pushed activity, for
-    /// detecting seeks/repeats whose signature stays identical.
+    /// (position_ms, publish instant) of the last pushed activity. Discord
+    /// advances that timestamp at 1×, so non-1× playback periodically needs
+    /// a fresh publish even when no seek occurred.
     last_pub: Option<(u64, std::time::Instant)>,
+    /// Last observed playing position and the rate in force since that
+    /// observation. Comparing one short interval at a time detects real
+    /// discontinuities without treating steady 0.5×/2× playback as a seek.
+    last_seen: Option<(u64, std::time::Instant, f32)>,
     backoff_until: std::time::Instant,
 }
 
@@ -32,6 +37,7 @@ impl DiscordRpc {
             client: None,
             last_sig: None,
             last_pub: None,
+            last_seen: None,
             backoff_until: std::time::Instant::now(),
         }
     }
@@ -43,6 +49,7 @@ impl DiscordRpc {
             self.disconnect();
             return;
         }
+        let jumped = self.position_jumped(np);
         let Some((sig, activity)) = build_activity(np) else {
             // Nothing playing: clear whatever we published.
             if self.client.is_some() && self.last_sig.is_some() {
@@ -57,7 +64,12 @@ impl DiscordRpc {
             }
             return;
         };
-        if self.last_sig.as_deref() == Some(sig.as_str()) && !self.position_jumped(np) {
+        // Discord's own timestamp always advances at 1×; its API cannot
+        // represent a non-1× media clock. Seek detection therefore models
+        // playback continuity, while timer drift is corrected separately at
+        // the same visible-error threshold instead of being mistaken for a seek.
+        let timer_drifted = self.timer_drifted(np);
+        if self.last_sig.as_deref() == Some(sig.as_str()) && !jumped && !timer_drifted {
             return;
         }
         if self.client.is_none() && !self.connect() {
@@ -102,19 +114,45 @@ impl DiscordRpc {
         }
         self.last_sig = None;
         self.last_pub = None;
+        self.last_seen = None;
     }
 
-    /// Position drifted more than 4 s from where a playing track should be:
-    /// a seek or a loop jump — republish so Discord's elapsed timer resets.
-    fn position_jumped(&self, np: &NowPlaying) -> bool {
+    /// Position moved discontinuously by more than 4 s from the previous
+    /// observation: a seek or loop jump — republish so Discord's elapsed
+    /// timer resets. Rate is applied only to the interval in which it was
+    /// actually observed, so slowing down cannot erase a prior fast-played
+    /// stretch and hide a rewind.
+    fn position_jumped(&mut self, np: &NowPlaying) -> bool {
+        if np.status != PlaybackStatus::Playing {
+            self.last_seen = None;
+            return false;
+        }
+        let now = std::time::Instant::now();
+        let jumped = self
+            .last_seen
+            .map(|(pos, at, rate)| {
+                let elapsed = at.elapsed().as_millis() as u64;
+                let expected = pos + (elapsed as f32 * rate) as u64;
+                np.position_ms.abs_diff(expected) > 4_000
+            })
+            .unwrap_or(false);
+        self.last_seen = Some((np.position_ms, now, np.playback_rate.max(0.01)));
+        jumped
+    }
+
+    /// Discord advances published timestamps at wall-clock 1×. At another
+    /// playback speed the visible timer accumulates real drift even without
+    /// a seek; republish once that error crosses the same 4 s threshold.
+    fn timer_drifted(&self, np: &NowPlaying) -> bool {
         if np.status != PlaybackStatus::Playing {
             return false;
         }
-        let Some((pos, at)) = self.last_pub else {
+        let Some((published_pos, published_at)) = self.last_pub else {
             return false;
         };
-        let expected = pos + at.elapsed().as_millis() as u64;
-        np.position_ms.abs_diff(expected) > 4_000
+        let elapsed = published_at.elapsed().as_millis() as u64;
+        let discord_position = published_pos + elapsed;
+        np.position_ms.abs_diff(discord_position) > 4_000
     }
 
     fn backoff(&mut self) {
@@ -212,5 +250,65 @@ mod tests {
         p.track.as_mut().unwrap().artist = String::new();
         let (sig, _) = build_activity(&p).unwrap();
         assert!(sig.contains("Unknown artist"));
+    }
+
+    #[test]
+    fn playback_rate_progress_is_not_mistaken_for_a_seek() {
+        let mut rpc = DiscordRpc::new("client");
+        let mut fast = np(PlaybackStatus::Playing, 10_000);
+        fast.playback_rate = 2.0;
+        rpc.last_seen = Some((
+            10_000,
+            std::time::Instant::now() - std::time::Duration::from_millis(1_000),
+            2.0,
+        ));
+        fast.position_ms = 12_000;
+        assert!(!rpc.position_jumped(&fast));
+
+        rpc.last_seen = Some((
+            10_000,
+            std::time::Instant::now() - std::time::Duration::from_millis(1_000),
+            2.0,
+        ));
+        fast.position_ms = 7_000;
+        assert!(rpc.position_jumped(&fast));
+    }
+
+    #[test]
+    fn slowing_down_does_not_hide_a_rewind() {
+        let mut rpc = DiscordRpc::new("client");
+        let mut slowed = np(PlaybackStatus::Playing, 10_000);
+        slowed.playback_rate = 0.5;
+        // The previous second was observed at 2× before the slowdown. The
+        // continuous position would be near 12 s; 7.9 s is a real rewind even
+        // though applying the new 0.5× rate retroactively would hide it.
+        rpc.last_seen = Some((
+            10_000,
+            std::time::Instant::now() - std::time::Duration::from_millis(1_000),
+            2.0,
+        ));
+        slowed.position_ms = 7_900;
+        assert!(rpc.position_jumped(&slowed));
+    }
+
+    #[test]
+    fn non_1x_playback_eventually_refreshes_discords_1x_timer() {
+        let mut rpc = DiscordRpc::new("client");
+        let mut fast = np(PlaybackStatus::Playing, 10_000);
+        fast.playback_rate = 2.0;
+        assert!(!rpc.timer_drifted(&fast));
+        rpc.last_pub = Some((
+            10_000,
+            std::time::Instant::now() - std::time::Duration::from_millis(5_000),
+        ));
+        fast.position_ms = 20_000;
+        assert!(rpc.timer_drifted(&fast));
+
+        // Returning to 1× does not erase drift already accumulated at 2×.
+        fast.playback_rate = 1.0;
+        assert!(rpc.timer_drifted(&fast));
+
+        fast.position_ms = 15_000;
+        assert!(!rpc.timer_drifted(&fast));
     }
 }
