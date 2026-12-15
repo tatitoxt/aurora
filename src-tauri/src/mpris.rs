@@ -7,8 +7,10 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use noctbeat_core::media::{Control, NowPlaying, NowPlayingSource, PlaybackStatus, Track};
-use noctbeat_core::player::RepeatMode;
+use noctbeat_core::media::{
+    now_ms, sanitize_playback_rate, Control, NowPlaying, NowPlayingSource, PlaybackStatus, Track,
+};
+use noctbeat_core::player::{RepeatMode, MAX_SPEED, MIN_SPEED};
 use tauri::{AppHandle, Manager};
 use zbus::blocking::connection::Builder as ConnBuilder;
 use zbus::zvariant::{Dict, ObjectPath, Value};
@@ -84,6 +86,38 @@ fn loop_str(m: RepeatMode) -> &'static str {
         RepeatMode::All => "Playlist",
         RepeatMode::One => "Track",
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum RateWrite {
+    Pause,
+    Ignore,
+    Speed(f64),
+}
+
+fn rate_write(value: f64) -> RateWrite {
+    if !value.is_finite() {
+        RateWrite::Ignore
+    } else if value == 0.0 {
+        RateWrite::Pause
+    } else {
+        RateWrite::Speed(value)
+    }
+}
+
+fn position_drift_ms(
+    position_ms: u64,
+    previous_position_ms: u64,
+    elapsed_ms: u64,
+    playback_rate: f32,
+    playing: bool,
+) -> i64 {
+    let expected_advance = if playing {
+        elapsed_ms as f64 * sanitize_playback_rate(playback_rate) as f64
+    } else {
+        0.0
+    };
+    (position_ms as f64 - (previous_position_ms as f64 + expected_advance)).round() as i64
 }
 
 /// Root interface: window management and identity.
@@ -278,20 +312,37 @@ impl PlayerIface {
 
     #[zbus(property)]
     fn rate(&self) -> f64 {
-        1.0
+        self.with_player(1.0, |p| p.speed() as f64)
     }
 
     #[zbus(property)]
-    fn set_rate(&self, _v: f64) {}
+    fn set_rate(&self, v: f64) {
+        match rate_write(v) {
+            RateWrite::Ignore => {}
+            // MPRIS reserves Rate 0 as a legacy pause request; the Rate
+            // property itself must remain non-zero.
+            RateWrite::Pause => {
+                if self.with_player(PlaybackStatus::Stopped, |p| p.status())
+                    == PlaybackStatus::Playing
+                {
+                    let _ = self.ctrl(Control::PlayPause);
+                }
+            }
+            RateWrite::Speed(v) => {
+                let state = self.app.state::<AppState>();
+                let _ = state.player.lock().map(|mut p| p.set_speed(v as f32));
+            }
+        }
+    }
 
     #[zbus(property)]
     fn minimum_rate(&self) -> f64 {
-        1.0
+        MIN_SPEED as f64
     }
 
     #[zbus(property)]
     fn maximum_rate(&self) -> f64 {
-        1.0
+        MAX_SPEED as f64
     }
 
     #[zbus(property)]
@@ -370,6 +421,8 @@ struct Seen {
     volume_bits: Option<u32>,
     shuffle: Option<bool>,
     loop_status: Option<RepeatMode>,
+    rate_bits: Option<u32>,
+    position_updated_ms: u64,
 }
 
 /// Start serving on the session bus. Returns None when there is no bus
@@ -428,8 +481,9 @@ impl MprisHandle {
             seen.status = Some(status);
             transitioned = true;
         }
-        // Clients cache Can*/Volume/Shuffle/LoopStatus; they only update on
-        // PropertiesChanged, so publish every property that can drift.
+        // Clients cache Can*/Volume/Shuffle/LoopStatus/Rate; they only
+        // update on PropertiesChanged, so publish every property that can drift.
+        let mut observed_rate = np.playback_rate;
         if let Ok(p) = self.app.state::<AppState>().player.lock() {
             let caps = !p.queue().is_empty();
             if seen.can_play != Some(caps) {
@@ -456,10 +510,27 @@ impl MprisHandle {
                 changed.insert("LoopStatus".into(), loop_str(p.repeat()).into());
                 seen.loop_status = Some(p.repeat());
             }
+            let speed = p.speed();
+            observed_rate = speed;
+            if seen.rate_bits != Some(speed.to_bits()) {
+                changed.insert("Rate".into(), (speed as f64).into());
+                seen.rate_bits = Some(speed.to_bits());
+            }
         }
         // A jump > 1.5 s from where clients think we are means a seek. Not
         // on transitions — position legitimately resets when a track starts.
-        let drift = position_ms as i64 - (seen.position_ms as i64 + 300);
+        // Rate scales client extrapolation: at 2× the same wall-clock gap
+        // advances twice as much source position as at 1×. Buffering does not
+        // advance even while the transport remains Playing.
+        let now = now_ms();
+        let elapsed_ms = now.saturating_sub(seen.position_updated_ms);
+        let drift = position_drift_ms(
+            position_ms,
+            seen.position_ms,
+            elapsed_ms,
+            observed_rate,
+            status == PlaybackStatus::Playing && np.progressing,
+        );
         if !transitioned && status != PlaybackStatus::Stopped && drift.abs() > 1500 {
             let _ = self.conn.emit_signal(
                 None::<&str>,
@@ -470,6 +541,7 @@ impl MprisHandle {
             );
         }
         seen.position_ms = position_ms;
+        seen.position_updated_ms = now;
         if !changed.is_empty() {
             let body: (String, HashMap<String, Value>, Vec<String>) =
                 (PLAYER_IFACE.to_string(), changed, vec![]);
@@ -481,5 +553,45 @@ impl MprisHandle {
                 &body,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{position_drift_ms, rate_write, RateWrite};
+
+    #[test]
+    fn zero_rate_is_a_pause_request_not_a_speed() {
+        assert_eq!(rate_write(0.0), RateWrite::Pause);
+        assert_eq!(rate_write(-0.0), RateWrite::Pause);
+    }
+
+    #[test]
+    fn nonzero_rates_remain_speeds_and_invalid_rates_are_ignored() {
+        assert_eq!(rate_write(1.5), RateWrite::Speed(1.5));
+        assert_eq!(rate_write(f64::NAN), RateWrite::Ignore);
+        assert_eq!(rate_write(f64::INFINITY), RateWrite::Ignore);
+    }
+
+    #[test]
+    fn playback_position_extrapolates_at_the_advertised_rate() {
+        assert_eq!(position_drift_ms(3_000, 1_000, 1_000, 2.0, true), 0);
+        assert_eq!(position_drift_ms(1_500, 1_000, 1_000, 0.5, true), 0);
+    }
+
+    #[test]
+    fn paused_position_does_not_extrapolate() {
+        assert_eq!(position_drift_ms(1_000, 1_000, 1_000, 2.0, false), 0);
+    }
+
+    #[test]
+    fn real_jumps_still_report_drift_at_non_normal_rates() {
+        assert!(position_drift_ms(4_000, 1_000, 1_000, 2.0, true) > 0);
+        assert!(position_drift_ms(500, 1_000, 1_000, 0.5, true) < 0);
+    }
+
+    #[test]
+    fn invalid_rate_falls_back_to_normal_extrapolation() {
+        assert_eq!(position_drift_ms(2_000, 1_000, 1_000, f32::NAN, true), 0);
     }
 }
