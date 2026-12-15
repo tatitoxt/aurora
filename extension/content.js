@@ -87,6 +87,7 @@ function collect() {
     positionMs: el ? Math.round(el.currentTime * 1000) : 0,
     playbackRate: el ? el.playbackRate : 1,
     playing: el ? !el.paused : false,
+    progressing: el ? !el.paused && !el.seeking && el.readyState >= 3 : false,
     url: location.href,
   };
 }
@@ -244,6 +245,33 @@ function tick() {
     (resp?.commands || []).forEach(run);
     if (resp?.play?.query) void playQuery(resp.play.query);
   });
+}
+
+// State changes matter before the next 1.5s heartbeat: pause/seek/rate
+// corrections keep the desktop timeline and lyrics aligned, while buffering
+// tells the app not to trust forward extrapolation for long. Media events do
+// not bubble, but capture listeners on the document still observe them.
+let eventReportTimer = 0;
+function reportPlaybackEvent(ev) {
+  if (!(ev.target instanceof HTMLMediaElement)) return;
+  clearTimeout(eventReportTimer);
+  eventReportTimer = setTimeout(() => {
+    eventReportTimer = 0;
+    tick();
+  }, 30);
+}
+for (const type of [
+  "play",
+  "playing",
+  "pause",
+  "seeking",
+  "seeked",
+  "ratechange",
+  "waiting",
+  "canplay",
+  "ended",
+]) {
+  document.addEventListener(type, reportPlaybackEvent, true);
 }
 
 setInterval(tick, SEND_MS);
