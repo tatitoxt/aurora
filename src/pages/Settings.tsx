@@ -22,10 +22,10 @@ import {
   EQ_PRESETS,
   type LicenseState,
   type ListenStatus,
-  type NowPlaying,
   type Settings,
   type SettingsPatch,
 } from "../bridge";
+import { useNowPlayingMeta } from "../useNowPlayingMeta";
 import BrowserSources from "../BrowserSources";
 import { setLicenseState, usePremiumStatus } from "../premium";
 import { premiumCheckoutUrl } from "../PremiumLock";
@@ -113,7 +113,7 @@ export default function Settings() {
       .finally(() => setActivating(false));
   };
   const [loaded, setLoaded] = useState(false);
-  const [np, setNp] = useState<NowPlaying | null>(null);
+  const np = useNowPlayingMeta();
   const [lst, setLst] = useState<ListenStatus | null>(null);
   const [joinAddr, setJoinAddr] = useState("");
   const [joinErr, setJoinErr] = useState("");
@@ -133,11 +133,6 @@ export default function Settings() {
       listenCopyTimer.current = window.setTimeout(() => setCopiedListen(null), 1600);
     });
   };
-
-  useEffect(() => {
-    void bridge.getNowPlaying().then(setNp).catch(() => {});
-    return subscribe<NowPlaying>("now-playing", setNp);
-  }, []);
 
   useEffect(() => {
     void bridge.listenStatus().then(setLst).catch(() => {});

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { artSrc, bridge, subscribe, type NowPlaying, type QueueItem } from "../bridge";
+import { artSrc, bridge, type QueueItem } from "../bridge";
+import { useNowPlayingMeta } from "../useNowPlayingMeta";
 import { formatDuration, formatTime } from "../lib";
 import { useI18n } from "../i18n";
 import ArtBackdrop from "../ArtBackdrop";
@@ -13,7 +14,7 @@ export default function Album() {
   const artist = artistParam;
   const album = name;
   const [items, setItems] = useState<QueueItem[]>([]);
-  const [np, setNp] = useState<NowPlaying | null>(null);
+  const np = useNowPlayingMeta();
   const [arts, setArts] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -38,9 +39,6 @@ export default function Album() {
       })
       .catch((e) => setError(String(e)))
       .finally(() => setLoading(false));
-    void bridge.getNowPlaying().then(setNp).catch(() => {});
-    const off = subscribe<NowPlaying>("now-playing", setNp);
-    return off;
   }, [artist, album]);
 
   const totalMs = useMemo(

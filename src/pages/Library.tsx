@@ -4,13 +4,13 @@ import { Link } from "react-router-dom";
 import {
   bridge,
   type ImportResult,
-  type NowPlaying,
   type PlaylistFile,
   type PlaylistTrack,
   type QueueItem,
   type QueueState,
 } from "../bridge";
 import { subscribe } from "../bridge";
+import { useNowPlayingMeta } from "../useNowPlayingMeta";
 import {
   favKeys,
   listable,
@@ -92,7 +92,7 @@ export default function Library({ embedded = false }: { embedded?: boolean }) {
   const t = useT();
   const [queue, setQueue] = useState<QueueState>({ items: [], currentIndex: null });
   const [tab, setTab] = useState<"queue" | "liked" | "playlists" | "services">("queue");
-  const [np, setNp] = useState<NowPlaying | null>(null);
+  const np = useNowPlayingMeta();
   const [error, setError] = useState("");
 
   const [downloading, setDownloading] = useState<string | null>(null);
@@ -139,13 +139,10 @@ export default function Library({ embedded = false }: { embedded?: boolean }) {
     // Paused/stopped playback is change-based now: initialize playback
     // state explicitly and follow queue mutations through their own
     // event instead of relying on duplicate now-playing ticks.
-    void bridge.getNowPlaying().then(setNp).catch(() => {});
     const offQ = subscribe<QueueState>("queue", setQueue);
-    const offNp = subscribe<NowPlaying>("now-playing", setNp);
     const offFavs = subscribeFavs(() => setFavs(loadFavs()));
     return () => {
       offQ();
-      offNp();
       offFavs();
     };
   }, []);
