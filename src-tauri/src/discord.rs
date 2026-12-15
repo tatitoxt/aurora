@@ -113,7 +113,9 @@ impl DiscordRpc {
         let Some((pos, at)) = self.last_pub else {
             return false;
         };
-        let expected = pos + at.elapsed().as_millis() as u64;
+        let elapsed = at.elapsed().as_millis() as u64;
+        let rate = np.playback_rate.max(0.01);
+        let expected = pos + (elapsed as f32 * rate) as u64;
         np.position_ms.abs_diff(expected) > 4_000
     }
 
@@ -212,5 +214,21 @@ mod tests {
         p.track.as_mut().unwrap().artist = String::new();
         let (sig, _) = build_activity(&p).unwrap();
         assert!(sig.contains("Unknown artist"));
+    }
+
+    #[test]
+    fn playback_rate_progress_is_not_mistaken_for_a_seek() {
+        let mut rpc = DiscordRpc::new("client");
+        let mut fast = np(PlaybackStatus::Playing, 10_000);
+        fast.playback_rate = 2.0;
+        rpc.last_pub = Some((
+            10_000,
+            std::time::Instant::now() - std::time::Duration::from_millis(1_000),
+        ));
+        fast.position_ms = 12_000;
+        assert!(!rpc.position_jumped(&fast));
+
+        fast.position_ms = 7_000;
+        assert!(rpc.position_jumped(&fast));
     }
 }
