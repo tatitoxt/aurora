@@ -726,9 +726,28 @@ struct SessionState {
     shuffle: bool,
 }
 
+#[derive(PartialEq)]
+struct SessionFileFingerprint {
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+}
+
+fn session_file_fingerprint(path: &Path) -> Option<SessionFileFingerprint> {
+    let metadata = std::fs::metadata(path).ok()?;
+    metadata.is_file().then(|| SessionFileFingerprint {
+        len: metadata.len(),
+        modified: metadata.modified().ok(),
+    })
+}
+
+struct WrittenSession {
+    session: SessionState,
+    fingerprint: Option<SessionFileFingerprint>,
+}
+
 enum SessionWriteCache {
     Empty,
-    Written(SessionState),
+    Written(WrittenSession),
 }
 
 #[derive(Default)]
@@ -764,10 +783,13 @@ impl SessionWriter {
                 }
             }
             Some(session) => {
-                if matches!(self.reflected, Some(SessionWriteCache::Written(ref s)) if *s == session)
-                    && path.is_file()
-                {
-                    return SessionWriteOutcome::Unchanged;
+                if let Some(SessionWriteCache::Written(written)) = self.reflected.as_ref() {
+                    if written.session == session
+                        && written.fingerprint.is_some()
+                        && written.fingerprint == session_file_fingerprint(path)
+                    {
+                        return SessionWriteOutcome::Unchanged;
+                    }
                 }
                 let Ok(json) = serde_json::to_string(&session) else {
                     return SessionWriteOutcome::Failed;
@@ -775,7 +797,10 @@ impl SessionWriter {
                 if atomic_write_text(path, &json).is_err() {
                     return SessionWriteOutcome::Failed;
                 }
-                self.reflected = Some(SessionWriteCache::Written(session));
+                self.reflected = Some(SessionWriteCache::Written(WrittenSession {
+                    session,
+                    fingerprint: session_file_fingerprint(path),
+                }));
                 SessionWriteOutcome::Written
             }
         }
@@ -3653,12 +3678,21 @@ mod tests {
     }
 
     #[test]
-    fn session_writer_skips_unchanged_snapshots_and_recreates_missing_files() {
+    fn session_writer_skips_unchanged_snapshots_and_recreates_replaced_files() {
         let dir = session_test_dir("unchanged");
         let path = dir.join("session.json");
         let mut writer = SessionWriter::default();
         let session = sample_session(42_000);
 
+        assert_eq!(
+            writer.write(&path, Some(session.clone())),
+            SessionWriteOutcome::Written
+        );
+        assert_eq!(
+            writer.write(&path, Some(session.clone())),
+            SessionWriteOutcome::Unchanged
+        );
+        std::fs::write(&path, "external replacement").unwrap();
         assert_eq!(
             writer.write(&path, Some(session.clone())),
             SessionWriteOutcome::Written
