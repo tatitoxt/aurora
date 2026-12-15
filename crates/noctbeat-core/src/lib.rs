@@ -13,6 +13,7 @@ pub mod licensing;
 pub mod listen;
 pub mod lyrics;
 pub mod media;
+mod net;
 pub mod palette;
 pub mod player;
 pub mod playlists;

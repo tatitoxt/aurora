@@ -10,11 +10,13 @@
 //! Queued commands are only handed to the active tab's response.
 
 use std::collections::HashMap;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+use crate::net::{find, read_chunk, ConnectionGuard};
 
 use super::{
     now_ms, sanitize_playback_rate, Control, MediaError, NowPlaying, NowPlayingSource,
@@ -40,14 +42,6 @@ const MAX_CONNECTIONS: usize = 32;
 /// total header/body time so every accepted connection has a finite lifetime.
 const HEADER_TIMEOUT: Duration = Duration::from_secs(2);
 const BODY_TIMEOUT: Duration = Duration::from_secs(3);
-
-struct ConnectionGuard(Arc<AtomicUsize>);
-
-impl Drop for ConnectionGuard {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::Relaxed);
-    }
-}
 
 struct TabState {
     np: NowPlaying,
@@ -428,32 +422,6 @@ fn bridge_request_authorized(head: &str) -> bool {
     header_value(head, "x-noctbeat-bridge") == Some("1") || extension_origin
 }
 
-fn read_chunk(
-    stream: &mut std::net::TcpStream,
-    chunk: &mut [u8],
-    deadline: Instant,
-) -> Option<usize> {
-    loop {
-        let now = Instant::now();
-        if now >= deadline {
-            return None;
-        }
-        let _ = stream.set_read_timeout(Some(deadline.saturating_duration_since(now)));
-        match stream.read(chunk) {
-            Ok(0) => return None,
-            Ok(n) => return Some(n),
-            // A read timeout can fire marginally before `Instant` observes the
-            // deadline; loop once more so the absolute deadline is authoritative.
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                ) => {}
-            Err(_) => return None,
-        }
-    }
-}
-
 fn handle(mut stream: std::net::TcpStream, shared: &Arc<Mutex<Shared>>) {
     let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
     let mut buf = Vec::with_capacity(4096);
@@ -558,10 +526,6 @@ fn take_play(s: &mut Shared, source: &str) -> Option<String> {
     s.play.take().map(|(_, q, _)| q)
 }
 
-fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
-    hay.windows(needle.len()).position(|w| w == needle)
-}
-
 fn write_response(stream: &mut std::net::TcpStream, code: u16, body: &str) {
     let reason = match code {
         200 => "OK",
@@ -583,6 +547,7 @@ fn write_response(stream: &mut std::net::TcpStream, code: u16, body: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Read;
 
     #[test]
     fn header_values_are_case_insensitive_and_trimmed() {
