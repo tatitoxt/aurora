@@ -40,6 +40,7 @@ import {
   ArrowsOut,
   Command,
   CornersIn,
+  EyeSlash,
   Export,
   GearSix,
   LockSimple,
@@ -912,6 +913,16 @@ export default function Stage() {
         >
           <TextT size={15} />
         </button>
+        {settings.privateSession && (
+          <button
+            className="fs__icon fs__icon--on"
+            aria-label={t("set.privateSessionActive")}
+            title={t("set.privateSessionActive")}
+            onClick={() => void bridge.patchSettings({ privateSession: false })}
+          >
+            <EyeSlash size={15} weight="fill" />
+          </button>
+        )}
         <button
           className="fs__icon"
           aria-label={t("nav.settings")}

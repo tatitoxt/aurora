@@ -40,6 +40,7 @@ const fr: Record<keyof typeof en, string> = {
   "set.notifyTrack": "Notifier au changement de titre",
   "set.privateSession": "Session privée",
   "set.privateSessionHint": "La lecture n'est pas enregistrée dans l'historique, Stats ou Wrapped, ni partagée sur Discord",
+  "set.privateSessionActive": "La session privée est active — la lecture n’est pas enregistrée. Cliquez pour la désactiver",
   "set.liveTrayIcon": "Icône animée dans la barre",
   "set.floatingHud": "HUD flottant",
   "set.desktopLyrics": "Paroles sur le bureau",

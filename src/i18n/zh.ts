@@ -40,6 +40,7 @@ const zh: Record<keyof typeof en, string> = {
   "set.notifyTrack": "\u5207\u66f2\u65f6\u901a\u77e5",
   "set.privateSession": "\u79c1\u5bc6\u4f1a\u8bdd",
   "set.privateSessionHint": "\u64ad\u653e\u4e0d\u4f1a\u4fdd\u5b58\u5230\u6536\u542c\u8bb0\u5f55\u3001Stats \u6216 Wrapped\uff0c\u4e5f\u4e0d\u4f1a\u5206\u4eab\u5230 Discord",
+  "set.privateSessionActive": "私密会话已开启 — 播放不会被保存。点击关闭",
   "set.liveTrayIcon": "\u52a8\u6001\u6258\u76d8\u56fe\u6807",
   "set.floatingHud": "\u60ac\u6d6eHUD",
   "set.desktopLyrics": "\u684c\u9762\u6b4c\u8bcd\u60ac\u6d6e\u7a97",

@@ -287,6 +287,24 @@ test.describe("Noctbeat stage", () => {
   });
 });
 
+test("compact playbar keeps the private indicator inside its fixed height", async ({ page }) => {
+  await page.setViewportSize({ width: 600, height: 560 });
+  await page.goto(`${APP}/#/settings`);
+  await page.getByRole("button", { name: "Private session" }).click();
+  await page.evaluate(() => {
+    window.location.hash = "/browse";
+  });
+
+  await expect(page.getByRole("button", { name: /Private session is on/ })).toBeVisible();
+  await page.getByRole("button", { name: "Lyrics", exact: true }).click();
+  await expect(page.locator(".brw__lyrics")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Like", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Autoplay" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Live view" })).toBeVisible();
+  const height = await page.locator(".brw__bar").evaluate((el) => el.getBoundingClientRect().height);
+  expect(height).toBeLessThanOrEqual(94);
+});
+
 test.describe("Free and premium tier boundaries", () => {
   test("free users keep Browse and are locked out of Stage, HUD and desktop lyrics", async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("noctbeat.tierPreview", "free"));

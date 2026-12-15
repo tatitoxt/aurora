@@ -13,6 +13,7 @@ import {
   Repeat,
   RepeatOnce,
   Shuffle,
+  EyeSlash,
   SkipBack,
   SkipForward,
   SpeakerHigh,
@@ -47,6 +48,8 @@ export default function Playbar({
   toggleLyrics,
   autoplay,
   toggleAutoplay,
+  privateSession,
+  disablePrivateSession,
 }: {
   track: NowPlaying["track"] | null;
   np: NowPlaying | null;
@@ -67,11 +70,13 @@ export default function Playbar({
   toggleLyrics: () => void;
   autoplay: boolean;
   toggleAutoplay: () => void;
+  privateSession: boolean;
+  disablePrivateSession: () => void;
 }) {
   const t = useT();
   const nav = useNavigate();
   return (
-    <footer className="brw__bar">
+    <footer className={`brw__bar ${privateSession ? "brw__bar--private" : ""}`}>
   {track ? (
     <>
       <Art url={track.artworkUrl} />
@@ -185,6 +190,16 @@ export default function Playbar({
   >
     <InfinityIcon size={15} />
   </button>
+  {privateSession && (
+    <button
+      className="brw__icon brw__barextra brw__barextra--primary brw__barextra--private on"
+      onClick={disablePrivateSession}
+      aria-label={t("set.privateSessionActive")}
+      title={t("set.privateSessionActive")}
+    >
+      <EyeSlash size={15} weight="fill" />
+    </button>
+  )}
   <button
     className={`brw__icon brw__barextra ${view === "queue" ? "on" : ""}`}
     aria-label={t("lib.queue")}

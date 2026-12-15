@@ -40,6 +40,7 @@ const pt: Record<keyof typeof en, string> = {
   "set.notifyTrack": "Avisar quando a faixa muda",
   "set.privateSession": "Sessão privada",
   "set.privateSessionHint": "A reprodução não é salva no histórico, Stats ou Wrapped, nem compartilhada no Discord",
+  "set.privateSessionActive": "A sessão privada está ativa — a reprodução não está sendo salva. Clique para desativar",
   "set.liveTrayIcon": "Ícone animado na bandeja",
   "set.floatingHud": "HUD flutuante",
   "set.desktopLyrics": "Letras na área de trabalho",
