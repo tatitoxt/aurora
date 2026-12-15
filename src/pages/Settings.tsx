@@ -24,11 +24,24 @@ import {
   type ListenStatus,
   type Settings,
   type SettingsPatch,
+  type StorageEntry,
 } from "../bridge";
 import { useNowPlayingMeta } from "../useNowPlayingMeta";
 import BrowserSources from "../BrowserSources";
 import { setLicenseState, usePremiumStatus } from "../premium";
 import { premiumCheckoutUrl } from "../PremiumLock";
+
+function fmtBytes(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ["KB", "MB", "GB"];
+  let v = bytes / 1024;
+  let u = 0;
+  while (v >= 1024 && u < units.length - 1) {
+    v /= 1024;
+    u++;
+  }
+  return `${v >= 100 ? Math.round(v) : v.toFixed(1)} ${units[u]}`;
+}
 
 function formatListenCode(code: string) {
   return code.length > 4 ? `${code.slice(0, 4)}-${code.slice(4)}` : code;
@@ -173,6 +186,30 @@ export default function Settings() {
 
   const [diagNote, setDiagNote] = useState("");
   const [diagJson, setDiagJson] = useState<string | null>(null);
+  const [storage, setStorage] = useState<StorageEntry[]>([]);
+  const [storageNote, setStorageNote] = useState("");
+  useEffect(() => {
+    let live = true;
+    void bridge
+      .storageInfo()
+      .then((rows) => {
+        if (live) setStorage(rows);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
+  const clearStorageRow = (key: string) => {
+    void bridge
+      .clearStorage(key)
+      .then(() => bridge.storageInfo())
+      .then((rows) => {
+        setStorage(rows);
+        setStorageNote(t("set.stoCleared"));
+      })
+      .catch(() => setStorageNote(t("set.backupFailed")));
+  };
   const copyDiagnostics = () => {
     setDiagNote("");
     if (diagJson) {
@@ -783,6 +820,28 @@ export default function Settings() {
             <button onClick={copyDiagnostics}>{t("set.copyDiagnostics")}</button>
           </div>
           {diagNote && <span className="share__note" role="status">{diagNote}</span>}
+        </div>
+        <div className="field">
+          <span>{t("set.storage")}</span>
+          <span className="license-note">{t("set.storageNote")}</span>
+          {storage.map((row) => (
+            <div className="row" key={row.key}>
+              <span>
+                {t(`set.sto.${row.key}` as MsgKey)}
+                <span className="license-note">
+                  {" "}
+                  · {fmtBytes(row.bytes)}
+                  {row.files > 1 ? ` · ${t("set.stoFiles", { n: row.files })}` : ""}
+                </span>
+              </span>
+              {row.clearable && (
+                <button onClick={() => clearStorageRow(row.key)}>
+                  {t("set.stoClear")}
+                </button>
+              )}
+            </div>
+          ))}
+          {storageNote && <span className="share__note" role="status">{storageNote}</span>}
         </div>
 
         </div>

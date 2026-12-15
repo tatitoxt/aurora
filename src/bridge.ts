@@ -206,6 +206,13 @@ export interface TzOffsetChange {
   offsetMinutes: number;
 }
 
+export interface StorageEntry {
+  key: string;
+  bytes: number;
+  files: number;
+  clearable: boolean;
+}
+
 export interface Stats {
   totalMs: number;
   plays: number;
@@ -1277,6 +1284,17 @@ export const bridge = {
   },
   clearHistory: () =>
     isTauri() ? invokeCmd<null>("clear_history") : Promise.resolve(null),
+  storageInfo: (): Promise<StorageEntry[]> =>
+    isTauri()
+      ? invokeCmd<StorageEntry[]>("storage_info")
+      : Promise.resolve([
+          { key: "history", bytes: 80_000, files: 1, clearable: true },
+          { key: "lyrics", bytes: 12_400, files: 3, clearable: true },
+          { key: "artwork", bytes: 240_000, files: 2, clearable: true },
+          { key: "settings", bytes: 1_000, files: 1, clearable: false },
+        ]),
+  clearStorage: (key: string): Promise<null> =>
+    isTauri() ? invokeCmd<null>("clear_storage", { key }) : Promise.resolve(null),
   /** Newest-first unique plays (trackId is the file path for locals). */
   recentPlays: (limit = 12): Promise<PlayRecord[]> =>
     isTauri()

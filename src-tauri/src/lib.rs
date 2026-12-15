@@ -836,7 +836,126 @@ fn get_wrapped(state: State<AppState>, tz_offsets: Vec<TzOffsetChange>) -> Resul
 fn clear_history(state: State<AppState>) -> Result<(), String> {
     let mut h = state.history.lock().map_err(|e| e.to_string())?;
     h.records.clear();
-    h.save(&state.history_path).map_err(|e| e.to_string())
+    let saved = h.save(&state.history_path);
+    drop(h);
+    // The in-flight listen predates the wipe: re-flushing it at track end
+    // would resurrect history the user just asked to delete. Accounting
+    // restarts cleanly at the next observed playback state.
+    if let Ok(mut l) = state.listen.lock() {
+        l.clear_listen();
+    }
+    saved.map_err(|e| e.to_string())
+}
+
+#[derive(Serialize, Clone)]
+struct StorageEntry {
+    key: String,
+    bytes: u64,
+    files: u64,
+    clearable: bool,
+}
+
+/// Recursive best-effort size of a file or directory, in bytes and files.
+fn storage_size(path: &std::path::Path) -> (u64, u64) {
+    let mut bytes = 0u64;
+    let mut files = 0u64;
+    let mut stack = vec![path.to_path_buf()];
+    while let Some(p) = stack.pop() {
+        let Ok(meta) = std::fs::metadata(&p) else {
+            continue;
+        };
+        if meta.is_dir() {
+            if let Ok(rd) = std::fs::read_dir(&p) {
+                for e in rd.flatten() {
+                    stack.push(e.path());
+                }
+            }
+        } else {
+            bytes += meta.len();
+            files += 1;
+        }
+    }
+    (bytes, files)
+}
+
+fn storage_entry(key: &str, path: std::path::PathBuf, clearable: bool) -> StorageEntry {
+    let (bytes, files) = storage_size(&path);
+    StorageEntry {
+        key: key.to_string(),
+        bytes,
+        files,
+        clearable,
+    }
+}
+
+/// What the app stores on this device, for the settings storage section.
+/// Everything lives under the config dir; nothing leaves the machine.
+#[tauri::command]
+fn storage_info() -> Vec<StorageEntry> {
+    let dir = config_dir();
+    vec![
+        storage_entry("history", dir.join("history.json"), true),
+        storage_entry("lyrics", dir.join("lyrics"), true),
+        storage_entry("artwork", dir.join("art"), true),
+        storage_entry("settings", dir.join("settings.json"), false),
+    ]
+}
+
+/// Delete one regenerable storage category. Lyrics and artwork are pure
+/// caches — they rebuild on the next fetch/scan, so clearing them is
+/// always safe; history is the user's listening record and is only
+/// cleared on explicit request.
+#[tauri::command]
+fn clear_storage(app: tauri::AppHandle, state: State<AppState>, key: String) -> Result<(), String> {
+    let dir = config_dir();
+    match key.as_str() {
+        "history" => {
+            let mut h = state.history.lock().map_err(|e| e.to_string())?;
+            h.records.clear();
+            let saved = h.save(&state.history_path);
+            drop(h);
+            if let Ok(mut l) = state.listen.lock() {
+                l.clear_listen();
+            }
+            saved.map_err(|e| e.to_string())
+        }
+        "lyrics" | "artwork" => {
+            let sub = if key == "lyrics" { "lyrics" } else { "art" };
+            let target = dir.join(sub);
+            if target.exists() {
+                std::fs::remove_dir_all(&target).map_err(|e| e.to_string())?;
+            }
+            if key == "artwork" {
+                // Regenerate covers only for the queued tracks: artwork file
+                // names are content-derived, so re-tagging rewrites the exact
+                // paths the queue already references. The rest of the cache
+                // stays deleted — freeing that space is the point of clearing
+                // it — and rebuilds lazily on future scans. (The tag cache
+                // treats missing artwork files as poisoned, which is what
+                // forces re-extraction.)
+                std::thread::spawn(move || {
+                    let st = app.state::<AppState>();
+                    let paths: Vec<std::path::PathBuf> = st
+                        .player
+                        .lock()
+                        .map(|p| {
+                            p.queue()
+                                .iter()
+                                .map(|it| it.path.clone())
+                                .filter(|path| !path.contains("://"))
+                                .map(std::path::PathBuf::from)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    for path in paths {
+                        let _ = tag_track_cached(&st, &path);
+                    }
+                });
+            }
+            Ok(())
+        }
+        _ => Err(format!("storage key {key} is not clearable")),
+    }
 }
 
 /// Newest-first unique plays (deduped by track) for "recently played".
@@ -4192,6 +4311,8 @@ pub fn run() {
             get_artist_stats,
             get_wrapped,
             clear_history,
+            storage_info,
+            clear_storage,
             listen_status,
             listen_host_start,
             listen_host_stop,
