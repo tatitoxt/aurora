@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { bridge, type NowPlaying } from "../bridge";
 import {
   nowPlayingMetaSignature,
+  subscribeNowPlaying,
   useNowPlayingLive,
   useNowPlayingMeta,
 } from "../useNowPlayingMeta";
@@ -56,6 +57,22 @@ describe("useNowPlayingMeta", () => {
 
     await waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
     unmount();
+  });
+
+  it("marks the shared snapshot as initial and stream updates as live", async () => {
+    vi.spyOn(bridge, "getNowPlaying").mockResolvedValue({
+      ...base,
+      status: "paused",
+      updatedAtMs: 50,
+    });
+    const seen: boolean[] = [];
+    const off = subscribeNowPlaying((_n, initial) => {
+      seen.push(initial);
+    });
+
+    await waitFor(() => expect(seen).toContain(true));
+    await waitFor(() => expect(seen).toContain(false), { timeout: 1_000 });
+    off();
   });
 
   it("ignores an initial snapshot delivered after a newer event", async () => {

@@ -29,6 +29,7 @@ import { useT } from "../i18n";
 import BrowserSources from "../BrowserSources";
 import { playlistCover, renamePlaylistCover, setPlaylistCover } from "./browse/covers";
 import { onAutoplayStarted, useAutoplay } from "../autoplay";
+import { subscribeNowPlaying } from "../useNowPlayingMeta";
 import {
   ArrowsOut,
   Broadcast,
@@ -286,11 +287,12 @@ export default function Browse() {
         if (refreshToo) refresh();
       }
     };
-    // Event emission is change-based now; paused snapshots must be
-    // explicitly loaded when a window opens instead of relying on a
-    // perpetual duplicate stream.
-    void bridge.getNowPlaying().then((n) => applyNowPlaying(n, false)).catch(() => {});
-    const offNp = subscribe<NowPlaying>("now-playing", (n) => applyNowPlaying(n));
+    // Event emission is change-based now; the shared store supplies the
+    // current snapshot once, without treating it as a playback change that
+    // needs another refresh.
+    const offNp = subscribeNowPlaying((n, initial) =>
+      applyNowPlaying(n, !initial),
+    );
     const offFavs = subscribeFavs(() => setFavs(loadFavs()));
     void bridge.getShuffle().then(setShuffle).catch(() => {});
     void bridge.getRepeat().then(setRepeat).catch(() => {});

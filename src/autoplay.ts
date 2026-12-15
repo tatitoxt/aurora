@@ -1,12 +1,11 @@
 import { useEffect, useState } from "react";
 import {
   bridge,
-  subscribe,
-  type NowPlaying,
   type PlayRecord,
   type QueueItem,
   type Track,
 } from "./bridge";
+import { subscribeNowPlaying } from "./useNowPlayingMeta";
 
 /** Shared autoplay/radio setting. Playback must outlive Browse, so the
  * listener is app-level while the playbar only edits this small store. */
@@ -96,8 +95,10 @@ export function useRadioAutoplay(active = true) {
   const [on] = useAutoplay();
   useEffect(() => {
     if (!on || !active) return;
-    return subscribe<NowPlaying>("now-playing", (n) => {
-      if (n.status !== "stopped" || starting) return;
+    return subscribeNowPlaying((n, initial) => {
+      // Autoplay reacts to a queue running out after this listener is active;
+      // a stopped end-of-queue snapshot that already existed must not start it.
+      if (initial || n.status !== "stopped" || starting) return;
       const ended = n.track;
       if (!ended) return;
       /* MPRIS Stop also reports `stopped`, but rewinds to zero. Radio is

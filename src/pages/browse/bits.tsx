@@ -3,7 +3,8 @@
     the usePosMs hook they share. Extracted from Browse.tsx so the
     page file only carries view logic. */
 import { useEffect, useState } from "react";
-import { artSrc, bridge, subscribe, type NowPlaying } from "../../bridge";
+import { artSrc, bridge } from "../../bridge";
+import { useNowPlayingLive } from "../../useNowPlayingMeta";
 import { formatTime } from "../../lib";
 import { useT } from "../../i18n";
 import { MusicNote } from "@phosphor-icons/react";
@@ -62,17 +63,7 @@ export function GenCover({ name }: { name: string }) {
    the two components that display it — otherwise the whole Browse tree
    would re-render on every playback tick. */
 export function usePosMs() {
-  const [pos, setPos] = useState(0);
-  useEffect(() => {
-    void bridge
-      .getNowPlaying()
-      .then((n) => setPos(n.positionMs ?? 0))
-      .catch(() => {});
-    return subscribe<NowPlaying>("now-playing", (n) =>
-      setPos(n.positionMs ?? 0),
-    );
-  }, []);
-  return pos;
+  return useNowPlayingLive()?.positionMs ?? 0;
 }
 
 export function SeekCluster({

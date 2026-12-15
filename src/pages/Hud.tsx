@@ -5,7 +5,6 @@ import {
   bridge,
   subscribe,
   DEFAULT_SETTINGS,
-  type NowPlaying,
   type Settings,
   type QueueState,
 } from "../bridge";
@@ -26,6 +25,7 @@ import { LineLyrics } from "../Lyrics";
 import PremiumLock from "../PremiumLock";
 import { usePremiumStatus } from "../premium";
 import { useTrackLyrics } from "../useTrackLyrics";
+import { useNowPlayingLive } from "../useNowPlayingMeta";
 import { activeLyricIndex } from "../lib";
 import { lyricOffsetFor, subscribeLyroff } from "../lyroff";
 import {
@@ -74,7 +74,7 @@ export default function Hud() {
 
 function HudSurface() {
   const t = useT();
-  const [np, setNp] = useState<NowPlaying | null>(null);
+  const np = useNowPlayingLive();
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [queue, setQueue] = useState<QueueState>({ items: [], currentIndex: null });
   const [art, setArt] = useState("");
@@ -98,15 +98,12 @@ function HudSurface() {
   }, []);
 
   useEffect(() => {
-    bridge.getNowPlaying().then(setNp);
     bridge.getSettings().then(setSettings);
     bridge.getQueue().then(setQueue);
-    const offNp = subscribe<NowPlaying>("now-playing", setNp);
     const offS = subscribe<Settings>("settings", setSettings);
     const offQ = subscribe<QueueState>("queue", setQueue);
     const offFavs = subscribeFavs(() => setFavs(loadFavs()));
     return () => {
-      offNp();
       offS();
       offQ();
       offFavs();

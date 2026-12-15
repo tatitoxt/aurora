@@ -5,7 +5,6 @@ import {
   bridge,
   onFileDrop,
   subscribe,
-  type NowPlaying,
   type Settings as AppSettings,
 } from "./bridge";
 import { favEntryFor, loadFavs, toggleFav } from "./favs";
@@ -13,6 +12,7 @@ import { useT } from "./i18n";
 import type { Update } from "@tauri-apps/plugin-updater";
 import { applyDynAccent, applyGlassOpacity, applyTheme } from "./themes";
 import { useRadioAutoplay } from "./autoplay";
+import { subscribeNowPlaying } from "./useNowPlayingMeta";
 import OnboardingGate from "./OnboardingGate";
 import ShortcutsHelpGate from "./ShortcutsHelp";
 
@@ -116,11 +116,7 @@ export default function App() {
       onTheme(s.theme);
       applyGlassOpacity(s.glassOpacity);
     });
-    void bridge.getNowPlaying().then((np) => {
-      art = np?.track?.artworkUrl;
-      dyn();
-    });
-    const offN = subscribe<NowPlaying>("now-playing", (np) => {
+    const offN = subscribeNowPlaying((np) => {
       const next = np?.track?.artworkUrl ?? undefined;
       if (next === art) return;
       art = next;
