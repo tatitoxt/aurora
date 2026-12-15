@@ -97,6 +97,7 @@ impl NowPlayingSource for DemoSource {
                 track: Some(self.track()),
                 status: self.status,
                 position_ms: position,
+                source_position_ms: None,
                 source: "demo".into(),
                 updated_at_ms: super::now_ms(),
             });
@@ -105,6 +106,7 @@ impl NowPlayingSource for DemoSource {
             track: Some(track),
             status: self.status,
             position_ms: position,
+            source_position_ms: None,
             source: "demo".into(),
             updated_at_ms: super::now_ms(),
         })

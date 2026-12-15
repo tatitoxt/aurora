@@ -25,6 +25,7 @@ const MAX_BODY: usize = 64 * 1024;
 struct TabState {
     np: NowPlaying,
     received_at: Instant,
+    playback_rate: f32,
     /// YouTube video id when the tab is a watch page (official embed backdrop).
     video_id: Option<String>,
 }
@@ -32,8 +33,6 @@ struct TabState {
 #[derive(Default)]
 struct Shared {
     tabs: HashMap<String, TabState>,
-    /// When poll() last ran; drives position extrapolation between reports.
-    last_poll: Option<Instant>,
     commands: Vec<Control>,
     /// Pending "search and play" for a provider's tab: (provider, query, queued at).
     play: Option<(String, String, Instant)>,
@@ -60,6 +59,17 @@ pub fn provider_id(host: &str) -> &'static str {
     } else {
         "browser"
     }
+}
+
+fn extrapolated_tab_np(t: &TabState, now: Instant) -> NowPlaying {
+    let mut np = t.np.clone();
+    np.source_position_ms = Some(t.np.position_ms);
+    if np.status == PlaybackStatus::Playing {
+        let elapsed_ms = now.saturating_duration_since(t.received_at).as_millis() as f32;
+        let advance_ms = (elapsed_ms * t.playback_rate).round() as u64;
+        np.position_ms += advance_ms;
+    }
+    np
 }
 
 impl Shared {
@@ -105,23 +115,19 @@ impl NowPlayingSource for BrowserSource {
         if !self.fresh() {
             return self.fallback.poll();
         }
-        let mut s = self.shared.lock().unwrap();
-        let mut np = s.active().map(|(_, t)| t.np.clone()).unwrap_or(NowPlaying {
-            track: None,
-            status: PlaybackStatus::Stopped,
-            position_ms: 0,
-            source: "browser".into(),
-            updated_at_ms: 0,
-        });
-        // Extrapolate position between extension reports using the time
-        // since the last poll — tab timestamps stay untouched so snapshots
-        // still expire when a tab goes quiet.
-        if np.status == PlaybackStatus::Playing {
-            if let Some(t) = s.last_poll {
-                np.position_ms += t.elapsed().as_millis() as u64;
-            }
-        }
-        s.last_poll = Some(Instant::now());
+        let s = self.shared.lock().unwrap();
+        let now = Instant::now();
+        let mut np = s
+            .active()
+            .map(|(_, t)| extrapolated_tab_np(t, now))
+            .unwrap_or(NowPlaying {
+                track: None,
+                status: PlaybackStatus::Stopped,
+                position_ms: 0,
+                source_position_ms: None,
+                source: "browser".into(),
+                updated_at_ms: 0,
+            });
         if let Some(tr) = &np.track {
             if tr.duration_ms > 0 {
                 np.position_ms = np.position_ms.min(tr.duration_ms);
@@ -204,6 +210,7 @@ struct Update {
     artwork_url: Option<String>,
     duration_ms: Option<u64>,
     position_ms: Option<u64>,
+    playback_rate: Option<f32>,
     playing: Option<bool>,
     url: Option<String>,
 }
@@ -243,6 +250,11 @@ fn youtube_video_id(url: &str) -> Option<String> {
 fn apply_update(s: &mut Shared, u: Update) {
     let key = tab_key(&u);
     let video_id = u.url.as_deref().and_then(youtube_video_id);
+    let playback_rate = u
+        .playback_rate
+        .filter(|r| r.is_finite() && *r > 0.0)
+        .unwrap_or(1.0)
+        .clamp(0.0625, 16.0);
     let provider = u.provider.clone().unwrap_or_else(|| "browser".into());
     let title = u.title.clone().unwrap_or_default();
     let artist = u.artist.clone().unwrap_or_default();
@@ -268,6 +280,7 @@ fn apply_update(s: &mut Shared, u: Update) {
             PlaybackStatus::Paused
         },
         position_ms: u.position_ms.unwrap_or(0),
+        source_position_ms: None,
         source: provider,
         updated_at_ms: now_ms(),
     };
@@ -279,6 +292,7 @@ fn apply_update(s: &mut Shared, u: Update) {
         TabState {
             np,
             received_at: Instant::now(),
+            playback_rate,
             video_id,
         },
     );
@@ -473,6 +487,7 @@ mod tests {
             artwork_url: Some("https://i/art.jpg".into()),
             duration_ms: Some(200_000),
             position_ms: Some(1_000),
+            playback_rate: Some(1.0),
             playing: Some(playing),
             url: None,
         }
@@ -489,6 +504,60 @@ mod tests {
             "open.spotify.com:Artist:Song"
         );
         assert_eq!(t.np.status, PlaybackStatus::Playing);
+    }
+
+    #[test]
+    fn playing_position_extrapolates_from_report_age() {
+        let mut s = empty_shared();
+        apply_update(&mut s, update("open.spotify.com", "Song", true));
+        let (_, t) = s.active().unwrap();
+        let later = t.received_at + Duration::from_millis(1_500);
+        let np = extrapolated_tab_np(t, later);
+        assert_eq!(np.position_ms, 2_500);
+    }
+
+    #[test]
+    fn playback_rate_scales_position_extrapolation() {
+        let mut s = empty_shared();
+        let mut u = update("youtube.com", "Half speed", true);
+        u.playback_rate = Some(0.5);
+        apply_update(&mut s, u);
+        let (_, t) = s.active().unwrap();
+        let later = t.received_at + Duration::from_millis(1_500);
+        let np = extrapolated_tab_np(t, later);
+        assert_eq!(np.position_ms, 1_750);
+    }
+
+    #[test]
+    fn fast_playback_extrapolates_at_media_rate() {
+        let mut s = empty_shared();
+        let mut u = update("youtube.com", "Fast", true);
+        u.playback_rate = Some(2.0);
+        apply_update(&mut s, u);
+        let (_, t) = s.active().unwrap();
+        let later = t.received_at + Duration::from_millis(1_500);
+        let np = extrapolated_tab_np(t, later);
+        assert_eq!(np.position_ms, 4_000);
+    }
+
+    #[test]
+    fn invalid_playback_rate_falls_back_to_normal_speed() {
+        let mut s = empty_shared();
+        let mut u = update("youtube.com", "Bad rate", true);
+        u.playback_rate = Some(f32::NAN);
+        apply_update(&mut s, u);
+        let (_, t) = s.active().unwrap();
+        assert_eq!(t.playback_rate, 1.0);
+    }
+
+    #[test]
+    fn paused_position_does_not_extrapolate() {
+        let mut s = empty_shared();
+        apply_update(&mut s, update("open.spotify.com", "Song", false));
+        let (_, t) = s.active().unwrap();
+        let later = t.received_at + Duration::from_millis(1_500);
+        let np = extrapolated_tab_np(t, later);
+        assert_eq!(np.position_ms, 1_000);
     }
 
     #[test]
