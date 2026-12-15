@@ -1496,6 +1496,15 @@ const COMMAND_OWNED_SETTINGS_KEYS: &[&str] = &[
     "soundFx",
 ];
 
+fn continuous_settings_patch(patch: &serde_json::Value) -> bool {
+    patch.as_object().is_some_and(|obj| {
+        !obj.is_empty()
+            && obj
+                .keys()
+                .all(|key| matches!(key.as_str(), "glassOpacity" | "crossfadeMs"))
+    })
+}
+
 /// Merge a partial webview settings patch into the current object. Unknown,
 /// malformed and command-owned keys are rejected instead of silently becoming
 /// no-ops or rewinding state owned by another command.
@@ -2054,9 +2063,10 @@ fn sync_vibrancy(app: &tauri::AppHandle, transparent: bool) {
 #[cfg(not(target_os = "macos"))]
 fn sync_vibrancy(_app: &tauri::AppHandle, _transparent: bool) {}
 
-fn apply_settings_with<F>(
+fn apply_settings_with_mode<F>(
     app: tauri::AppHandle,
     preserve_command_owned: bool,
+    defer_disk_write: bool,
     build: F,
 ) -> Result<(), String>
 where
@@ -2077,7 +2087,15 @@ where
             preserve_machine_settings(&mut next, &guard);
         }
         bg_changed = guard.transparent_bg != next.transparent_bg;
-        next.save(&state.settings_path).map_err(|e| e.to_string())?;
+        if defer_disk_write {
+            /* Continuous controls (opacity/crossfade sliders) apply in memory
+            immediately but would otherwise rewrite settings.json for every
+            pointer movement. The poller persists them after a 300ms quiet
+            period and the exit handler force-flushes any remainder. */
+            defer_settings_save(&state);
+        } else {
+            next.save(&state.settings_path).map_err(|e| e.to_string())?;
+        }
         *guard = next.clone();
         incoming = next;
     }
@@ -2106,7 +2124,7 @@ fn apply_settings(
     settings: Settings,
     preserve_command_owned: bool,
 ) -> Result<(), String> {
-    apply_settings_with(app, preserve_command_owned, |_| Ok(settings))
+    apply_settings_with_mode(app, preserve_command_owned, false, |_| Ok(settings))
 }
 
 /// Apply only the preference keys a webview intentionally changed. Merging
@@ -2114,7 +2132,13 @@ fn apply_settings(
 /// stale values the way whole-object snapshots can.
 #[tauri::command]
 fn patch_settings(app: tauri::AppHandle, patch: serde_json::Value) -> Result<(), String> {
-    apply_settings_with(app, true, |current| merge_settings_patch(current, &patch))
+    /* Frontend batching can merge a continuous slider movement with a discrete
+    toggle. Only a patch consisting solely of continuous keys may defer:
+    mixed patches keep the discrete caller's synchronous save/error behavior. */
+    let continuous = continuous_settings_patch(&patch);
+    apply_settings_with_mode(app, true, continuous, |current| {
+        merge_settings_patch(current, &patch)
+    })
 }
 
 #[tauri::command]
@@ -4028,6 +4052,24 @@ fn build_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn continuous_settings_patch_excludes_mixed_batches() {
+        assert!(continuous_settings_patch(&serde_json::json!({
+            "glassOpacity": 70
+        })));
+        assert!(continuous_settings_patch(&serde_json::json!({
+            "glassOpacity": 70,
+            "crossfadeMs": 1000
+        })));
+        assert!(!continuous_settings_patch(&serde_json::json!({
+            "glassOpacity": 70,
+            "ambientBg": false
+        })));
+        assert!(!continuous_settings_patch(&serde_json::json!({})));
+        assert!(!continuous_settings_patch(&serde_json::json!(null)));
+    }
+
     #[test]
     fn listen_names_are_trimmed_capped_and_optional() {
         assert_eq!(
