@@ -2785,7 +2785,7 @@ fn update_tray(state: &AppState, np: &NowPlaying, energy: &EnergyUpdate) {
             let url = art_url.clone();
             std::thread::spawn(move || {
                 let art = fetch_artwork(&url).ok().and_then(|bytes| {
-                    let img = image::load_from_memory(bytes.as_slice()).ok()?;
+                    let img = noctbeat_core::palette::decode_artwork(bytes.as_slice()).ok()?;
                     let accent = noctbeat_core::palette::extract_palette_image(&img).dominant;
                     let side = img.width().min(img.height());
                     let cropped = image::imageops::crop_imm(

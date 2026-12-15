@@ -160,9 +160,28 @@ pub fn extract_palette_image(decoded: &image::DynamicImage) -> Palette {
     extract_palette(img.as_raw(), w, h)
 }
 
+/// Artwork is only ever displayed as a small cover/tray icon. 4096px is
+/// generous for legitimate hi-res covers while bounding decompression memory
+/// before pixels reach the decoder output.
+pub const ARTWORK_MAX_DIMENSION: u32 = 4_096;
+pub const ARTWORK_MAX_DECODE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Decode artwork with tight resource limits. `image` otherwise permits up
+/// to 512 MiB of decoder allocations, so one malformed or absurd cover could
+/// create a large RAM spike while changing tracks.
+pub fn decode_artwork(bytes: &[u8]) -> Result<image::DynamicImage, image::ImageError> {
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(ARTWORK_MAX_DIMENSION);
+    limits.max_image_height = Some(ARTWORK_MAX_DIMENSION);
+    limits.max_alloc = Some(ARTWORK_MAX_DECODE_BYTES);
+    reader.limits(limits);
+    reader.decode()
+}
+
 /// Decode image bytes (png/jpeg) and extract a palette.
 pub fn extract_palette_bytes(bytes: &[u8]) -> Result<Palette, image::ImageError> {
-    let decoded = image::load_from_memory(bytes)?;
+    let decoded = decode_artwork(bytes)?;
     Ok(extract_palette_image(&decoded))
 }
 
@@ -310,8 +329,27 @@ mod tests {
         let palette = extract_palette_bytes(encoded.get_ref()).unwrap();
         assert_eq!(palette.dominant, Rgb(180, 20, 90));
 
-        let decoded = image::load_from_memory(encoded.get_ref()).unwrap();
+        let decoded = decode_artwork(encoded.get_ref()).unwrap();
         assert_eq!(extract_palette_image(&decoded), palette);
+    }
+
+    #[test]
+    fn normal_jpeg_artwork_still_decodes_with_limits() {
+        let img = image::RgbImage::from_pixel(17, 13, image::Rgb([180, 20, 90]));
+        let mut encoded = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut encoded, image::ImageFormat::Jpeg)
+            .unwrap();
+        let decoded = decode_artwork(encoded.get_ref()).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (17, 13));
+    }
+
+    #[test]
+    fn oversized_encoded_artwork_is_rejected_before_decoding() {
+        let img = image::RgbImage::from_pixel(ARTWORK_MAX_DIMENSION + 1, 1, image::Rgb([1, 2, 3]));
+        let mut encoded = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut encoded, image::ImageFormat::Png).unwrap();
+        assert!(decode_artwork(encoded.get_ref()).is_err());
+        assert!(extract_palette_bytes(encoded.get_ref()).is_err());
     }
 
     #[test]
