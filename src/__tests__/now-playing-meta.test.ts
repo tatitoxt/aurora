@@ -1,7 +1,11 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { bridge, type NowPlaying } from "../bridge";
-import { nowPlayingMetaSignature, useNowPlayingMeta } from "../useNowPlayingMeta";
+import {
+  nowPlayingMetaSignature,
+  useNowPlayingLive,
+  useNowPlayingMeta,
+} from "../useNowPlayingMeta";
 
 const base: NowPlaying = {
   track: {
@@ -42,6 +46,18 @@ describe("nowPlayingMetaSignature", () => {
 describe("useNowPlayingMeta", () => {
   afterEach(() => vi.restoreAllMocks());
 
+
+  it("shares one backend snapshot across meta and live consumers", async () => {
+    const spy = vi.spyOn(bridge, "getNowPlaying");
+    const { unmount } = renderHook(() => {
+      useNowPlayingMeta();
+      useNowPlayingLive();
+    });
+
+    await waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
+    unmount();
+  });
+
   it("ignores an initial snapshot delivered after a newer event", async () => {
     let resolveInitial!: (np: NowPlaying) => void;
     vi.spyOn(bridge, "getNowPlaying").mockImplementation(
@@ -51,7 +67,7 @@ describe("useNowPlayingMeta", () => {
         }),
     );
 
-    const { result } = renderHook(() => useNowPlayingMeta());
+    const { result, unmount } = renderHook(() => useNowPlayingMeta());
     await waitFor(() => expect(result.current?.status).toBe("playing"));
     const freshStamp = result.current!.updatedAtMs;
 
@@ -60,5 +76,6 @@ describe("useNowPlayingMeta", () => {
     });
 
     expect(result.current?.status).toBe("playing");
+    unmount();
   });
 });
