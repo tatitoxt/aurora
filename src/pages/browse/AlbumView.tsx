@@ -65,17 +65,18 @@ export default function AlbumView({
       {songs.length > 0 && (
         <div className="lib lib--playlist">
           {songs.map((s, i) => (
-            <button
-              className="lib__row"
-              key={`${s.title}-${i}`}
-              title={`${s.title} — ${s.artist}`}
-              onClick={() => playExternal(`${s.title} ${s.artist}`)}
-            >
+            <div className="lib__row" key={`${s.title}-${i}`}>
+              <button
+                type="button"
+                className="lib__rowhit"
+                title={`${s.title} — ${s.artist}`}
+                aria-label={`${s.title} — ${s.artist}`}
+                onClick={() => playExternal(`${s.title} ${s.artist}`)}
+              />
               <span className="lib__idx">
                 {s.previewUrl ? (
-                  <span
-                    role="button"
-                    tabIndex={0}
+                  <button
+                    type="button"
                     className={`brw__prevbtn ${previewing === s.previewUrl ? "on" : ""}`}
                     aria-label={t("brw.preview")}
                     title={t("brw.preview")}
@@ -83,16 +84,9 @@ export default function AlbumView({
                       e.stopPropagation();
                       togglePreview(s.previewUrl!);
                     }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        togglePreview(s.previewUrl!);
-                      }
-                    }}
                   >
                     {previewing === s.previewUrl ? "❚❚" : "▶"}
-                  </span>
+                  </button>
                 ) : (
                   i + 1
                 )}
@@ -100,7 +94,7 @@ export default function AlbumView({
               <span className="lib__title">{s.title}</span>
               <span className="lib__sub">{s.artist}</span>
               <span className="lib__dur">{s.durationMs ? formatTime(s.durationMs) : ""}</span>
-            </button>
+            </div>
           ))}
         </div>
       )}

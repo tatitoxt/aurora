@@ -1,5 +1,6 @@
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
+import AlbumView from "../pages/browse/AlbumView";
 import ArtistView from "../pages/browse/ArtistView";
 import type { CatalogSong } from "../bridge";
 
@@ -26,12 +27,41 @@ describe("ArtistView new features", () => {
     goArtist: () => {},
   };
 
-  it("renders preview button when previewUrl exists", () => {
+  it("keeps catalog row open/preview actions as sibling buttons", () => {
     const songs = [song("Main Artist")];
+    const played: string[] = [];
     render(
-      <ArtistView {...base} arSongs={songs} arGroups={[["", songs]]} />,
+      <ArtistView
+        {...base}
+        playExternal={(q) => played.push(q)}
+        arSongs={songs}
+        arGroups={[["", songs]]}
+      />,
     );
-    expect(screen.getAllByLabelText(/preview/i).length).toBeGreaterThan(0);
+    const open = screen.getByRole("button", { name: "Song" });
+    const preview = screen.getByRole("button", { name: /preview/i });
+    expect(open.contains(preview)).toBe(false);
+    fireEvent.click(open);
+    expect(played).toEqual(["Song Main Artist"]);
+  });
+
+  it("keeps album row open/preview actions as sibling buttons", () => {
+    const played: string[] = [];
+    render(
+      <AlbumView
+        artist="Main Artist"
+        album="Alb"
+        songs={[song("Main Artist")]}
+        loading={false}
+        playExternal={(q) => played.push(q)}
+        goArtist={() => {}}
+      />,
+    );
+    const open = screen.getByRole("button", { name: "Song — Main Artist" });
+    const preview = screen.getByRole("button", { name: /preview/i });
+    expect(open.contains(preview)).toBe(false);
+    fireEvent.click(open);
+    expect(played).toEqual(["Song Main Artist"]);
   });
 
   it("no preview button without previewUrl", () => {

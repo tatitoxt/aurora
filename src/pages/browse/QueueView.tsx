@@ -66,7 +66,7 @@ export default function QueueView({
       const current = queue.currentIndex === i;
       const ci = queue.currentIndex ?? -1;
       return (
-        <Fragment key={item.path}>
+        <Fragment key={`${item.path}-${i}`}>
           {current && (
             <div className="brw__kick brw__qsection">
               {t("fs.nowPlaying")}
