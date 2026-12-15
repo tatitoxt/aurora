@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
-import type { NowPlaying } from "../bridge";
-import { nowPlayingMetaSignature } from "../useNowPlayingMeta";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { bridge, type NowPlaying } from "../bridge";
+import { nowPlayingMetaSignature, useNowPlayingMeta } from "../useNowPlayingMeta";
 
 const base: NowPlaying = {
   track: {
@@ -35,5 +36,29 @@ describe("nowPlayingMetaSignature", () => {
         track: { ...base.track!, artworkUrl: "https://example.com/new.jpg" },
       }),
     ).not.toBe(nowPlayingMetaSignature(base));
+  });
+});
+
+describe("useNowPlayingMeta", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("ignores an initial snapshot delivered after a newer event", async () => {
+    let resolveInitial!: (np: NowPlaying) => void;
+    vi.spyOn(bridge, "getNowPlaying").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveInitial = resolve;
+        }),
+    );
+
+    const { result } = renderHook(() => useNowPlayingMeta());
+    await waitFor(() => expect(result.current?.status).toBe("playing"));
+    const freshStamp = result.current!.updatedAtMs;
+
+    await act(async () => {
+      resolveInitial({ ...base, status: "paused", updatedAtMs: freshStamp - 1 });
+    });
+
+    expect(result.current?.status).toBe("playing");
   });
 });
