@@ -179,7 +179,9 @@ function LyricCenter({
               Math.max(wordSegs.length, 1)),
         );
 
-  if (!lineObj) {
+  // Timestamp-only/instrumental cues have no words to show. Keep the title
+  // fallback rather than mounting an empty keyboard-focusable timing button.
+  if (!lineObj || !lineObj.text) {
     return track ? (
       <div className="fs__lyric fs__lyric--title">{track.title}</div>
     ) : (
