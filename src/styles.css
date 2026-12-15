@@ -1279,6 +1279,10 @@ button.fs__extdl { padding: 0; border: 0; background: none; font: inherit; font-
 }
 .art__back:hover { color: var(--text); }
 .art__heroBody { position: relative; display: flex; flex-direction: column; gap: 2px; }
+/* The action pills are absolutely pinned to the hero's bottom-right, in
+   the same strip the flex-end hero text occupies. Lifting the text block
+   clear of the pills (16px offset + ~28px height) keeps long artist names from sliding under the buttons. */
+.art__hero:has(.art__actions) .art__heroBody { margin-bottom: 48px; }
 .art__kicker {
   font-size: 9px; letter-spacing: .3em; text-transform: uppercase;
   color: rgba(242,242,245,.55);
@@ -1289,8 +1293,11 @@ button.fs__extdl { padding: 0; border: 0; background: none; font: inherit; font-
   text-shadow: 0 2px 18px rgba(0,0,0,.5);
 }
 .art__meta { font-size: 11px; color: rgba(242,242,245,.6); }
-.art__playAll {
+.art__actions {
   position: absolute; right: 16px; bottom: 16px;
+  display: flex; gap: 8px; align-items: center;
+}
+.art__playAll {
   border: none; border-radius: 999px;
   padding: 7px 16px; cursor: pointer;
   background: var(--text); color: #0a0a0d;
@@ -1299,6 +1306,15 @@ button.fs__extdl { padding: 0; border: 0; background: none; font: inherit; font-
   transition: transform .15s ease;
 }
 .art__playAll:hover { transform: scale(1.05); }
+.art__radio {
+  border: 1px solid rgba(242,242,245,.35); border-radius: 999px;
+  padding: 6px 14px; cursor: pointer;
+  background: rgba(12,12,16,.35); color: var(--text);
+  font-size: 12px; font-weight: 600;
+  backdrop-filter: blur(8px);
+  transition: transform .15s ease, border-color .15s ease;
+}
+.art__radio:hover { transform: scale(1.05); border-color: rgba(242,242,245,.7); }
 .art__collage {
   position: absolute; right: 16px; top: 12px;
   display: flex; gap: 0;

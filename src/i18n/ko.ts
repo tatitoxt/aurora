@@ -386,6 +386,8 @@ const ko: Record<keyof typeof en, string> = {
   "pal.sleepOff": "수면 타이머 끄기",
   "pal.sleepEot": "슬립 타이머 곯 종료",
   "mix.madeForYou": "당신을 위한",
+  "art.radio": "라디오",
+  "art.radioHint": "이 아티스트와 비슷한 곡 재생",
   "set.storage": "저장 공간 및 개인정보",
   "set.storageNote": "모든 데이터는 이 기기에만 저장됩니다. 캐시를 지워도 라이브러리는 사라지지 않습니다.",
   "set.sto.history": "재생 기록",

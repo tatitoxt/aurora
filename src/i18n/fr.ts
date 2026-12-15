@@ -386,6 +386,8 @@ const fr: Record<keyof typeof en, string> = {
   "pal.sleepOff": "Désactiver le minuteur",
   "pal.sleepEot": "Minuterie fin du titre",
   "mix.madeForYou": "Fait pour vous",
+  "art.radio": "Radio",
+  "art.radioHint": "Écouter cet artiste et des titres similaires",
   "set.storage": "Stockage et confidentialité",
   "set.storageNote": "Tout reste sur cet appareil ; vider un cache ne perd jamais votre bibliothèque.",
   "set.sto.history": "Historique d'écoute",

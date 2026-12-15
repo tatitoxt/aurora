@@ -386,6 +386,8 @@ const it: Record<keyof typeof en, string> = {
   "pal.sleepOff": "Disattiva timer di spegnimento",
   "pal.sleepEot": "Timer fine del brano",
   "mix.madeForYou": "Creato per te",
+  "art.radio": "Radio",
+  "art.radioHint": "Riproduce questo artista e brani simili",
   "set.storage": "Archiviazione e privacy",
   "set.storageNote": "Tutto resta su questo dispositivo; svuotare una cache non perde mai la tua libreria.",
   "set.sto.history": "Cronologia di ascolto",
