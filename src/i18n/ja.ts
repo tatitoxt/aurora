@@ -30,6 +30,7 @@ const ja: Record<keyof typeof en, string> = {
   "set.sleepTimer": "\u30b9\u30ea\u30fc\u30d7\u30bf\u30a4\u30de\u30fc",
   "set.off": "\u30aa\u30d5",
   "set.armed": "\u30bb\u30c3\u30c8\u6e08\u307f",
+  "set.endOfTrack": "曲の終わり",
   "set.minutes15": "15\u5206",
   "set.minutes30": "30\u5206",
   "set.minutes45": "45\u5206",

@@ -31,6 +31,7 @@ const en = {
   "set.sleepTimer": "Sleep timer",
   "set.off": "Off",
   "set.armed": "Armed",
+  "set.endOfTrack": "End of track",
   "set.minutes15": "15 min",
   "set.minutes30": "30 min",
   "set.minutes45": "45 min",

@@ -175,6 +175,13 @@ pub struct LocalPlayer {
     /// Duration reported by `open` for the playing track (needed to know
     /// when the fade-out window starts).
     current_duration_ms: Option<u64>,
+    /// End-of-track sleep timer: pause instead of advancing when the current
+    /// track finishes naturally. Manual skips leave it armed; the natural end
+    /// consumes it and latches `end_pause_fired` for the app layer.
+    pause_at_end: bool,
+    /// Set once when the end-of-track timer fired, until the app layer
+    /// consumes it to clear the persisted setting.
+    end_pause_fired: bool,
 }
 
 impl LocalPlayer {
@@ -194,6 +201,8 @@ impl LocalPlayer {
             resume_position_ms: 0,
             xfade_ms: 0,
             xfade_armed: None,
+            pause_at_end: false,
+            end_pause_fired: false,
             current_duration_ms: None,
         }
     }
@@ -279,6 +288,17 @@ impl LocalPlayer {
 
     pub fn status(&self) -> PlaybackStatus {
         self.status
+    }
+
+    /// Arm or disarm the end-of-track sleep timer.
+    pub fn set_pause_at_end(&mut self, armed: bool) {
+        self.pause_at_end = armed;
+    }
+
+    /// Consume the one-shot fired latch: the app layer clears the persisted
+    /// setting after observing it, so a re-sync cannot re-arm the timer.
+    pub fn take_end_pause_fired(&mut self) -> bool {
+        std::mem::take(&mut self.end_pause_fired)
     }
 
     pub fn set_queue(&mut self, items: Vec<QueueItem>) {
@@ -518,7 +538,15 @@ impl LocalPlayer {
     pub fn tick(&mut self) -> NowPlaying {
         self.arm_crossfade();
         if self.status == PlaybackStatus::Playing && self.audio.is_finished() {
-            if self.repeat == RepeatMode::One {
+            if self.pause_at_end {
+                // End-of-track sleep timer: pause on the finished track
+                // instead of advancing or repeating. Pausing takes the
+                // player out of this branch, so the latch cannot re-fire.
+                self.pause_at_end = false;
+                self.end_pause_fired = true;
+                self.xfade_armed = None;
+                self.status = PlaybackStatus::Paused;
+            } else if self.repeat == RepeatMode::One {
                 if let Some(i) = self.index {
                     if self.play_index(i).is_err() {
                         self.status = PlaybackStatus::Stopped;
@@ -543,6 +571,7 @@ impl LocalPlayer {
             || !self.loaded
             || self.xfade_armed.is_some()
             || self.repeat == RepeatMode::One
+            || self.pause_at_end
         {
             return;
         }
@@ -1153,5 +1182,87 @@ mod tests {
             .lock()
             .unwrap()
             .contains(&"/music/two.mp3".into()));
+    }
+
+    #[test]
+    fn end_of_track_pauses_instead_of_advancing() {
+        let (mut p, audio) = player();
+        p.set_queue(vec![item("one"), item("two")]);
+        p.play_index(0).unwrap();
+        p.set_pause_at_end(true);
+        audio.finished.store(true, Ordering::SeqCst);
+        let np = p.tick();
+        assert_eq!(np.status, PlaybackStatus::Paused);
+        assert_eq!(np.track.unwrap().title, "one");
+        assert!(p.take_end_pause_fired());
+        assert!(!p.take_end_pause_fired());
+    }
+
+    #[test]
+    fn end_of_track_does_not_refire_while_paused() {
+        let (mut p, audio) = player();
+        p.set_queue(vec![item("one"), item("two")]);
+        p.play_index(0).unwrap();
+        p.set_pause_at_end(true);
+        audio.finished.store(true, Ordering::SeqCst);
+        p.tick();
+        // The finished flag still reads true, but a paused player must not
+        // advance or fire again on the next poll.
+        let np = p.tick();
+        assert_eq!(np.status, PlaybackStatus::Paused);
+        assert_eq!(np.track.unwrap().title, "one");
+    }
+
+    #[test]
+    fn end_of_track_beats_repeat_one() {
+        let (mut p, audio) = player();
+        p.set_queue(vec![item("one")]);
+        p.set_repeat(RepeatMode::One);
+        p.play_index(0).unwrap();
+        p.set_pause_at_end(true);
+        audio.finished.store(true, Ordering::SeqCst);
+        let np = p.tick();
+        assert_eq!(np.status, PlaybackStatus::Paused);
+        assert!(p.take_end_pause_fired());
+    }
+
+    #[test]
+    fn end_of_track_suppresses_crossfade_arm() {
+        let (mut p, audio) = player();
+        p.set_queue(vec![item("one"), item("two")]);
+        p.set_crossfade_ms(5_000);
+        p.play_index(0).unwrap();
+        p.set_pause_at_end(true);
+        audio.pos.store(59_000, Ordering::SeqCst);
+        p.tick();
+        assert!(audio.xfaded.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn end_of_track_survives_manual_skip() {
+        let (mut p, audio) = player();
+        p.set_queue(vec![item("one"), item("two")]);
+        p.play_index(0).unwrap();
+        p.set_pause_at_end(true);
+        p.control(Control::Next).unwrap();
+        audio.finished.store(true, Ordering::SeqCst);
+        let np = p.tick();
+        assert_eq!(np.status, PlaybackStatus::Paused);
+        assert_eq!(np.track.unwrap().title, "two");
+        assert!(p.take_end_pause_fired());
+    }
+
+    #[test]
+    fn play_after_end_of_track_advances_normally() {
+        let (mut p, audio) = player();
+        p.set_queue(vec![item("one"), item("two")]);
+        p.play_index(0).unwrap();
+        p.set_pause_at_end(true);
+        audio.finished.store(true, Ordering::SeqCst);
+        p.tick();
+        p.control(Control::PlayPause).unwrap();
+        let np = p.tick();
+        assert_eq!(np.track.unwrap().title, "two");
+        assert_eq!(np.status, PlaybackStatus::Playing);
     }
 }

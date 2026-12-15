@@ -195,6 +195,7 @@ export default function Settings() {
           hudPosition: _hudPosition,
           deskLyricsPosition: _deskLyricsPosition,
           sleepTimerEndsMs: _sleepTimerEndsMs,
+          sleepEndOfTrack: _sleepEndOfTrack,
           listenName: _listenName,
           musicDir,
           ...portable
@@ -520,20 +521,27 @@ export default function Settings() {
         <div className="field">
           <span>{t("set.sleepTimer")}</span>
           <select
-            value={s.sleepTimerEndsMs === null ? "" : "armed"}
+            value={s.sleepEndOfTrack ? "eot" : s.sleepTimerEndsMs === null ? "" : "armed"}
             onChange={(e) => {
               const v = e.target.value;
               if (v === "armed") return;
-              void bridge.setSleepTimer(v === "" ? null : Number(v));
+              if (v === "eot") {
+                void bridge.setSleepEndOfTrack(true);
+              } else {
+                void bridge.setSleepTimer(v === "" ? null : Number(v));
+              }
             }}
           >
             <option value="">{t("set.off")}</option>
-            {s.sleepTimerEndsMs !== null && <option value="armed">{t("set.armed")}</option>}
+            {s.sleepTimerEndsMs !== null && !s.sleepEndOfTrack && (
+              <option value="armed">{t("set.armed")}</option>
+            )}
             <option value="15">{t("set.minutes15")}</option>
             <option value="30">{t("set.minutes30")}</option>
             <option value="45">{t("set.minutes45")}</option>
             <option value="60">{t("set.minutes60")}</option>
             <option value="90">{t("set.minutes90")}</option>
+            <option value="eot">{t("set.endOfTrack")}</option>
           </select>
           {s.sleepTimerEndsMs !== null && (
             <span className="share__note">

@@ -30,6 +30,7 @@ const ko: Record<keyof typeof en, string> = {
   "set.sleepTimer": "\uc2ac\ub9bd \ud0c0\uc774\uba38",
   "set.off": "\ub04c\uae30",
   "set.armed": "\uc124\uc815\ub428",
+  "set.endOfTrack": "곯 종료",
   "set.minutes15": "15\ubd84",
   "set.minutes30": "30\ubd84",
   "set.minutes45": "45\ubd84",

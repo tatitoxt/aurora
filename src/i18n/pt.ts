@@ -30,6 +30,7 @@ const pt: Record<keyof typeof en, string> = {
   "set.sleepTimer": "Temporizador",
   "set.off": "Desligado",
   "set.armed": "Programado",
+  "set.endOfTrack": "Fim da faixa",
   "set.minutes15": "15 min",
   "set.minutes30": "30 min",
   "set.minutes45": "45 min",
