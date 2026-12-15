@@ -13,12 +13,38 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+/// Last rodio output-time position mapped to a source-time position. Rodio's
+/// output-time clock is continuous across dynamic speed changes; integrating
+/// its deltas by the speed active for each interval keeps source positions
+/// correct when the rate changes mid-track.
+#[derive(Clone, Copy, Default)]
+struct PositionAnchor {
+    source: Duration,
+    player: Duration,
+}
+
+impl PositionAnchor {
+    fn sync(&mut self, player_pos: Duration, speed: f32) -> Duration {
+        let elapsed = player_pos.saturating_sub(self.player);
+        self.source += elapsed.mul_f32(speed.max(0.0));
+        self.player = player_pos;
+        self.source
+    }
+
+    fn reset(&mut self, source: Duration, player: Duration) {
+        self.source = source;
+        self.player = player;
+    }
+}
+
 struct Inner {
     _sink: rodio::MixerDeviceSink,
     mixer: rodio::mixer::Mixer,
     player: rodio::Player,
+    pos: PositionAnchor,
     /// Second channel fading the next track in during a crossfade.
     b_player: Option<rodio::Player>,
+    b_pos: Option<PositionAnchor>,
 }
 
 /// Cancellation token for an in-flight crossfade; the ramp thread
@@ -330,9 +356,6 @@ where
 
 pub struct RodioOut {
     inner: Arc<Mutex<Option<Inner>>>,
-    /// Position to report after `seek` (rodio counts source position, and a
-    /// `try_seek` can fail silently on some codecs — clamp honestly).
-    fallback_pos: Mutex<Option<Duration>>,
     /// Live EQ gains shared with every wrapped source.
     eq: Arc<EqState>,
     /// Shared analysis tap for the beat/spectrum poller.
@@ -399,9 +422,10 @@ impl RodioOut {
                 mixer: sink.mixer().clone(),
                 _sink: sink,
                 player,
+                pos: PositionAnchor::default(),
                 b_player: None,
+                b_pos: None,
             }))),
-            fallback_pos: Mutex::new(None),
             eq: Arc::new(EqState::new()),
             tap: Arc::new(Tap {
                 mono: Mutex::new(Vec::new()),
@@ -430,6 +454,7 @@ impl RodioOut {
         if let Ok(mut g) = self.inner.lock() {
             if let Some(inner) = g.as_mut() {
                 inner.b_player = None;
+                inner.b_pos = None;
                 inner
                     .player
                     .set_volume(f32::from_bits(self.base_volume.load(Ordering::Relaxed)));
@@ -476,7 +501,9 @@ impl RodioOut {
             mixer: sink.mixer().clone(),
             _sink: sink,
             player,
+            pos: PositionAnchor::default(),
             b_player: None,
+            b_pos: None,
         });
         Ok(())
     }
@@ -499,7 +526,7 @@ impl AudioOut for RodioOut {
             EqSource::wrap(FxSource::wrap(decoder, self.fx.clone()), self.eq.clone()),
             self.tap.clone(),
         ));
-        *self.fallback_pos.lock().map_err(|e| e.to_string())? = Some(Duration::ZERO);
+        inner.pos.reset(Duration::ZERO, Duration::ZERO);
         Ok(dur)
     }
     fn play(&self) {
@@ -523,12 +550,9 @@ impl AudioOut for RodioOut {
         }
     }
     fn position_ms(&self) -> u64 {
-        if let Ok(g) = self.inner.lock() {
-            if let Some(i) = g.as_ref() {
-                // rodio reports elapsed play time (speed-adjusted): multiply
-                // back to the source position the UI/lyrics expect.
-                return (i.player.get_pos().as_secs_f64() * i.player.speed() as f64 * 1000.0)
-                    as u64;
+        if let Ok(mut g) = self.inner.lock() {
+            if let Some(i) = g.as_mut() {
+                return i.pos.sync(i.player.get_pos(), i.player.speed()).as_millis() as u64;
             }
         }
         0
@@ -536,15 +560,21 @@ impl AudioOut for RodioOut {
     fn seek(&self, position_ms: u64) -> Result<(), String> {
         // Seeking back kills a pending fade — the track is staying.
         self.disarm();
-        let guard = self.inner.lock().map_err(|e| e.to_string())?;
-        let inner = guard.as_ref().ok_or("no audio device")?;
+        let mut guard = self.inner.lock().map_err(|e| e.to_string())?;
+        let inner = guard.as_mut().ok_or("no audio device")?;
         // rodio's speed filter multiplies the seek target by the factor,
         // so pass source position ÷ speed to land on `position_ms`.
         let speed = inner.player.speed() as f64;
+        let player_pos = Duration::from_secs_f64(position_ms as f64 / 1000.0 / speed);
         inner
             .player
-            .try_seek(Duration::from_secs_f64(position_ms as f64 / 1000.0 / speed))
-            .map_err(|e| e.to_string())
+            .try_seek(player_pos)
+            .map_err(|e| e.to_string())?;
+        inner.pos.reset(
+            Duration::from_secs_f64(position_ms as f64 / 1000.0),
+            player_pos,
+        );
+        Ok(())
     }
     fn set_volume(&self, volume: f32) {
         self.base_volume.store(volume.to_bits(), Ordering::Relaxed);
@@ -556,8 +586,15 @@ impl AudioOut for RodioOut {
     }
     fn set_speed(&self, speed: f32) {
         self.speed.store(speed.to_bits(), Ordering::Relaxed);
-        if let Ok(g) = self.inner.lock() {
-            if let Some(i) = g.as_ref() {
+        if let Ok(mut g) = self.inner.lock() {
+            if let Some(i) = g.as_mut() {
+                let old_speed = i.player.speed();
+                i.pos.sync(i.player.get_pos(), old_speed);
+                if let Some(b_pos) = i.b_pos.as_mut() {
+                    if let Some(b) = i.b_player.as_ref() {
+                        b_pos.sync(b.get_pos(), b.speed());
+                    }
+                }
                 i.player.set_speed(speed);
                 if let Some(b) = i.b_player.as_ref() {
                     b.set_speed(speed);
@@ -597,6 +634,7 @@ impl AudioOut for RodioOut {
             }
         }
         inner.b_player = None;
+        inner.b_pos = None;
         let b = rodio::Player::connect_new(&inner.mixer);
         b.set_speed(f32::from_bits(self.speed.load(Ordering::Relaxed)));
         b.append(TapSource::wrap(
@@ -606,6 +644,7 @@ impl AudioOut for RodioOut {
         b.set_volume(0.0);
         b.play();
         inner.b_player = Some(b);
+        inner.b_pos = Some(PositionAnchor::default());
         let cancel = Arc::new(AtomicBool::new(false));
         *self.fade.lock().map_err(|e| e.to_string())? = Some(Fade {
             cancel: cancel.clone(),
@@ -628,6 +667,7 @@ impl AudioOut for RodioOut {
                         // full volume and the extra channel is dropped.
                         inner.player.set_volume(base);
                         inner.b_player = None;
+                        inner.b_pos = None;
                         return;
                     }
                     if !inner.player.is_paused() {
@@ -680,9 +720,12 @@ impl AudioOut for RodioOut {
                         // under the fade (shorter than the window) — let
                         // the caller open it fresh instead of swapping
                         // in an exhausted channel.
+                        inner.b_pos = None;
                         return None;
                     }
+                    let pos = inner.b_pos.take().unwrap_or_default();
                     let _old = std::mem::replace(&mut inner.player, b);
+                    inner.pos = pos;
                 }
             }
         }
@@ -750,6 +793,35 @@ mod tests {
             rate: std::sync::atomic::AtomicU32::new(0),
             active_sources: AtomicUsize::new(0),
         })
+    }
+
+    #[test]
+    fn position_anchor_integrates_speed_changes_without_jumping() {
+        let mut pos = PositionAnchor::default();
+        assert_eq!(
+            pos.sync(Duration::from_secs(10), 1.0),
+            Duration::from_secs(10)
+        );
+        // The next five output-time seconds happen after switching to 2×:
+        // they consume ten source seconds, not fifteen or thirty.
+        assert_eq!(
+            pos.sync(Duration::from_secs(15), 2.0),
+            Duration::from_secs(20)
+        );
+    }
+
+    #[test]
+    fn position_anchor_seek_rebases_both_timebases() {
+        let mut pos = PositionAnchor::default();
+        pos.reset(Duration::from_secs(60), Duration::from_secs(30));
+        assert_eq!(
+            pos.sync(Duration::from_secs(35), 2.0),
+            Duration::from_secs(70)
+        );
+        assert_eq!(
+            pos.sync(Duration::from_secs(35), 2.0),
+            Duration::from_secs(70)
+        );
     }
 
     #[test]
