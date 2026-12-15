@@ -3629,6 +3629,23 @@ fn discord_rpc_enabled(settings: &Settings) -> bool {
     settings.discord_rpc && !settings.private_session
 }
 
+/// True when a browser/provider snapshot sits inside the preemptive
+/// end-of-track window. Position zero is excluded: a just-started or
+/// positionless track must never trigger the pause.
+fn eot_preempt_due(np: &NowPlaying) -> bool {
+    if np.status != PlaybackStatus::Playing || np.position_ms == 0 {
+        return false;
+    }
+    let dur = np.track.as_ref().map(|t| t.duration_ms).unwrap_or(0);
+    dur > 0 && np.position_ms.saturating_add(EOT_PREEMPT_MS) >= dur
+}
+
+/// How early before a browser track's end the end-of-track timer pauses
+/// preemptively. Large enough that a 200ms active poll always lands inside
+/// the window even with extrapolation jitter; small enough that the paused
+/// track is perceptibly over.
+const EOT_PREEMPT_MS: u64 = 800;
+
 fn spawn_poller(app: &tauri::AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
@@ -3646,9 +3663,6 @@ fn spawn_poller(app: &tauri::AppHandle) {
         let mut last_np_emitted: Option<NowPlayingEmitKey> = None;
         let mut last_ext_emitted: Option<Option<ExtStatus>> = None;
         let mut last_volume_emitted: Option<u32> = None;
-        // Extension 'ended' latch value captured when the end-of-track
-        // timer was armed: only ends newer than this baseline count.
-        let mut eot_end_baseline: Option<u64> = None;
         loop {
             let state = app.state::<AppState>();
             wake_generation = state
@@ -3816,40 +3830,30 @@ fn spawn_poller(app: &tauri::AppHandle) {
                     p.set_pause_at_end(armed);
                 }
                 // Browser/provider playback has no in-player finish path,
-                // but the extension latches 'ended' events — the only
-                // signal that proves a track finished by itself (a manual
-                // skip is indistinguishable from a pause otherwise). Fire
-                // on the first end newer than the arm-time baseline.
-                if armed {
-                    let end_now = state.source.lock().ok().and_then(|s| s.natural_end_at_ms());
-                    let baseline = eot_end_baseline
-                        .get_or_insert(end_now.unwrap_or(0))
-                        .to_owned();
-                    if !np_local && end_now.is_some_and(|end| end > baseline) {
-                        if np.status == PlaybackStatus::Playing {
-                            if let Ok(mut src) = state.source.lock() {
-                                // np is a stale sample: re-poll so a manual
-                                // pause in between isn't toggled back on.
-                                let still_playing = src
-                                    .poll_uncached()
-                                    .map(|fresh| fresh.status)
-                                    .unwrap_or(PlaybackStatus::Stopped);
-                                if still_playing == PlaybackStatus::Playing {
-                                    let _ = src.control(Control::PlayPause);
-                                }
-                            }
+                // so the timer pauses preemptively inside the final seconds
+                // of the track: the provider's media element never reaches
+                // 'ended', which means its in-page autoplay never starts a
+                // successor. (Reacting after the fact would race that
+                // autoplay, and page scripts can forge media events anyway.)
+                if armed && !np_local && eot_preempt_due(&np) {
+                    if let Ok(mut src) = state.source.lock() {
+                        // np is a stale sample: re-poll so a manual
+                        // pause in between isn't toggled back on.
+                        let still_playing = src
+                            .poll_uncached()
+                            .map(|fresh| fresh.status)
+                            .unwrap_or(PlaybackStatus::Stopped);
+                        if still_playing == PlaybackStatus::Playing {
+                            let _ = src.control(Control::PlayPause);
                         }
-                        if let Ok(mut s) = state.settings.lock() {
-                            if s.sleep_end_of_track {
-                                s.sleep_end_of_track = false;
-                                let _ = s.save(&state.settings_path);
-                                let _ = app.emit("settings", s.clone());
-                            }
-                        }
-                        eot_end_baseline = None;
                     }
-                } else {
-                    eot_end_baseline = None;
+                    if let Ok(mut s) = state.settings.lock() {
+                        if s.sleep_end_of_track {
+                            s.sleep_end_of_track = false;
+                            let _ = s.save(&state.settings_path);
+                            let _ = app.emit("settings", s.clone());
+                        }
+                    }
                 }
             }
             // Listen Along: hosts publish the snapshot; followers converge
@@ -5253,5 +5257,45 @@ mod tests {
                 ["required"][0],
             "websiteActivity"
         );
+    }
+
+    #[test]
+    fn eot_preempt_due_only_inside_final_window() {
+        let mk = |position_ms: u64, duration_ms: u64, status: PlaybackStatus| NowPlaying {
+            track: Some(Track {
+                id: "t".into(),
+                title: "t".into(),
+                artist: "a".into(),
+                album: String::new(),
+                artwork_url: String::new(),
+                duration_ms,
+            }),
+            status,
+            position_ms,
+            playback_rate: 1.0,
+            progressing: true,
+            source_position_ms: None,
+            source: "youtube".into(),
+            updated_at_ms: 0,
+        };
+        assert!(eot_preempt_due(&mk(
+            59_500,
+            60_000,
+            PlaybackStatus::Playing
+        )));
+        assert!(!eot_preempt_due(&mk(
+            59_000,
+            60_000,
+            PlaybackStatus::Playing
+        )));
+        // Paused or positionless tracks never trigger, even inside the window.
+        assert!(!eot_preempt_due(&mk(
+            59_500,
+            60_000,
+            PlaybackStatus::Paused
+        )));
+        assert!(!eot_preempt_due(&mk(0, 60_000, PlaybackStatus::Playing)));
+        // Streams/unknown durations never trigger.
+        assert!(!eot_preempt_due(&mk(500, 0, PlaybackStatus::Playing)));
     }
 }

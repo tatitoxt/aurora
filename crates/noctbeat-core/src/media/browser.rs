@@ -56,10 +56,6 @@ struct Shared {
     commands: Vec<Control>,
     /// Pending "search and play" for a provider's tab: (provider, query, queued at).
     play: Option<(String, String, Instant)>,
-    /// Freshest natural media end reported by any tab (epoch ms). Only the
-    /// extension's 'ended' latch proves a track finished by itself; the
-    /// end-of-track sleep timer compares it against its arm time.
-    last_end_at_ms: u64,
 }
 
 /// A pending tab play expires if no matching tab picks it up in time.
@@ -228,11 +224,6 @@ impl NowPlayingSource for BrowserSource {
         v
     }
 
-    fn natural_end_at_ms(&self) -> Option<u64> {
-        let end = self.shared.lock().unwrap().last_end_at_ms;
-        (end > 0).then_some(end)
-    }
-
     fn ext_video_id(&self, artist: &str, title: &str) -> Option<String> {
         let norm = |x: &str| x.trim().to_lowercase();
         let (artist, title) = (norm(artist), norm(title));
@@ -276,8 +267,6 @@ struct Update {
     playback_rate: Option<f32>,
     playing: Option<bool>,
     progressing: Option<bool>,
-    /// Epoch ms of the tab's last natural media end ('ended' event latch).
-    ended_at: Option<u64>,
     url: Option<String>,
 }
 
@@ -314,9 +303,6 @@ fn youtube_video_id(url: &str) -> Option<String> {
 }
 
 fn apply_update(s: &mut Shared, u: Update) {
-    if let Some(ended_at) = u.ended_at {
-        s.last_end_at_ms = s.last_end_at_ms.max(ended_at);
-    }
     let key = tab_key(&u);
     let video_id = u.url.as_deref().and_then(youtube_video_id);
     let playback_rate = sanitize_playback_rate(u.playback_rate.unwrap_or(1.0));
@@ -756,7 +742,6 @@ mod tests {
             playback_rate: Some(1.0),
             playing: Some(playing),
             progressing: None,
-            ended_at: None,
             url: None,
         }
     }
@@ -772,21 +757,6 @@ mod tests {
             "open.spotify.com:Artist:Song"
         );
         assert_eq!(t.np.status, PlaybackStatus::Playing);
-    }
-
-    #[test]
-    fn natural_end_latch_tracks_the_freshest_end() {
-        let mut s = empty_shared();
-        assert_eq!(s.last_end_at_ms, 0);
-        let mut u = update("youtube.com", "Song", false);
-        u.ended_at = Some(1_000);
-        apply_update(&mut s, u);
-        assert_eq!(s.last_end_at_ms, 1_000);
-        // An older latch value never rewinds the freshest end.
-        let mut older = update("youtube.com", "Song", false);
-        older.ended_at = Some(500);
-        apply_update(&mut s, older);
-        assert_eq!(s.last_end_at_ms, 1_000);
     }
 
     #[test]

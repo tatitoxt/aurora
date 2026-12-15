@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import source from "../../extension/content.js?raw";
 
 type ContentApi = {
-  collect: () => { playing: boolean; progressing: boolean; endedAt: number };
+  collect: () => { playing: boolean; progressing: boolean };
   run: (cmd: string) => void;
   mediaEl: () => HTMLMediaElement | null;
   reportPlaybackEvent: (ev: { target: EventTarget; type: string }) => void;
@@ -116,21 +116,5 @@ describe("Noctbeat Bridge media selection", () => {
     const api = loadContent();
     api.reportPlaybackEvent({ target: passive, type: "canplay" });
     expect(api.mediaEl()).toBe(progressed);
-  });
-
-  it("latches natural ends on audible elements into the payload", () => {
-    const el = media("audio", { paused: true, ended: true, muted: false });
-    const api = loadContent();
-    const before = Date.now();
-    api.reportPlaybackEvent({ target: el, type: "ended" });
-    const endedAt = api.collect().endedAt;
-    expect(endedAt).toBeGreaterThanOrEqual(before);
-  });
-
-  it("ignores ends on muted preview elements", () => {
-    const el = media("audio", { paused: true, ended: true, muted: true });
-    const api = loadContent();
-    api.reportPlaybackEvent({ target: el, type: "ended" });
-    expect(api.collect().endedAt).toBe(0);
   });
 });

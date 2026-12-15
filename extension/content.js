@@ -119,7 +119,6 @@ function collect() {
     playbackRate: el ? el.playbackRate : 1,
     playing: el ? !el.paused && !el.ended : false,
     progressing: el ? !el.paused && !el.ended && !el.seeking && el.readyState >= 3 : false,
-    endedAt: lastNaturalEndAt,
     url: location.href,
   };
 }
@@ -286,19 +285,11 @@ function tick() {
 // tells the app not to trust forward extrapolation for long. Media events do
 // not bubble, but capture listeners on the document still observe them.
 let eventReportTimer = 0;
-// Epoch ms of the last natural end on an audible element. Only 'ended'
-// proves a track finished by itself — pause/skip transitions are
-// indistinguishable from the backend — so the desktop end-of-track sleep
-// timer keys off this latch. Muted elements are previews and never count.
-let lastNaturalEndAt = 0;
 function reportPlaybackEvent(ev) {
   if (!(ev.target instanceof HTMLMediaElement)) return;
   if (ev.type !== "canplay") {
     lastMediaEl = ev.target;
     lastMediaEventAt = Date.now();
-  }
-  if (ev.type === "ended" && !ev.target.muted) {
-    lastNaturalEndAt = Date.now();
   }
   clearTimeout(eventReportTimer);
   eventReportTimer = setTimeout(() => {
