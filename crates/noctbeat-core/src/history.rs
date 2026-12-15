@@ -49,7 +49,7 @@ pub struct TopEntry {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DayStat {
-    /// "YYYY-MM-DD" (UTC).
+    /// "YYYY-MM-DD" in the aggregation timezone.
     pub date: String,
     pub plays: u64,
     pub ms: u64,
@@ -129,15 +129,21 @@ impl History {
         }
     }
 
-    /// Aggregate: totals, top tracks/artists, and a `days`-long daily
-    /// activity strip ending today.
+    /// Aggregate in UTC. Prefer `stats_with_offset` for user-facing stats.
     pub fn stats(&self, days: usize, now_ms: u64) -> Stats {
+        self.stats_with_offset(days, now_ms, 0)
+    }
+
+    /// Aggregate: totals, top tracks/artists, and a `days`-long daily
+    /// activity strip ending today. `tz_offset_ms` is the offset to add to
+    /// Unix time to obtain the user's local time (negative west of UTC).
+    pub fn stats_with_offset(&self, days: usize, now_ms: u64, tz_offset_ms: i64) -> Stats {
         let mut plays = 0u64;
         let mut total_ms = 0u64;
         let mut tracks: BTreeMap<(String, String), (u64, u64)> = BTreeMap::new();
         let mut artists: BTreeMap<String, (u64, u64)> = BTreeMap::new();
-        let today = now_ms / 86_400_000;
-        let mut by_day: BTreeMap<u64, (u64, u64)> = BTreeMap::new();
+        let today = local_day(now_ms, tz_offset_ms);
+        let mut by_day: BTreeMap<i64, (u64, u64)> = BTreeMap::new();
         for r in &self.records {
             plays += 1;
             total_ms += r.ms_listened;
@@ -151,8 +157,8 @@ impl History {
                 a.0 += 1;
                 a.1 += r.ms_listened;
             }
-            let d = r.played_at_ms / 86_400_000;
-            if d + days as u64 > today {
+            let d = local_day(r.played_at_ms, tz_offset_ms);
+            if d + days as i64 > today {
                 let e = by_day.entry(d).or_default();
                 e.0 += 1;
                 e.1 += r.ms_listened;
@@ -180,7 +186,7 @@ impl History {
             .collect();
         top_artists.sort_by(|a, b| b.plays.cmp(&a.plays).then(b.ms.cmp(&a.ms)));
         top_artists.truncate(10);
-        let first = today + 1 - days as u64;
+        let first = today + 1 - days as i64;
         let days: Vec<DayStat> = (first..=today)
             .map(|d| {
                 let (plays, ms) = by_day.get(&d).copied().unwrap_or((0, 0));
@@ -238,19 +244,25 @@ impl History {
         }
     }
 
-    /// Monthly recap for the calendar month containing `now_ms` (UTC):
-    /// totals, uniques, listening streak, best day and top-5 lists.
+    /// Monthly recap in UTC. Prefer `wrapped_with_offset` for user-facing recaps.
     pub fn wrapped(&self, now_ms: u64) -> Wrapped {
-        let month = civil_date(now_ms / 86_400_000)[..7].to_string();
+        self.wrapped_with_offset(now_ms, 0)
+    }
+
+    /// Monthly recap for the calendar month containing `now_ms` in the
+    /// user's timezone: totals, uniques, listening streak, best day and
+    /// top-5 lists.
+    pub fn wrapped_with_offset(&self, now_ms: u64, tz_offset_ms: i64) -> Wrapped {
+        let month = civil_date(local_day(now_ms, tz_offset_ms))[..7].to_string();
         let mut plays = 0u64;
         let mut total_ms = 0u64;
         let mut track_ids = std::collections::HashSet::new();
         let mut artist_names = std::collections::HashSet::new();
         let mut tracks: BTreeMap<(String, String), (u64, u64)> = BTreeMap::new();
         let mut artists: BTreeMap<String, (u64, u64)> = BTreeMap::new();
-        let mut by_day: BTreeMap<u64, (u64, u64)> = BTreeMap::new();
+        let mut by_day: BTreeMap<i64, (u64, u64)> = BTreeMap::new();
         for r in &self.records {
-            let d = r.played_at_ms / 86_400_000;
+            let d = local_day(r.played_at_ms, tz_offset_ms);
             if !civil_date(d).starts_with(&month) {
                 continue;
             }
@@ -279,9 +291,6 @@ impl History {
             let mut d = last;
             while by_day.contains_key(&d) {
                 streak_days += 1;
-                if d == 0 {
-                    break;
-                }
                 d -= 1;
             }
         }
@@ -329,9 +338,18 @@ impl History {
     }
 }
 
+const DAY_MS: i128 = 86_400_000;
+
+/// Unix-ms timestamp → local day number after applying `tz_offset_ms`.
+/// Euclidean division keeps the half hour before epoch zero on the correct
+/// local day too.
+fn local_day(ms: u64, tz_offset_ms: i64) -> i64 {
+    ((ms as i128 + tz_offset_ms as i128).div_euclid(DAY_MS)) as i64
+}
+
 /// Days since the Unix epoch → "YYYY-MM-DD" (Hinnant's civil algorithm).
-fn civil_date(z: u64) -> String {
-    let z = z as i64 + 719_468;
+fn civil_date(z: i64) -> String {
+    let z = z + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
     let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
@@ -426,6 +444,40 @@ mod tests {
         assert_eq!(w.top_tracks[0].plays, 3);
         assert_eq!(w.top_artists[0].name, "Artist X");
         assert!(w.top_tracks.iter().all(|t| t.name != "Song D"));
+    }
+
+    #[test]
+    fn stats_can_group_days_in_a_local_timezone() {
+        let utc_midnight = 20_470 * 86_400_000; // 2026-01-17T00:00Z
+        let mut h = History::default();
+        // 01:30 UTC is still the previous local day at UTC-3.
+        h.record(rec(
+            "a",
+            "Song A",
+            "Artist X",
+            100_000,
+            utc_midnight + 5_400_000,
+        ));
+        let s = h.stats_with_offset(2, utc_midnight + 7_200_000, -3 * 3_600_000);
+        assert_eq!(s.days[1].date, "2026-01-16");
+        assert_eq!(s.days[1].plays, 1);
+        assert_eq!(
+            h.stats(2, utc_midnight + 7_200_000).days[1].date,
+            "2026-01-17"
+        );
+    }
+
+    #[test]
+    fn wrapped_month_boundary_follows_the_local_timezone() {
+        // 2026-02-01T01:00Z is 2026-01-31T22:00 at UTC-3.
+        let feb_utc = 20_485 * 86_400_000;
+        let mut h = History::default();
+        h.record(rec("a", "Song A", "Artist X", 100_000, feb_utc + 3_600_000));
+        assert_eq!(h.wrapped(feb_utc + 3_600_000).month, "2026-02");
+        let w = h.wrapped_with_offset(feb_utc + 3_600_000, -3 * 3_600_000);
+        assert_eq!(w.month, "2026-01");
+        assert_eq!(w.plays, 1);
+        assert_eq!(w.best_day.as_ref().unwrap().date, "2026-01-31");
     }
 
     #[test]

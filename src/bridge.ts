@@ -674,6 +674,12 @@ function mockQueueState(): QueueState {
   };
 }
 
+/** Minutes to add to UTC for the user's current local time. JavaScript
+ * exposes the sign inverted (`getTimezoneOffset`), so flip it here. */
+function localTzOffsetMinutes(): number {
+  return -new Date().getTimezoneOffset();
+}
+
 export const bridge = {
   artSrc,
   isTauri,
@@ -1198,7 +1204,7 @@ export const bridge = {
             .map(([title, a]) => ({ name: title, sub: a, plays: 3, ms: 700_000 })),
         }),
   getStats: (): Promise<Stats> => {
-    if (isTauri()) return invokeCmd<Stats>("get_stats");
+    if (isTauri()) return invokeCmd<Stats>("get_stats", { tzOffsetMinutes: localTzOffsetMinutes() });
     // Deterministic sample so the page renders in browser dev.
     const day = 86_400_000;
     const today = Math.floor(Date.now() / day) * day;
@@ -1307,7 +1313,7 @@ export const bridge = {
     return Promise.resolve(mockListen);
   },
   getWrapped: (): Promise<Wrapped> => {
-    if (isTauri()) return invokeCmd<Wrapped>("get_wrapped");
+    if (isTauri()) return invokeCmd<Wrapped>("get_wrapped", { tzOffsetMinutes: localTzOffsetMinutes() });
     const month = new Date().toISOString().slice(0, 7);
     return Promise.resolve({
       month,

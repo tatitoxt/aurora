@@ -733,10 +733,16 @@ async fn ext_play(app: tauri::AppHandle, provider: String, query: String) -> Res
     .await
 }
 
+fn local_tz_offset_ms(tz_offset_minutes: i32) -> i64 {
+    // Valid civil timezones stay inside UTC±14h; clamp hostile/stale clients
+    // rather than letting an extreme offset move every record across months.
+    tz_offset_minutes.clamp(-14 * 60, 14 * 60) as i64 * 60_000
+}
+
 #[tauri::command]
-fn get_stats(state: State<AppState>) -> Result<Stats, String> {
+fn get_stats(state: State<AppState>, tz_offset_minutes: i32) -> Result<Stats, String> {
     let h = state.history.lock().map_err(|e| e.to_string())?;
-    Ok(h.stats(14, now_ms()))
+    Ok(h.stats_with_offset(14, now_ms(), local_tz_offset_ms(tz_offset_minutes)))
 }
 
 /// Per-artist totals + full ranked track list (unlike stats()' top-10).
@@ -751,9 +757,9 @@ fn get_artist_stats(
 
 /// Monthly recap (wrapped) for the calendar month containing now.
 #[tauri::command]
-fn get_wrapped(state: State<AppState>) -> Result<Wrapped, String> {
+fn get_wrapped(state: State<AppState>, tz_offset_minutes: i32) -> Result<Wrapped, String> {
     let h = state.history.lock().map_err(|e| e.to_string())?;
-    Ok(h.wrapped(now_ms()))
+    Ok(h.wrapped_with_offset(now_ms(), local_tz_offset_ms(tz_offset_minutes)))
 }
 
 #[tauri::command]
@@ -4239,6 +4245,13 @@ mod tests {
         let mut visible = settled;
         visible.level = 0.2;
         assert_eq!(poller_wait_ms(&np, &visible, false), POLL_ACTIVE_MS);
+    }
+
+    #[test]
+    fn timezone_offsets_are_clamped_to_civil_timezones() {
+        assert_eq!(local_tz_offset_ms(14 * 60), 14 * 60 * 60_000);
+        assert_eq!(local_tz_offset_ms(20 * 60), 14 * 60 * 60_000);
+        assert_eq!(local_tz_offset_ms(-20 * 60), -14 * 60 * 60_000);
     }
 
     #[test]
