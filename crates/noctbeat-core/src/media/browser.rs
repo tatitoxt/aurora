@@ -26,6 +26,7 @@ struct TabState {
     np: NowPlaying,
     received_at: Instant,
     playback_rate: f32,
+    progressing: bool,
     /// YouTube video id when the tab is a watch page (official embed backdrop).
     video_id: Option<String>,
 }
@@ -64,7 +65,7 @@ pub fn provider_id(host: &str) -> &'static str {
 fn extrapolated_tab_np(t: &TabState, now: Instant) -> NowPlaying {
     let mut np = t.np.clone();
     np.source_position_ms = Some(t.np.position_ms);
-    if np.status == PlaybackStatus::Playing {
+    if np.status == PlaybackStatus::Playing && t.progressing {
         let elapsed_ms = now.saturating_duration_since(t.received_at).as_millis() as f32;
         let advance_ms = (elapsed_ms * t.playback_rate).round() as u64;
         np.position_ms += advance_ms;
@@ -212,6 +213,7 @@ struct Update {
     position_ms: Option<u64>,
     playback_rate: Option<f32>,
     playing: Option<bool>,
+    progressing: Option<bool>,
     url: Option<String>,
 }
 
@@ -293,6 +295,7 @@ fn apply_update(s: &mut Shared, u: Update) {
             np,
             received_at: Instant::now(),
             playback_rate,
+            progressing: u.progressing.unwrap_or(true),
             video_id,
         },
     );
@@ -489,6 +492,7 @@ mod tests {
             position_ms: Some(1_000),
             playback_rate: Some(1.0),
             playing: Some(playing),
+            progressing: None,
             url: None,
         }
     }
@@ -548,6 +552,18 @@ mod tests {
         apply_update(&mut s, u);
         let (_, t) = s.active().unwrap();
         assert_eq!(t.playback_rate, 1.0);
+    }
+
+    #[test]
+    fn buffering_playing_position_does_not_extrapolate() {
+        let mut s = empty_shared();
+        let mut u = update("youtube.com", "Buffering", true);
+        u.progressing = Some(false);
+        apply_update(&mut s, u);
+        let (_, t) = s.active().unwrap();
+        let later = t.received_at + Duration::from_millis(1_500);
+        let np = extrapolated_tab_np(t, later);
+        assert_eq!(np.position_ms, 1_000);
     }
 
     #[test]
