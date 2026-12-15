@@ -1396,6 +1396,10 @@ async fn scan_library(
             player.set_queue(items.clone());
         }
         emit_queue(&emit_app, state);
+        // A rescan can move or delete files; library browsers (home
+        // mixes, artist rows) refresh off this event instead of keeping
+        // their first snapshot forever.
+        let _ = emit_app.emit("library", items.len());
         Ok(items)
     })
     .await

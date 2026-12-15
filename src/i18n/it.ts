@@ -385,6 +385,8 @@ const it: Record<keyof typeof en, string> = {
   "pal.sleep60": "Timer di spegnimento 60 min",
   "pal.sleepOff": "Disattiva timer di spegnimento",
   "pal.sleepEot": "Timer fine del brano",
+  "mix.madeForYou": "Creato per te",
+  "mix.title": "Mix giornaliero {n}",
   "pal.privateSession": "Attiva/disattiva sessione privata",
   "pal.fullscreen": "Attiva/disattiva schermo intero",
   "pal.rescan": "Scansiona di nuovo la cartella musicale",

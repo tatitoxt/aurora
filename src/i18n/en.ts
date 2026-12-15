@@ -414,6 +414,8 @@ const en = {
   "pal.sleep60": "Sleep timer 60 min",
   "pal.sleepOff": "Sleep timer off",
   "pal.sleepEot": "Sleep timer end of track",
+  "mix.madeForYou": "Made for you",
+  "mix.title": "Daily Mix {n}",
   "pal.privateSession": "Toggle private session",
   "pal.fullscreen": "Toggle fullscreen",
   "pal.rescan": "Rescan music folder",

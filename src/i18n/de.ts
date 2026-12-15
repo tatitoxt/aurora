@@ -385,6 +385,8 @@ const de: Record<keyof typeof en, string> = {
   "pal.sleep60": "Schlaf-Timer 60 Min.",
   "pal.sleepOff": "Schlaf-Timer aus",
   "pal.sleepEot": "Schlaf-Timer Ende des Titels",
+  "mix.madeForYou": "Für dich erstellt",
+  "mix.title": "Tagesmix {n}",
   "pal.privateSession": "Private Sitzung umschalten",
   "pal.fullscreen": "Vollbild umschalten",
   "pal.rescan": "Musikordner erneut scannen",
