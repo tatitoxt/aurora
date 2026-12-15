@@ -179,9 +179,6 @@ fn is_animated_webp(bytes: &[u8]) -> bool {
     let mut offset = 12usize;
     while offset + 8 <= bytes.len() {
         let chunk = &bytes[offset..offset + 4];
-        if chunk == b"ANIM" || chunk == b"ANMF" {
-            return true;
-        }
         let size = u32::from_le_bytes([
             bytes[offset + 4],
             bytes[offset + 5],
@@ -397,15 +394,21 @@ mod tests {
 
     #[test]
     fn animated_webp_artwork_is_rejected_before_decode() {
-        let mut bytes = b"RIFF    WEBP".to_vec();
-        bytes.extend_from_slice(
-            b"VP8X
-   ",
-        );
+        let mut bytes = b"RIFF\x20\x00\x00\x00WEBP".to_vec();
+        bytes.extend_from_slice(b"VP8X\x0a\x00\x00\x00");
         bytes.extend_from_slice(&[0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        bytes.extend_from_slice(b"ANIM         ");
+        bytes.extend_from_slice(b"ANIM\x06\x00\x00\x00\x00\x00\x00\x00\x00\x00");
         assert!(is_animated_webp(&bytes));
         assert!(decode_artwork(&bytes).is_err());
+    }
+
+    #[test]
+    fn inert_anim_chunks_without_the_animation_flag_are_not_rejected() {
+        let mut bytes = b"RIFF\x20\x00\x00\x00WEBP".to_vec();
+        bytes.extend_from_slice(b"VP8X\x0a\x00\x00\x00");
+        bytes.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        bytes.extend_from_slice(b"ANIM\x06\x00\x00\x00\x00\x00\x00\x00\x00\x00");
+        assert!(!is_animated_webp(&bytes));
     }
 
     #[test]
