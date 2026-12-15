@@ -38,6 +38,8 @@ const zh: Record<keyof typeof en, string> = {
   "set.resumeOnLaunch": "\u542f\u52a8\u65f6\u7ee7\u7eed\u64ad\u653e",
   "set.discordRpc": "Discord \u4e30\u5bcc\u72b6\u6001",
   "set.notifyTrack": "\u5207\u66f2\u65f6\u901a\u77e5",
+  "set.privateSession": "\u79c1\u5bc6\u4f1a\u8bdd",
+  "set.privateSessionHint": "\u64ad\u653e\u4e0d\u4f1a\u4fdd\u5b58\u5230\u6536\u542c\u8bb0\u5f55\u3001Stats \u6216 Wrapped\uff0c\u4e5f\u4e0d\u4f1a\u5206\u4eab\u5230 Discord",
   "set.liveTrayIcon": "\u52a8\u6001\u6258\u76d8\u56fe\u6807",
   "set.floatingHud": "\u60ac\u6d6eHUD",
   "set.desktopLyrics": "\u684c\u9762\u6b4c\u8bcd\u60ac\u6d6e\u7a97",

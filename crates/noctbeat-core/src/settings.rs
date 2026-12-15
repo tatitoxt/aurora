@@ -120,6 +120,10 @@ pub struct Settings {
     /// Desktop notification when the track changes.
     #[serde(default = "default_true")]
     pub notify_track_change: bool,
+    /// Spotify-style private session: playback is not written to listening
+    /// history, Stats or Wrapped, nor passively shared through Discord RPC.
+    #[serde(default)]
+    pub private_session: bool,
     /// Publish now-playing to Discord Rich Presence. Only takes effect
     /// when branding.json carries a real `discordClientId`.
     #[serde(default = "default_true")]
@@ -189,6 +193,7 @@ impl Default for Settings {
             sleep_timer_ends_ms: None,
             resume_on_launch: true,
             notify_track_change: true,
+            private_session: false,
             discord_rpc: true,
             listen_name: None,
         }

@@ -251,9 +251,42 @@ struct ListenTracker {
     since_ms: u64,
     last_reported_pos_ms: Option<u64>,
     was_playing: bool,
+    /// Private session: playback remains audible, but no part of it may be
+    /// converted into a persisted PlayRecord.
+    private: bool,
+    /// Current playback identity observed while private mode is on.
+    private_track_id: Option<String>,
+    /// Track whose pre-toggle position must not be re-credited when private
+    /// mode ends mid-playback.
+    suppress_head_start_for: Option<String>,
 }
 
 impl ListenTracker {
+    fn clear_listen(&mut self) {
+        self.track = None;
+        self.source.clear();
+        self.ms = 0;
+        self.since_ms = 0;
+        self.last_reported_pos_ms = None;
+        self.was_playing = false;
+    }
+
+    /// A privacy toggle drops the in-flight listen in both directions: enabling
+    /// it must not write the already-open private stretch later, and disabling
+    /// it starts accounting cleanly at the next observed playback state.
+    fn set_private(&mut self, private: bool) {
+        if self.private != private {
+            if private {
+                self.private_track_id = self.track.as_ref().map(|t| t.id.clone());
+                self.suppress_head_start_for = None;
+            } else {
+                self.suppress_head_start_for = self.private_track_id.take();
+            }
+            self.private = private;
+            self.clear_listen();
+        }
+    }
+
     /// Returns true when this update recorded a finished play.
     fn update(
         &mut self,
@@ -262,6 +295,17 @@ impl ListenTracker {
         hist: &Mutex<History>,
         path: &std::path::Path,
     ) -> bool {
+        if self.private {
+            if np.status == PlaybackStatus::Stopped {
+                // Player snapshots can retain the just-finished track's
+                // metadata. That identity is not an ongoing private playback,
+                // so a later replay must not inherit head-start suppression.
+                self.private_track_id = None;
+            } else if let Some(track) = np.track.as_ref() {
+                self.private_track_id = Some(track.id.clone());
+            }
+            return false;
+        }
         // The elapsed interval belongs to the state observed at its start.
         // Crediting it before boundary/stop handling both avoids counting an
         // idle lead-in (the previous state was not playing) and preserves the
@@ -272,6 +316,7 @@ impl ListenTracker {
         // Stopped (even with track metadata still attached) ends the
         // listen: flush it and stay idle instead of buffering forever.
         if np.status == PlaybackStatus::Stopped {
+            self.suppress_head_start_for = None;
             let flushed = self.flush(hist, path);
             self.ms = 0;
             return flushed;
@@ -299,19 +344,32 @@ impl ListenTracker {
             self.was_playing = false;
         }
         let playing = np.status == PlaybackStatus::Playing && np.track.is_some();
+        let suppressing_private_head_start = self
+            .suppress_head_start_for
+            .as_deref()
+            .is_some_and(|id| np.track.as_ref().is_some_and(|t| t.id == id));
+        if self.suppress_head_start_for.is_some() && !suppressing_private_head_start {
+            self.suppress_head_start_for = None;
+        }
         // A newly discovered track may have started partway through the idle
         // poll. Near-zero positions recover that genuinely audible head start;
         // rewound repeats/scrubs are excluded so their seek destination does
-        // not count as listening, and mid-track joins stay conservative.
+        // not count as listening, and mid-track joins stay conservative. The
+        // first public observation after private mode is different: everything
+        // before the toggle was private and must not be re-credited.
         if playing && !self.was_playing && !same_track {
-            let rate = if np.playback_rate.is_finite() && np.playback_rate > 0.0 {
-                np.playback_rate as f64
+            if suppressing_private_head_start {
+                self.suppress_head_start_for = None;
             } else {
-                1.0
-            };
-            let audible_ms = reported_pos as f64 / rate;
-            if audible_ms <= 2_000.0 {
-                self.ms += audible_ms as u64;
+                let rate = if np.playback_rate.is_finite() && np.playback_rate > 0.0 {
+                    np.playback_rate as f64
+                } else {
+                    1.0
+                };
+                let audible_ms = reported_pos as f64 / rate;
+                if audible_ms <= 2_000.0 {
+                    self.ms += audible_ms as u64;
+                }
             }
         }
         self.was_playing = playing;
@@ -322,6 +380,10 @@ impl ListenTracker {
     fn flush(&mut self, hist: &Mutex<History>, path: &std::path::Path) -> bool {
         self.last_reported_pos_ms = None;
         self.was_playing = false;
+        if self.private {
+            self.clear_listen();
+            return false;
+        }
         let Some(t) = self.track.take() else {
             return false;
         };
@@ -2236,6 +2298,11 @@ where
         rodio.eq().set(&incoming.eq_bands);
         rodio.fx().set(&incoming.sound_fx);
     }
+    // Privacy must take effect synchronously with the settings write; waiting
+    // for the next playback poll could flush the discarded listen on exit.
+    if let Ok(mut tracker) = state.listen.lock() {
+        tracker.set_private(incoming.private_session);
+    }
     let _ = app.emit("settings", incoming);
     Ok(())
 }
@@ -3525,6 +3592,10 @@ fn energy_equivalent(a: &EnergyUpdate, b: &EnergyUpdate) -> bool {
             .all(|(x, y)| (x - y).abs() <= EPSILON)
 }
 
+fn discord_rpc_enabled(settings: &Settings) -> bool {
+    settings.discord_rpc && !settings.private_session
+}
+
 fn spawn_poller(app: &tauri::AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
@@ -3598,12 +3669,13 @@ fn spawn_poller(app: &tauri::AppHandle) {
                 }
             }
             // Discord Rich Presence mirrors the same snapshot (no-op unless
-            // a client id is configured and the toggle is on).
+            // a client id is configured and sharing is on). Private sessions
+            // suppress this passive social broadcast as well as history.
             {
                 let rpc_on = state
                     .settings
                     .lock()
-                    .map(|s| s.discord_rpc)
+                    .map(|s| discord_rpc_enabled(&s))
                     .unwrap_or(false);
                 if let Ok(mut rpc) = state.discord.lock() {
                     rpc.update(&np, rpc_on);
@@ -3745,6 +3817,12 @@ fn spawn_poller(app: &tauri::AppHandle) {
                 next
             };
             if let Ok(mut t) = state.listen.lock() {
+                let private = state
+                    .settings
+                    .lock()
+                    .map(|s| s.private_session)
+                    .unwrap_or(false);
+                t.set_private(private);
                 if t.update(&np, tick_ms, &state.history, &state.history_path) {
                     let _ = app.emit("history", true);
                 }
@@ -4546,11 +4624,12 @@ mod tests {
         };
         let merged = merge_settings_patch(
             &current,
-            &serde_json::json!({"language": "es", "crossfadeMs": 8_000}),
+            &serde_json::json!({"language": "es", "crossfadeMs": 8_000, "privateSession": true}),
         )
         .unwrap();
         assert_eq!(merged.language, "es");
         assert_eq!(merged.crossfade_ms, 8_000);
+        assert!(merged.private_session);
         assert_eq!(merged.eq_preset, "custom");
         assert_eq!(merged.eq_bands, vec![1.0, -2.0, 3.0, -4.0, 5.0]);
         assert_eq!(merged.sound_fx, "reverb");
@@ -4703,6 +4782,118 @@ mod tests {
         feed_browser_cycles(&mut tracker, &hist, &path, 19);
         let repeat = tracker_now_playing(1_000, PlaybackStatus::Playing, None);
         assert!(tracker.update(&repeat, 200, &hist, &path));
+        assert_eq!(hist.lock().unwrap().records.len(), 1);
+    }
+
+    #[test]
+    fn private_session_suppresses_discord_presence() {
+        let mut settings = Settings {
+            discord_rpc: true,
+            ..Default::default()
+        };
+        assert!(discord_rpc_enabled(&settings));
+        settings.private_session = true;
+        assert!(!discord_rpc_enabled(&settings));
+    }
+
+    #[test]
+    fn private_session_drops_inflight_listens_and_never_records() {
+        let dir = std::env::temp_dir().join(format!("noctbeat-listen-private-{}", now_ms()));
+        let hist = Mutex::new(History::default());
+        let path = dir.join("history.json");
+        let mut tracker = ListenTracker::default();
+        for i in 0..150 {
+            let np = tracker_now_playing(1_000 + i * 100, PlaybackStatus::Playing, None);
+            assert!(!tracker.update(&np, 200, &hist, &path));
+        }
+        assert!(tracker.ms >= play_threshold_ms(180_000));
+
+        tracker.set_private(true);
+        assert!(tracker.track.is_none());
+        assert_eq!(tracker.ms, 0);
+        assert!(!tracker.flush(&hist, &path));
+        assert!(hist.lock().unwrap().records.is_empty());
+
+        for i in 0..150 {
+            let np = tracker_now_playing(1_000 + i * 100, PlaybackStatus::Playing, None);
+            assert!(!tracker.update(&np, 200, &hist, &path));
+        }
+        let stopped = tracker_now_playing(16_000, PlaybackStatus::Stopped, None);
+        assert!(!tracker.update(&stopped, 200, &hist, &path));
+        assert!(hist.lock().unwrap().records.is_empty());
+    }
+
+    #[test]
+    fn leaving_private_session_does_not_recredit_private_head_start() {
+        let dir = std::env::temp_dir().join(format!("noctbeat-listen-private-head-{}", now_ms()));
+        let hist = Mutex::new(History::default());
+        let path = dir.join("history.json");
+        let mut tracker = ListenTracker::default();
+        let mut np = tracker_now_playing(0, PlaybackStatus::Playing, None);
+        if let Some(track) = np.track.as_mut() {
+            track.duration_ms = 2_000;
+        }
+
+        tracker.set_private(true);
+        for position in [0, 400, 800, 1_200, 1_600] {
+            np.position_ms = position;
+            assert!(!tracker.update(&np, 200, &hist, &path));
+        }
+        tracker.set_private(false);
+
+        np.position_ms = 1_600;
+        assert!(!tracker.update(&np, 200, &hist, &path));
+        assert_eq!(tracker.ms, 0);
+        np.position_ms = 1_800;
+        assert!(!tracker.update(&np, 200, &hist, &path));
+        assert_eq!(tracker.ms, 200);
+        np.status = PlaybackStatus::Stopped;
+        assert!(!tracker.update(&np, 200, &hist, &path));
+        assert!(hist.lock().unwrap().records.is_empty());
+    }
+
+    #[test]
+    fn replay_after_private_track_end_counts_public_head_start() {
+        let dir = std::env::temp_dir().join(format!("noctbeat-listen-private-replay-{}", now_ms()));
+        let hist = Mutex::new(History::default());
+        let path = dir.join("history.json");
+        let mut tracker = ListenTracker::default();
+        let mut np = tracker_now_playing(0, PlaybackStatus::Playing, None);
+        if let Some(track) = np.track.as_mut() {
+            track.duration_ms = 2_000;
+        }
+
+        tracker.set_private(true);
+        assert!(!tracker.update(&np, 200, &hist, &path));
+        np.status = PlaybackStatus::Stopped;
+        assert!(!tracker.update(&np, 200, &hist, &path));
+        tracker.set_private(false);
+
+        np.status = PlaybackStatus::Playing;
+        np.position_ms = 1_600;
+        assert!(!tracker.update(&np, 200, &hist, &path));
+        np.position_ms = 1_800;
+        assert!(!tracker.update(&np, 200, &hist, &path));
+        np.status = PlaybackStatus::Stopped;
+        assert!(tracker.update(&np, 200, &hist, &path));
+        assert_eq!(hist.lock().unwrap().records.len(), 1);
+    }
+
+    #[test]
+    fn leaving_private_session_resumes_history_accounting() {
+        let dir = std::env::temp_dir().join(format!("noctbeat-listen-unprivate-{}", now_ms()));
+        let hist = Mutex::new(History::default());
+        let path = dir.join("history.json");
+        let mut tracker = ListenTracker::default();
+        tracker.set_private(true);
+        tracker.set_private(false);
+
+        for i in 0..150 {
+            let np = tracker_now_playing(1_000 + i * 100, PlaybackStatus::Playing, None);
+            assert!(!tracker.update(&np, 200, &hist, &path));
+        }
+        let stopped = tracker_now_playing(16_000, PlaybackStatus::Stopped, None);
+        assert!(tracker.update(&stopped, 200, &hist, &path));
         assert_eq!(hist.lock().unwrap().records.len(), 1);
     }
 
