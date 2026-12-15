@@ -70,6 +70,11 @@ pub trait NowPlayingSource: Send {
     fn name(&self) -> &'static str;
     /// Snapshot of what is playing right now.
     fn poll(&mut self) -> Result<NowPlaying, MediaError>;
+    /// Snapshot bypassing implementation-level caches for correctness-critical
+    /// routing. Sources without a cache can use their normal poll.
+    fn poll_uncached(&mut self) -> Result<NowPlaying, MediaError> {
+        self.poll()
+    }
     /// Transport control. Sources that cannot control return Err(Control(..)).
     fn control(&mut self, cmd: Control) -> Result<(), MediaError>;
     /// Browser-extension bridge state, when this source wraps the
