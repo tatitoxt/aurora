@@ -175,7 +175,7 @@ mod tests {
             }),
             status,
             position_ms: pos_ms,
-            position_estimated: false,
+            source_position_ms: None,
             source: "test".into(),
             updated_at_ms: 0,
         }

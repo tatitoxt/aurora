@@ -150,7 +150,7 @@ struct ListenTracker {
     source: String,
     ms: u64,
     since_ms: u64,
-    last_exact_pos_ms: Option<u64>,
+    last_reported_pos_ms: Option<u64>,
 }
 
 impl ListenTracker {
@@ -170,16 +170,16 @@ impl ListenTracker {
             return flushed;
         }
         // Boundary: the track id changed, or the position rewound — repeat
-        // and restart reset it near zero. Only exact source reports move the
-        // rewind reference: extrapolated positions are predictions, so treating
-        // their later corrections as user seeks would split buffered/paused
-        // plays. A >2 s exact user seek-back still reads as a new play.
+        // and restart reset it near zero. Only positions reported by the source
+        // move the rewind reference: extrapolated positions are predictions, so
+        // treating their later corrections as user seeks would split buffered or
+        // paused plays. A >2 s reported user seek-back still reads as a new play.
         let same_track = matches!((&self.track, &np.track), (Some(a), Some(b)) if a.id == b.id);
+        let reported_pos = np.source_position_ms.unwrap_or(np.position_ms);
         let rewound = same_track
-            && !np.position_estimated
             && self
-                .last_exact_pos_ms
-                .is_some_and(|last| np.position_ms + 2_000 < last);
+                .last_reported_pos_ms
+                .is_some_and(|last| reported_pos + 2_000 < last);
         let mut flushed = false;
         if !same_track || rewound {
             flushed = self.flush(hist, path);
@@ -187,19 +187,17 @@ impl ListenTracker {
             self.source = np.source.clone();
             self.ms = 0;
             self.since_ms = np.updated_at_ms;
-            self.last_exact_pos_ms = None;
+            self.last_reported_pos_ms = None;
         }
         if np.status == PlaybackStatus::Playing && np.track.is_some() {
             self.ms += tick_ms;
         }
-        if !np.position_estimated {
-            self.last_exact_pos_ms = Some(np.position_ms);
-        }
+        self.last_reported_pos_ms = Some(reported_pos);
         flushed
     }
 
     fn flush(&mut self, hist: &Mutex<History>, path: &std::path::Path) -> bool {
-        self.last_exact_pos_ms = None;
+        self.last_reported_pos_ms = None;
         let Some(t) = self.track.take() else {
             return false;
         };
@@ -263,7 +261,7 @@ fn null_now_playing() -> NowPlaying {
         track: None,
         status: PlaybackStatus::Stopped,
         position_ms: 0,
-        position_estimated: false,
+        source_position_ms: None,
         source: "null".into(),
         updated_at_ms: now_ms(),
     }
@@ -3842,7 +3840,7 @@ mod tests {
             }),
             status: PlaybackStatus::Paused,
             position_ms,
-            position_estimated: false,
+            source_position_ms: None,
             source: "local".into(),
             updated_at_ms,
         }
@@ -3851,7 +3849,7 @@ mod tests {
     fn tracker_now_playing(
         position_ms: u64,
         status: PlaybackStatus,
-        position_estimated: bool,
+        source_position_ms: Option<u64>,
     ) -> NowPlaying {
         NowPlaying {
             track: Some(Track {
@@ -3864,7 +3862,7 @@ mod tests {
             }),
             status,
             position_ms,
-            position_estimated,
+            source_position_ms,
             source: "browser".into(),
             updated_at_ms: 1_000,
         }
@@ -3880,11 +3878,14 @@ mod tests {
         for cycle in 0..cycles {
             let report_pos = 1_000 + cycle * 1_500;
             last_report_pos = report_pos;
-            let exact = tracker_now_playing(report_pos, PlaybackStatus::Playing, false);
+            let exact = tracker_now_playing(report_pos, PlaybackStatus::Playing, None);
             assert!(!tracker.update(&exact, 200, hist, path));
             for step in 1..8 {
-                let estimated =
-                    tracker_now_playing(report_pos + step * 200, PlaybackStatus::Playing, true);
+                let estimated = tracker_now_playing(
+                    report_pos + step * 200,
+                    PlaybackStatus::Playing,
+                    Some(report_pos),
+                );
                 assert!(!tracker.update(&estimated, 200, hist, path));
             }
         }
@@ -3898,11 +3899,10 @@ mod tests {
         let path = dir.join("history.json");
         let mut tracker = ListenTracker::default();
         let last_report_pos = feed_browser_cycles(&mut tracker, &hist, &path, 19);
-        let paused_exact =
-            tracker_now_playing(last_report_pos + 100, PlaybackStatus::Paused, false);
+        let paused_exact = tracker_now_playing(last_report_pos + 100, PlaybackStatus::Paused, None);
         assert!(!tracker.update(&paused_exact, 200, &hist, &path));
         assert!(hist.lock().unwrap().records.is_empty());
-        let stopped = tracker_now_playing(last_report_pos + 100, PlaybackStatus::Stopped, false);
+        let stopped = tracker_now_playing(last_report_pos + 100, PlaybackStatus::Stopped, None);
         assert!(tracker.update(&stopped, 200, &hist, &path));
         assert_eq!(hist.lock().unwrap().records.len(), 1);
     }
@@ -3914,19 +3914,19 @@ mod tests {
         let path = dir.join("history.json");
         let mut tracker = ListenTracker::default();
         let frozen_pos = feed_browser_cycles(&mut tracker, &hist, &path, 19);
-        let buffering_exact = tracker_now_playing(frozen_pos, PlaybackStatus::Playing, false);
+        let buffering_exact = tracker_now_playing(frozen_pos, PlaybackStatus::Playing, None);
         assert!(!tracker.update(&buffering_exact, 200, &hist, &path));
         assert!(hist.lock().unwrap().records.is_empty());
     }
 
     #[test]
-    fn listen_tracker_still_splits_estimated_repeats() {
+    fn listen_tracker_still_splits_browser_repeats_after_estimates() {
         let dir = std::env::temp_dir().join(format!("noctbeat-listen-repeat-{}", now_ms()));
         let hist = Mutex::new(History::default());
         let path = dir.join("history.json");
         let mut tracker = ListenTracker::default();
         feed_browser_cycles(&mut tracker, &hist, &path, 19);
-        let repeat = tracker_now_playing(1_000, PlaybackStatus::Playing, false);
+        let repeat = tracker_now_playing(1_000, PlaybackStatus::Playing, None);
         assert!(tracker.update(&repeat, 200, &hist, &path));
         assert_eq!(hist.lock().unwrap().records.len(), 1);
     }
@@ -3938,10 +3938,10 @@ mod tests {
         let path = dir.join("history.json");
         let mut tracker = ListenTracker::default();
         for i in 0..150 {
-            let np = tracker_now_playing(1_000 + i * 100, PlaybackStatus::Playing, false);
+            let np = tracker_now_playing(1_000 + i * 100, PlaybackStatus::Playing, None);
             assert!(!tracker.update(&np, 200, &hist, &path));
         }
-        let rewound = tracker_now_playing(1_000, PlaybackStatus::Playing, false);
+        let rewound = tracker_now_playing(1_000, PlaybackStatus::Playing, None);
         assert!(tracker.update(&rewound, 200, &hist, &path));
         assert_eq!(hist.lock().unwrap().records.len(), 1);
     }
