@@ -251,7 +251,7 @@ fn local_active(state: &AppState) -> bool {
         .source
         .lock()
         .ok()
-        .and_then(|mut s| s.poll().ok())
+        .and_then(|mut s| s.poll_uncached().ok())
         .map(|np| np.status == PlaybackStatus::Stopped)
         .unwrap_or(true)
 }
@@ -3045,7 +3045,7 @@ fn spawn_poller(app: &tauri::AppHandle) {
                             // np is a stale sample: re-poll so an external
                             // pause in between isn't toggled back to playing.
                             let still_playing = s
-                                .poll()
+                                .poll_uncached()
                                 .map(|fresh| fresh.status)
                                 .unwrap_or(PlaybackStatus::Stopped);
                             if still_playing == PlaybackStatus::Playing {

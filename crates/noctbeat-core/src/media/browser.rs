@@ -20,6 +20,10 @@ use super::{now_ms, Control, MediaError, NowPlaying, NowPlayingSource, PlaybackS
 pub const PORT: u16 = 17893;
 /// A snapshot older than this counts as "tab went quiet".
 const STALE: Duration = Duration::from_millis(4_000);
+/// OS now-playing APIs are much more expensive than the in-memory extension
+/// snapshot: osascript spawns a process and MPRIS/SMTC cross IPC boundaries.
+/// Query them at most this often and interpolate between reports instead.
+const FALLBACK_POLL_INTERVAL: Duration = Duration::from_millis(750);
 const MAX_BODY: usize = 64 * 1024;
 
 struct TabState {
@@ -88,6 +92,7 @@ impl Shared {
 pub struct BrowserSource {
     shared: Arc<Mutex<Shared>>,
     fallback: Box<dyn NowPlayingSource>,
+    fallback_cache: Option<(Instant, NowPlaying)>,
 }
 
 impl BrowserSource {
@@ -99,11 +104,32 @@ impl BrowserSource {
     pub fn with_port(fallback: Box<dyn NowPlayingSource>, port: u16) -> Self {
         let shared = Arc::new(Mutex::new(Shared::default()));
         spawn_server(Arc::clone(&shared), port);
-        Self { shared, fallback }
+        Self {
+            shared,
+            fallback,
+            fallback_cache: None,
+        }
     }
 
     fn fresh(&self) -> bool {
         self.shared.lock().unwrap().active().is_some()
+    }
+
+    fn poll_fallback(&mut self) -> Result<NowPlaying, MediaError> {
+        let now = Instant::now();
+        if let Some((received_at, cached)) = &self.fallback_cache {
+            if cached.status != PlaybackStatus::Playing
+                && now.saturating_duration_since(*received_at) < FALLBACK_POLL_INTERVAL
+            {
+                let mut out = cached.clone();
+                out.source_position_ms = cached.source_position_ms.or(Some(cached.position_ms));
+                out.updated_at_ms = now_ms();
+                return Ok(out);
+            }
+        }
+        let np = self.fallback.poll()?;
+        self.fallback_cache = Some((now, np.clone()));
+        Ok(np)
     }
 }
 
@@ -114,7 +140,7 @@ impl NowPlayingSource for BrowserSource {
 
     fn poll(&mut self) -> Result<NowPlaying, MediaError> {
         if !self.fresh() {
-            return self.fallback.poll();
+            return self.poll_fallback();
         }
         let s = self.shared.lock().unwrap();
         let now = Instant::now();
@@ -135,6 +161,16 @@ impl NowPlayingSource for BrowserSource {
             }
         }
         np.updated_at_ms = now_ms();
+        Ok(np)
+    }
+
+    fn poll_uncached(&mut self) -> Result<NowPlaying, MediaError> {
+        if self.fresh() {
+            return self.poll();
+        }
+        let now = Instant::now();
+        let np = self.fallback.poll()?;
+        self.fallback_cache = Some((now, np.clone()));
         Ok(np)
     }
 
@@ -458,6 +494,108 @@ fn write_response(stream: &mut std::net::TcpStream, code: u16, body: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn os_now_playing(position_ms: u64, status: PlaybackStatus) -> NowPlaying {
+        NowPlaying {
+            track: Some(Track {
+                id: "artist — title".into(),
+                title: "title".into(),
+                artist: "artist".into(),
+                album: "album".into(),
+                artwork_url: String::new(),
+                duration_ms: 180_000,
+            }),
+            status,
+            position_ms,
+            source_position_ms: None,
+            source: "osascript".into(),
+            updated_at_ms: 1_000,
+        }
+    }
+
+    #[test]
+    fn fallback_cache_preserves_reported_paused_position() {
+        let cached = os_now_playing(1_000, PlaybackStatus::Paused);
+        let mut src = BrowserSource {
+            shared: Arc::new(Mutex::new(Shared::default())),
+            fallback: Box::new(CountingSource {
+                calls: Arc::new(Mutex::new(0)),
+                status: PlaybackStatus::Paused,
+            }),
+            fallback_cache: Some((Instant::now(), cached)),
+        };
+        let out = src.poll_fallback().unwrap();
+        assert_eq!(out.position_ms, 1_000);
+        assert_eq!(out.source_position_ms, Some(1_000));
+    }
+
+    struct CountingSource {
+        calls: Arc<Mutex<usize>>,
+        status: PlaybackStatus,
+    }
+
+    impl NowPlayingSource for CountingSource {
+        fn name(&self) -> &'static str {
+            "counting"
+        }
+
+        fn poll(&mut self) -> Result<NowPlaying, MediaError> {
+            *self.calls.lock().unwrap() += 1;
+            Ok(os_now_playing(1_000, self.status))
+        }
+
+        fn control(&mut self, _cmd: Control) -> Result<(), MediaError> {
+            Err(MediaError::Control("unsupported".into()))
+        }
+    }
+
+    #[test]
+    fn fallback_poll_reuses_reports_inside_cache_window() {
+        let calls = Arc::new(Mutex::new(0));
+        let mut src = BrowserSource {
+            shared: Arc::new(Mutex::new(Shared::default())),
+            fallback: Box::new(CountingSource {
+                calls: Arc::clone(&calls),
+                status: PlaybackStatus::Paused,
+            }),
+            fallback_cache: None,
+        };
+        src.poll_fallback().unwrap();
+        src.poll_fallback().unwrap();
+        assert_eq!(*calls.lock().unwrap(), 1);
+    }
+
+    #[test]
+    fn fallback_uncached_poll_bypasses_idle_cache_window() {
+        let calls = Arc::new(Mutex::new(0));
+        let mut src = BrowserSource {
+            shared: Arc::new(Mutex::new(Shared::default())),
+            fallback: Box::new(CountingSource {
+                calls: Arc::clone(&calls),
+                status: PlaybackStatus::Paused,
+            }),
+            fallback_cache: None,
+        };
+        src.poll_uncached().unwrap();
+        src.poll_uncached().unwrap();
+        assert_eq!(*calls.lock().unwrap(), 2);
+    }
+
+    #[test]
+    fn fallback_poll_does_not_cache_active_playback() {
+        let calls = Arc::new(Mutex::new(0));
+        let mut src = BrowserSource {
+            shared: Arc::new(Mutex::new(Shared::default())),
+            fallback: Box::new(CountingSource {
+                calls: Arc::clone(&calls),
+                status: PlaybackStatus::Playing,
+            }),
+            fallback_cache: None,
+        };
+        src.poll_fallback().unwrap();
+        src.poll_fallback().unwrap();
+        assert_eq!(*calls.lock().unwrap(), 2);
+    }
 
     #[test]
     fn youtube_video_ids() {
