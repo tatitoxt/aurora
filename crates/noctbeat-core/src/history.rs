@@ -113,6 +113,38 @@ pub fn play_threshold_ms(duration_ms: u64) -> u64 {
     }
 }
 
+#[derive(Default)]
+struct ArtistAggregate {
+    plays: u64,
+    ms: u64,
+    /// Trimmed spelling -> (plays, ms), so aggregated artists keep the most
+    /// listened human-readable tag rather than whichever variant came first.
+    spellings: BTreeMap<String, (u64, u64)>,
+}
+
+impl ArtistAggregate {
+    fn add(&mut self, artist: &str, ms: u64) {
+        self.plays += 1;
+        self.ms += ms;
+        let spelling = artist.trim();
+        let entry = self.spellings.entry(spelling.to_string()).or_default();
+        entry.0 += 1;
+        entry.1 += ms;
+    }
+
+    fn display_name(&self) -> String {
+        self.spellings
+            .iter()
+            .max_by(|(_, a), (_, b)| a.0.cmp(&b.0).then(a.1.cmp(&b.1)))
+            .map(|(name, _)| name.clone())
+            .unwrap_or_default()
+    }
+}
+
+fn artist_key(artist: &str) -> String {
+    artist.trim().to_lowercase()
+}
+
 impl History {
     pub fn load(path: &Path) -> Self {
         let Ok(text) = std::fs::read_to_string(path) else {
@@ -169,7 +201,7 @@ impl History {
         let mut plays = 0u64;
         let mut total_ms = 0u64;
         let mut tracks: BTreeMap<(String, String), (u64, u64)> = BTreeMap::new();
-        let mut artists: BTreeMap<String, (u64, u64)> = BTreeMap::new();
+        let mut artists: BTreeMap<String, ArtistAggregate> = BTreeMap::new();
         let today = day_for(now_ms);
         let mut by_day: BTreeMap<i64, (u64, u64)> = BTreeMap::new();
         for r in &self.records {
@@ -180,10 +212,11 @@ impl History {
                 .or_default();
             e.0 += 1;
             e.1 += r.ms_listened;
-            if !r.artist.is_empty() {
-                let a = artists.entry(r.artist.clone()).or_default();
-                a.0 += 1;
-                a.1 += r.ms_listened;
+            if !r.artist.trim().is_empty() {
+                artists
+                    .entry(artist_key(&r.artist))
+                    .or_default()
+                    .add(&r.artist, r.ms_listened);
             }
             let d = day_for(r.played_at_ms);
             if d + days as i64 > today {
@@ -204,12 +237,12 @@ impl History {
         top_tracks.sort_by(|a, b| b.plays.cmp(&a.plays).then(b.ms.cmp(&a.ms)));
         top_tracks.truncate(10);
         let mut top_artists: Vec<TopEntry> = artists
-            .into_iter()
-            .map(|(name, (plays, ms))| TopEntry {
-                name,
+            .into_values()
+            .map(|aggregate| TopEntry {
+                name: aggregate.display_name(),
                 sub: String::new(),
-                plays,
-                ms,
+                plays: aggregate.plays,
+                ms: aggregate.ms,
             })
             .collect();
         top_artists.sort_by(|a, b| b.plays.cmp(&a.plays).then(b.ms.cmp(&a.ms)));
@@ -240,12 +273,12 @@ impl History {
         // Same normalization the artist page applies to library tracks:
         // trimmed, Unicode-aware lowercase (eq_ignore_ascii_case would miss
         // whitespace-padded or non-ASCII tags the page groups together).
-        let key = artist.trim().to_lowercase();
+        let key = artist_key(artist);
         let mut plays = 0u64;
         let mut total_ms = 0u64;
         let mut tracks: BTreeMap<String, (u64, u64)> = BTreeMap::new();
         for r in &self.records {
-            if r.artist.trim().to_lowercase() != key {
+            if artist_key(&r.artist) != key {
                 continue;
             }
             plays += 1;
@@ -298,7 +331,7 @@ impl History {
         let mut track_ids = std::collections::HashSet::new();
         let mut artist_names = std::collections::HashSet::new();
         let mut tracks: BTreeMap<(String, String), (u64, u64)> = BTreeMap::new();
-        let mut artists: BTreeMap<String, (u64, u64)> = BTreeMap::new();
+        let mut artists: BTreeMap<String, ArtistAggregate> = BTreeMap::new();
         let mut by_day: BTreeMap<i64, (u64, u64)> = BTreeMap::new();
         for r in &self.records {
             let d = day_for(r.played_at_ms);
@@ -308,18 +341,19 @@ impl History {
             plays += 1;
             total_ms += r.ms_listened;
             track_ids.insert(r.track_id.clone());
-            if !r.artist.is_empty() {
-                artist_names.insert(r.artist.clone());
+            if !r.artist.trim().is_empty() {
+                artist_names.insert(artist_key(&r.artist));
             }
             let e = tracks
                 .entry((r.title.clone(), r.artist.clone()))
                 .or_default();
             e.0 += 1;
             e.1 += r.ms_listened;
-            if !r.artist.is_empty() {
-                let a = artists.entry(r.artist.clone()).or_default();
-                a.0 += 1;
-                a.1 += r.ms_listened;
+            if !r.artist.trim().is_empty() {
+                artists
+                    .entry(artist_key(&r.artist))
+                    .or_default()
+                    .add(&r.artist, r.ms_listened);
             }
             let e = by_day.entry(d).or_default();
             e.0 += 1;
@@ -353,12 +387,12 @@ impl History {
         top_tracks.sort_by(|a, b| b.plays.cmp(&a.plays).then(b.ms.cmp(&a.ms)));
         top_tracks.truncate(5);
         let mut top_artists: Vec<TopEntry> = artists
-            .into_iter()
-            .map(|(name, (plays, ms))| TopEntry {
-                name,
+            .into_values()
+            .map(|aggregate| TopEntry {
+                name: aggregate.display_name(),
                 sub: String::new(),
-                plays,
-                ms,
+                plays: aggregate.plays,
+                ms: aggregate.ms,
             })
             .collect();
         top_artists.sort_by(|a, b| b.plays.cmp(&a.plays).then(b.ms.cmp(&a.ms)));
@@ -504,6 +538,59 @@ mod tests {
         assert_eq!(w.top_tracks[0].plays, 3);
         assert_eq!(w.top_artists[0].name, "Artist X");
         assert!(w.top_tracks.iter().all(|t| t.name != "Song D"));
+    }
+
+    #[test]
+    fn artist_spelling_variants_are_combined_before_top_artist_cutoff() {
+        let day = 20_470 * 86_400_000;
+        let mut h = History::default();
+        for i in 0..10 {
+            for j in 0..10 {
+                h.record(rec(
+                    &format!("o{i}-{j}"),
+                    "Other song",
+                    &format!("Other artist {i}"),
+                    100_000,
+                    day,
+                ));
+            }
+        }
+        for i in 0..7 {
+            h.record(rec(&format!("x{i}"), "Song X", "Artist X", 100_000, day));
+        }
+        for i in 0..6 {
+            h.record(rec(
+                &format!("xs{i}"),
+                "Song X",
+                "  artist x ",
+                100_000,
+                day,
+            ));
+        }
+
+        let s = h.stats(2, day);
+        assert_eq!(s.top_artists[0].name, "Artist X");
+        assert_eq!(s.top_artists[0].plays, 13);
+        assert_eq!(
+            s.top_artists
+                .iter()
+                .filter(|artist| artist.name.trim().eq_ignore_ascii_case("artist x"))
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn wrapped_counts_artist_spelling_variants_as_one_unique_artist() {
+        let day = 20_470 * 86_400_000;
+        let mut h = History::default();
+        h.record(rec("a", "Song A", "Artist X", 100_000, day));
+        h.record(rec("b", "Song B", " artist x ", 100_000, day));
+
+        let w = h.wrapped(day);
+        assert_eq!(w.unique_artists, 1);
+        assert_eq!(w.top_artists.len(), 1);
+        assert_eq!(w.top_artists[0].plays, 2);
     }
 
     #[test]
