@@ -57,6 +57,8 @@ pub(crate) struct AppState {
     /// Small shared cache so alternating tracks/windows do not repeatedly
     /// decode artwork and run k-means for the same image.
     pub(crate) palette_cache: Mutex<PaletteCache>,
+    /// Coalesces simultaneous first-time extractions across webview windows.
+    pub(crate) palette_jobs: Mutex<std::collections::HashMap<String, std::sync::Arc<PaletteJob>>>,
     pub(crate) license_path: PathBuf,
     /// Guards the one authoritative vendor revalidation spawned after the
     /// optimistic startup snapshot, shared by every webview window.
@@ -1613,11 +1615,80 @@ fn palette_out(palette: &Palette) -> PaletteOut {
     }
 }
 
+type PaletteJob = tauri::async_runtime::Mutex<Option<Result<Palette, String>>>;
+
+/// Removes an abandoned keyed job if the leader future is cancelled before
+/// publishing. Without this, a closed/reloaded webview could leave a job
+/// that later callers wait on forever.
+struct PaletteJobCleanup<'a> {
+    jobs: &'a Mutex<std::collections::HashMap<String, std::sync::Arc<PaletteJob>>>,
+    key: String,
+}
+
+impl Drop for PaletteJobCleanup<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut jobs) = self.jobs.lock() {
+            jobs.remove(&self.key);
+        }
+    }
+}
+
 fn cacheable_palette_url(url: &str) -> bool {
     // MPRIS and other external players can reuse a file:// path after replacing
     // its image. Noctbeat's own embedded-artwork cache uses bare content-derived
     // paths instead, so those keys change whenever the image bytes change.
     !url.starts_with("file://")
+}
+
+async fn extract_palette_for_url(url: String) -> Result<Palette, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = fetch_artwork(&url)?;
+        extract_palette_bytes(&bytes).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// First-time palette extraction is fan-in: player, HUD and desktop lyrics
+/// often ask for the same new cover in the same instant. The first caller
+/// performs the one fetch/decode/k-means; simultaneous callers await its
+/// keyed async mutex and receive the same result instead of duplicating it.
+async fn deduped_palette(state: &AppState, artwork_url: String) -> Result<Palette, String> {
+    let (job, leader) = {
+        let mut jobs = state.palette_jobs.lock().map_err(|e| e.to_string())?;
+        if let Some(existing) = jobs.get(&artwork_url) {
+            (existing.clone(), false)
+        } else {
+            let job = std::sync::Arc::new(PaletteJob::new(None));
+            jobs.insert(artwork_url.clone(), job.clone());
+            (job, true)
+        }
+    };
+
+    if !leader {
+        return match job.lock().await.clone() {
+            Some(result) => result,
+            // Only possible if the leader's future was cancelled before it
+            // could publish. Rarely duplicating is safer than failing here.
+            None => extract_palette_for_url(artwork_url).await,
+        };
+    }
+
+    let _cleanup = PaletteJobCleanup {
+        jobs: &state.palette_jobs,
+        key: artwork_url.clone(),
+    };
+    let mut slot = job.lock().await;
+    let result = extract_palette_for_url(artwork_url.clone()).await;
+    if let Ok(palette) = result.as_ref() {
+        state
+            .palette_cache
+            .lock()
+            .map_err(|e| e.to_string())?
+            .insert(artwork_url.clone(), palette.clone());
+    }
+    *slot = Some(result.clone());
+    result
 }
 
 #[tauri::command]
@@ -1635,24 +1706,16 @@ async fn get_palette(
         {
             return Ok(palette_out(&palette));
         }
+        return deduped_palette(&state, artwork_url)
+            .await
+            .map(|palette| palette_out(&palette));
     }
 
-    let fetch_url = artwork_url.clone();
-    let palette = tauri::async_runtime::spawn_blocking(move || {
-        let bytes = fetch_artwork(&fetch_url)?;
-        extract_palette_bytes(&bytes).map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())??;
-
-    if cacheable {
-        state
-            .palette_cache
-            .lock()
-            .map_err(|e| e.to_string())?
-            .insert(artwork_url, palette.clone());
-    }
-    Ok(palette_out(&palette))
+    // file:// artwork may be replaced in place by external players, so it
+    // deliberately remains uncached and undeduplicated.
+    extract_palette_for_url(artwork_url)
+        .await
+        .map(|palette| palette_out(&palette))
 }
 
 fn fetch_artwork(url: &str) -> Result<Vec<u8>, String> {
@@ -3395,6 +3458,7 @@ pub fn run() {
                 std::time::Duration::from_secs(7 * 24 * 3600),
             ),
             palette_cache: Mutex::new(PaletteCache::default()),
+            palette_jobs: Mutex::new(std::collections::HashMap::new()),
             license_path: dir.join("license.json"),
             license_refreshing: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             license_ops: std::sync::Arc::new(Mutex::new(())),
@@ -4210,6 +4274,23 @@ mod tests {
             "/home/me/.local/share/noctbeat/art/ab12-100.img"
         ));
         assert!(cacheable_palette_url("https://images.example/cover.jpg"));
+    }
+
+    #[test]
+    fn cancelled_palette_leader_removes_its_job_key() {
+        let jobs: Mutex<std::collections::HashMap<String, std::sync::Arc<PaletteJob>>> =
+            Mutex::new(std::collections::HashMap::new());
+        let key = "https://images.example/cover.jpg".to_string();
+        jobs.lock()
+            .unwrap()
+            .insert(key.clone(), std::sync::Arc::new(PaletteJob::new(None)));
+        {
+            let _cleanup = PaletteJobCleanup {
+                jobs: &jobs,
+                key: key.clone(),
+            };
+        }
+        assert!(jobs.lock().unwrap().is_empty());
     }
 
     #[test]
