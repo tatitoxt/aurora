@@ -22,7 +22,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
 
-  core-platform-check:
+  platform-check:
     strategy:
       fail-fast: false
       matrix:
@@ -32,10 +32,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      # Platform media backends are cfg-gated on Linux CI. Native cargo
-      # checks keep macOS osascript and Windows SMTC compiling without paying
-      # for full Tauri bundling on every PR.
+      # Platform backends and window/shell code are cfg-gated on Linux CI.
+      # Native cargo checks keep macOS and Windows compiling without paying
+      # for installer bundling on every PR.
       - run: cargo check -p noctbeat-core
+      - run: cargo check -p noctbeat
 
   frontend:
     runs-on: ubuntu-latest
