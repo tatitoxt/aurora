@@ -816,22 +816,24 @@ fn atomic_write_text(path: &Path, text: &str) -> std::io::Result<()> {
 /// not rewritten and the actual replacement is atomic to avoid a truncated
 /// resume file if the app dies mid-write.
 fn write_session(state: &AppState) {
-    let snapshot = {
-        let Ok(p) = state.player.lock() else { return };
-        let (items, index, position_ms, repeat, shuffle) = p.session();
-        if items.is_empty() {
-            None
-        } else {
-            Some(SessionState {
-                items: items.to_vec(),
-                index,
-                position_ms,
-                repeat,
-                shuffle,
-            })
-        }
-    };
+    // Capture inside the writer lock: a stalled periodic save must not write
+    // an older queue after the exit flush has already persisted a newer one.
     if let Ok(mut writer) = state.session_writer.lock() {
+        let snapshot = {
+            let Ok(p) = state.player.lock() else { return };
+            let (items, index, position_ms, repeat, shuffle) = p.session();
+            if items.is_empty() {
+                None
+            } else {
+                Some(SessionState {
+                    items: items.to_vec(),
+                    index,
+                    position_ms,
+                    repeat,
+                    shuffle,
+                })
+            }
+        };
         writer.write(&state.session_path, snapshot);
     }
 }
