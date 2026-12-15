@@ -1939,6 +1939,33 @@ button, input, select, textarea { font-family: var(--ui); }
 .lib__artist:hover { color: var(--text); }
 .lib__add:hover, .stats__clear:hover { border-color: rgba(255, 255, 255, 0.5); }
 
+
+/* Long catalog/queue lists keep every row in the DOM for selection,
+   drag ordering and find-in-page, but Chromium can skip layout/paint work
+   for rows far outside the viewport. `auto` preserves the last measured
+   size once a row has rendered, so this is a rendering optimization rather
+   than virtualization. */
+.lib__row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 44px;
+}
+.lib__trow {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 26px;
+}
+.tops__row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 34px;
+}
+.fs__qrow {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 46px;
+}
+.srch__row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 50px;
+}
+
 /* ---------- Design system v2.1: tabs, numbered rows, spacing ---------- */
 .settings > .stat-cards, .settings > .panel, .settings > .stats__clear { margin-top: var(--sp-3); }
 .stat-cards { gap: var(--sp-2); }
