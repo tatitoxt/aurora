@@ -30,10 +30,20 @@ export function togglePreview(url: string, volume = 0.6) {
   } else {
     a.src = url;
     a.volume = volume;
-    void a.play().catch(() => {
-      current = null;
-    });
     current = url;
+    try {
+      void a.play().catch(() => {
+        // Autoplay policy can reject the preview. Clear only this request:
+        // a slower rejection must not erase a newer preview the user started.
+        if (current === url) {
+          current = null;
+          emit();
+        }
+      });
+    } catch {
+      // Older/embedded media implementations can throw synchronously.
+      if (current === url) current = null;
+    }
   }
   emit();
 }
