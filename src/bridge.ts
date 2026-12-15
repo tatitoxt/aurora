@@ -590,7 +590,7 @@ export function asyncSubscription(start: () => Promise<() => void>): () => void 
   };
 }
 
-export function subscribe<T>(event: "now-playing" | "energy" | "settings" | "queue" | "listen" | "fullscreen" | "license" | "ext-status" | "volume" | "history", cb: (p: T) => void): () => void {
+export function subscribe<T>(event: "now-playing" | "energy" | "settings" | "queue" | "listen" | "fullscreen" | "license" | "ext-status" | "volume" | "history" | "library", cb: (p: T) => void): () => void {
   if (isTauri()) {
     return asyncSubscription(() =>
       import("@tauri-apps/api/event").then(({ listen }) =>

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useT } from "../../i18n";
 import { buildDailyMixes, mixDateKey } from "../../dailymix";
-import type { QueueItem } from "../../bridge";
+import { subscribe, type QueueItem } from "../../bridge";
 import {
   bridge,
   type PlaylistFile,
@@ -65,19 +65,32 @@ export default function HomeView({
   const [library, setLibrary] = useState<QueueItem[]>([]);
   useEffect(() => {
     let live = true;
-    void bridge
-      .libraryTracks()
-      .then((items) => {
-        if (live) setLibrary(items);
-      })
-      .catch(() => {});
+    const load = () =>
+      void bridge
+        .libraryTracks()
+        .then((items) => {
+          if (live) setLibrary(items);
+        })
+        .catch(() => {});
+    load();
+    /* A rescan can move or delete files; the backend announces it so
+       mixes never point at paths that no longer exist. */
+    const off = subscribe<number>("library", () => load());
     return () => {
       live = false;
+      off();
     };
   }, []);
+  /* Mixes rotate at local midnight even when home stays open overnight:
+     the key is state, refreshed by a slow interval. */
+  const [day, setDay] = useState(mixDateKey);
+  useEffect(() => {
+    const id = window.setInterval(() => setDay(mixDateKey()), 60_000);
+    return () => window.clearInterval(id);
+  }, []);
   const mixes = useMemo(
-    () => buildDailyMixes(library, stats, mixDateKey()),
-    [library, stats],
+    () => buildDailyMixes(library, stats, day),
+    [library, stats, day],
   );
   return (
 <>
