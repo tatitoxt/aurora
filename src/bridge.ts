@@ -565,6 +565,14 @@ function emitMock(event: string, payload: unknown) {
   listeners.get(event)?.forEach((cb) => cb(payload));
 }
 
+/* The browser demo derives its fake Recently Played list from the demo
+   queue, so queue mutations must invalidate both views. Real history is
+   backend-owned and is not affected by queue edits. */
+function emitMockQueueMutation() {
+  emitMock("queue", mockQueueState());
+  emitMock("history", true);
+}
+
 let mockListen: ListenStatus = {
   hosting: false,
   hostAddr: null,
@@ -830,7 +838,7 @@ export const bridge = {
   clearQueue: () => {
     if (isTauri()) return invokeCmd<null>("clear_queue");
     mock.playlist = [];
-    emitMock("queue", mockQueueState());
+    emitMockQueueMutation();
     return Promise.resolve(null);
   },
   queueRemove: (index: number): Promise<null> => {
@@ -838,7 +846,7 @@ export const bridge = {
     if (index !== mock.index) {
       mock.playlist.splice(index, 1);
       if (index < mock.index) mock.index -= 1;
-      emitMock("queue", mockQueueState());
+      emitMockQueueMutation();
     }
     return Promise.resolve(null);
   },
@@ -850,7 +858,7 @@ export const bridge = {
       if (mock.index === from) mock.index = to;
       else if (from < to && mock.index > from && mock.index <= to) mock.index -= 1;
       else if (to < from && mock.index >= to && mock.index < from) mock.index += 1;
-      emitMock("queue", mockQueueState());
+      emitMockQueueMutation();
     }
     return Promise.resolve(null);
   },
@@ -885,7 +893,7 @@ export const bridge = {
     mock.positionMs = 0;
     mock.anchor = Date.now();
     mock.status = "playing";
-    emitMock("queue", mockQueueState());
+    emitMockQueueMutation();
     return Promise.resolve(null);
   },
   resolveVideo: (artist: string, title: string): Promise<string | null> =>
@@ -1017,7 +1025,7 @@ export const bridge = {
       );
       imported++;
     }
-    emitMock("queue", mockQueueState());
+    emitMockQueueMutation();
     return Promise.resolve({ imported, remote, missing: 0 });
   },
   /** Write the queue as an .m3u8 in the music folder; returns the path. */
