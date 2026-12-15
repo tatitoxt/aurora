@@ -10,7 +10,11 @@ const liveListeners = new Set<NowPlayingListener>();
 let latestNowPlaying: NowPlaying | null = null;
 let newestStoreStamp = 0;
 let stopLiveSubscription: (() => void) | null = null;
+let initialRetryTimer: ReturnType<typeof setTimeout> | null = null;
 let liveGeneration = 0;
+
+const INITIAL_RETRY_ATTEMPTS = 50;
+const INITIAL_RETRY_MS = 100;
 
 function publishNowPlaying(n: NowPlaying, initial = false) {
   // The initial command response can be delivered after a newer event. Event
@@ -24,17 +28,31 @@ function publishNowPlaying(n: NowPlaying, initial = false) {
 function startNowPlayingStore() {
   if (stopLiveSubscription) return;
   const generation = ++liveGeneration;
-  void bridge
-    .getNowPlaying()
-    .then((n) => {
-      if (generation === liveGeneration) publishNowPlaying(n, true);
-    })
-    .catch(() => {});
+  const loadInitial = (attempt: number) => {
+    void bridge
+      .getNowPlaying()
+      .then((n) => {
+        if (generation === liveGeneration) publishNowPlaying(n, true);
+      })
+      .catch(() => {
+        /* Cold native startup can route the first command before Tauri's IPC
+         * handler is ready. Playing snapshots emit only on meaningful metadata
+         * changes now, so dropping that one snapshot can leave the UI idle
+         * forever; retry briefly while this webview still needs the stream. */
+        if (generation !== liveGeneration || attempt + 1 >= INITIAL_RETRY_ATTEMPTS) {
+          return;
+        }
+        initialRetryTimer = setTimeout(() => loadInitial(attempt + 1), INITIAL_RETRY_MS);
+      });
+  };
+  loadInitial(0);
   stopLiveSubscription = subscribe<NowPlaying>("now-playing", publishNowPlaying);
 }
 
 function stopNowPlayingStore() {
   liveGeneration += 1;
+  if (initialRetryTimer) clearTimeout(initialRetryTimer);
+  initialRetryTimer = null;
   stopLiveSubscription?.();
   stopLiveSubscription = null;
   latestNowPlaying = null;

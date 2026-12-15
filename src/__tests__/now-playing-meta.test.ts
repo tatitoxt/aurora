@@ -59,6 +59,16 @@ describe("useNowPlayingMeta", () => {
     unmount();
   });
 
+  it("retries a transient cold-start initial snapshot failure", async () => {
+    const spy = vi
+      .spyOn(bridge, "getNowPlaying")
+      .mockRejectedValueOnce(new Error("IPC handler not ready"));
+    const off = subscribeNowPlaying(() => {});
+
+    await waitFor(() => expect(spy).toHaveBeenCalledTimes(2), { timeout: 1_000 });
+    off();
+  });
+
   it("marks the shared snapshot as initial and stream updates as live", async () => {
     vi.spyOn(bridge, "getNowPlaying").mockResolvedValue({
       ...base,
