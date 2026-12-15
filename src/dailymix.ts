@@ -50,17 +50,15 @@ function shuffled<T>(items: T[], rand: () => number): T[] {
   return out;
 }
 
-/* Deterministically weave two lists proportional to their remaining
-   lengths, so the seed artist dominates without forming one solid block. */
-function weave<T>(a: T[], b: T[], rand: () => number): T[] {
+/* Strict alternation, seed artist first: every prefix of the result —
+   including the trimmed 40-track mix — keeps the seed at least level
+   with all filler combined. The tracks inside each side are already
+   shuffled, so the alternation pattern itself is inaudible. */
+function weave<T>(a: T[], b: T[]): T[] {
   const out: T[] = [];
-  let i = 0;
-  let j = 0;
-  while (i < a.length || j < b.length) {
-    const ra = a.length - i;
-    const rb = b.length - j;
-    if (rb === 0 || (ra > 0 && rand() < ra / (ra + rb))) out.push(a[i++]);
-    else out.push(b[j++]);
+  for (let k = 0; k < a.length || k < b.length; k++) {
+    if (k < a.length) out.push(a[k]);
+    if (k < b.length) out.push(b[k]);
   }
   return out;
 }
@@ -120,16 +118,21 @@ export function buildDailyMixes(
       arr.push(it);
       fillerPools.set(artistOf(it), arr);
     }
+    /* Index-walked round-robin that stops as soon as the mix has all
+       the filler it can use — at most one per seed track, and never
+       more than the 40-track mix length. shift()-walking every pool to
+       exhaustion was quadratic on large uneven libraries. */
     const rest: QueueItem[] = [];
     {
       const pools = shuffled([...fillerPools.values()], rand);
+      const pos = pools.map(() => 0);
+      const need = Math.min(own.length, 40);
       let added = true;
-      while (added) {
+      while (added && rest.length < need) {
         added = false;
-        for (const pool of pools) {
-          const next = pool.shift();
-          if (next) {
-            rest.push(next);
+        for (let p = 0; p < pools.length && rest.length < need; p++) {
+          if (pos[p] < pools[p].length) {
+            rest.push(pools[p][pos[p]++]);
             added = true;
           }
         }
@@ -138,8 +141,8 @@ export function buildDailyMixes(
     /* Filler never outnumbers the seed's own tracks: the mix is named
        after that artist, so they must not become a minority in it — and
        a huge library can't drown them out either. */
-    const filler = rest.slice(0, own.length);
-    const tracks = weave(own, filler, rand).slice(0, 40);
+    const filler = rest;
+    const tracks = weave(own, filler).slice(0, 40);
 
     const freq = new Map<string, number>();
     for (const tr of tracks) {
