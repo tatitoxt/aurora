@@ -85,6 +85,7 @@ function collect() {
     artworkUrl: art,
     durationMs: el && isFinite(el.duration) ? Math.round(el.duration * 1000) : 0,
     positionMs: el ? Math.round(el.currentTime * 1000) : 0,
+    playbackRate: el ? el.playbackRate : 1,
     playing: el ? !el.paused : false,
     url: location.href,
   };

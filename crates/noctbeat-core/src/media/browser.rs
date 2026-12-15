@@ -25,6 +25,7 @@ const MAX_BODY: usize = 64 * 1024;
 struct TabState {
     np: NowPlaying,
     received_at: Instant,
+    playback_rate: f32,
     /// YouTube video id when the tab is a watch page (official embed backdrop).
     video_id: Option<String>,
 }
@@ -63,7 +64,8 @@ pub fn provider_id(host: &str) -> &'static str {
 fn extrapolated_tab_np(t: &TabState, now: Instant) -> NowPlaying {
     let mut np = t.np.clone();
     if np.status == PlaybackStatus::Playing {
-        np.position_ms += now.saturating_duration_since(t.received_at).as_millis() as u64;
+        let elapsed_ms = now.saturating_duration_since(t.received_at).as_millis() as f32;
+        np.position_ms += (elapsed_ms * t.playback_rate).round() as u64;
     }
     np
 }
@@ -205,6 +207,7 @@ struct Update {
     artwork_url: Option<String>,
     duration_ms: Option<u64>,
     position_ms: Option<u64>,
+    playback_rate: Option<f32>,
     playing: Option<bool>,
     url: Option<String>,
 }
@@ -244,6 +247,11 @@ fn youtube_video_id(url: &str) -> Option<String> {
 fn apply_update(s: &mut Shared, u: Update) {
     let key = tab_key(&u);
     let video_id = u.url.as_deref().and_then(youtube_video_id);
+    let playback_rate = u
+        .playback_rate
+        .filter(|r| r.is_finite() && *r > 0.0)
+        .unwrap_or(1.0)
+        .clamp(0.0625, 16.0);
     let provider = u.provider.clone().unwrap_or_else(|| "browser".into());
     let title = u.title.clone().unwrap_or_default();
     let artist = u.artist.clone().unwrap_or_default();
@@ -280,6 +288,7 @@ fn apply_update(s: &mut Shared, u: Update) {
         TabState {
             np,
             received_at: Instant::now(),
+            playback_rate,
             video_id,
         },
     );
@@ -474,6 +483,7 @@ mod tests {
             artwork_url: Some("https://i/art.jpg".into()),
             duration_ms: Some(200_000),
             position_ms: Some(1_000),
+            playback_rate: Some(1.0),
             playing: Some(playing),
             url: None,
         }
@@ -500,6 +510,28 @@ mod tests {
         let later = t.received_at + Duration::from_millis(1_500);
         let np = extrapolated_tab_np(t, later);
         assert_eq!(np.position_ms, 2_500);
+    }
+
+    #[test]
+    fn playback_rate_scales_position_extrapolation() {
+        let mut s = empty_shared();
+        let mut u = update("youtube.com", "Half speed", true);
+        u.playback_rate = Some(0.5);
+        apply_update(&mut s, u);
+        let (_, t) = s.active().unwrap();
+        let later = t.received_at + Duration::from_millis(1_500);
+        let np = extrapolated_tab_np(t, later);
+        assert_eq!(np.position_ms, 1_750);
+    }
+
+    #[test]
+    fn invalid_playback_rate_falls_back_to_normal_speed() {
+        let mut s = empty_shared();
+        let mut u = update("youtube.com", "Bad rate", true);
+        u.playback_rate = Some(f32::NAN);
+        apply_update(&mut s, u);
+        let (_, t) = s.active().unwrap();
+        assert_eq!(t.playback_rate, 1.0);
     }
 
     #[test]
