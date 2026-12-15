@@ -254,6 +254,11 @@ struct ListenTracker {
     /// Private session: playback remains audible, but no part of it may be
     /// converted into a persisted PlayRecord.
     private: bool,
+    /// Current playback identity observed while private mode is on.
+    private_track_id: Option<String>,
+    /// Track whose pre-toggle position must not be re-credited when private
+    /// mode ends mid-playback.
+    suppress_head_start_for: Option<String>,
 }
 
 impl ListenTracker {
@@ -271,6 +276,12 @@ impl ListenTracker {
     /// it starts accounting cleanly at the next observed playback state.
     fn set_private(&mut self, private: bool) {
         if self.private != private {
+            if private {
+                self.private_track_id = self.track.as_ref().map(|t| t.id.clone());
+                self.suppress_head_start_for = None;
+            } else {
+                self.suppress_head_start_for = self.private_track_id.take();
+            }
             self.private = private;
             self.clear_listen();
         }
@@ -285,6 +296,7 @@ impl ListenTracker {
         path: &std::path::Path,
     ) -> bool {
         if self.private {
+            self.private_track_id = np.track.as_ref().map(|t| t.id.clone());
             return false;
         }
         // The elapsed interval belongs to the state observed at its start.
@@ -297,6 +309,7 @@ impl ListenTracker {
         // Stopped (even with track metadata still attached) ends the
         // listen: flush it and stay idle instead of buffering forever.
         if np.status == PlaybackStatus::Stopped {
+            self.suppress_head_start_for = None;
             let flushed = self.flush(hist, path);
             self.ms = 0;
             return flushed;
@@ -324,19 +337,32 @@ impl ListenTracker {
             self.was_playing = false;
         }
         let playing = np.status == PlaybackStatus::Playing && np.track.is_some();
+        let suppressing_private_head_start = self
+            .suppress_head_start_for
+            .as_deref()
+            .is_some_and(|id| np.track.as_ref().is_some_and(|t| t.id == id));
+        if self.suppress_head_start_for.is_some() && !suppressing_private_head_start {
+            self.suppress_head_start_for = None;
+        }
         // A newly discovered track may have started partway through the idle
         // poll. Near-zero positions recover that genuinely audible head start;
         // rewound repeats/scrubs are excluded so their seek destination does
-        // not count as listening, and mid-track joins stay conservative.
+        // not count as listening, and mid-track joins stay conservative. The
+        // first public observation after private mode is different: everything
+        // before the toggle was private and must not be re-credited.
         if playing && !self.was_playing && !same_track {
-            let rate = if np.playback_rate.is_finite() && np.playback_rate > 0.0 {
-                np.playback_rate as f64
+            if suppressing_private_head_start {
+                self.suppress_head_start_for = None;
             } else {
-                1.0
-            };
-            let audible_ms = reported_pos as f64 / rate;
-            if audible_ms <= 2_000.0 {
-                self.ms += audible_ms as u64;
+                let rate = if np.playback_rate.is_finite() && np.playback_rate > 0.0 {
+                    np.playback_rate as f64
+                } else {
+                    1.0
+                };
+                let audible_ms = reported_pos as f64 / rate;
+                if audible_ms <= 2_000.0 {
+                    self.ms += audible_ms as u64;
+                }
             }
         }
         self.was_playing = playing;
@@ -4787,6 +4813,35 @@ mod tests {
         }
         let stopped = tracker_now_playing(16_000, PlaybackStatus::Stopped, None);
         assert!(!tracker.update(&stopped, 200, &hist, &path));
+        assert!(hist.lock().unwrap().records.is_empty());
+    }
+
+    #[test]
+    fn leaving_private_session_does_not_recredit_private_head_start() {
+        let dir = std::env::temp_dir().join(format!("noctbeat-listen-private-head-{}", now_ms()));
+        let hist = Mutex::new(History::default());
+        let path = dir.join("history.json");
+        let mut tracker = ListenTracker::default();
+        let mut np = tracker_now_playing(0, PlaybackStatus::Playing, None);
+        if let Some(track) = np.track.as_mut() {
+            track.duration_ms = 2_000;
+        }
+
+        tracker.set_private(true);
+        for position in [0, 400, 800, 1_200, 1_600] {
+            np.position_ms = position;
+            assert!(!tracker.update(&np, 200, &hist, &path));
+        }
+        tracker.set_private(false);
+
+        np.position_ms = 1_600;
+        assert!(!tracker.update(&np, 200, &hist, &path));
+        assert_eq!(tracker.ms, 0);
+        np.position_ms = 1_800;
+        assert!(!tracker.update(&np, 200, &hist, &path));
+        assert_eq!(tracker.ms, 200);
+        np.status = PlaybackStatus::Stopped;
+        assert!(!tracker.update(&np, 200, &hist, &path));
         assert!(hist.lock().unwrap().records.is_empty());
     }
 
