@@ -5,6 +5,7 @@ import { useNowPlayingMeta } from "../useNowPlayingMeta";
 import { formatDuration, formatTime, metadataKey } from "../lib";
 import { useI18n } from "../i18n";
 import ArtBackdrop from "../ArtBackdrop";
+import { startArtistRadio } from "../autoplay";
 
 
 interface AlbumGroup {
@@ -116,9 +117,23 @@ export default function Artist() {
           </span>
         </div>
         {items.length > 0 && (
-          <button className="art__playAll" onClick={() => play(popular, 0)}>
-            ▸ {t("brw.play")}
-          </button>
+          <span className="art__actions">
+            <button className="art__playAll" onClick={() => play(popular, 0)}>
+              ▸ {t("brw.play")}
+            </button>
+            <button
+              className="art__radio"
+              title={t("art.radioHint")}
+              onClick={() => {
+                setError("");
+                const seed = popular[0];
+                if (!seed) return;
+                startArtistRadio(seed).catch((e) => setError(String(e)));
+              }}
+            >
+              {t("art.radio")}
+            </button>
+          </span>
         )}
         {covers.length > 1 && (
           <div className="art__collage">
