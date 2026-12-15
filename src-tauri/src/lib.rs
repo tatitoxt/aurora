@@ -2658,6 +2658,7 @@ fn flush_position(
     pending: &Mutex<Option<((i32, i32), std::time::Instant)>>,
     read: impl Fn(&Settings) -> Option<(i32, i32)>,
     write: impl Fn(&mut Settings, (i32, i32)),
+    force: bool,
 ) {
     let state = app.state::<AppState>();
     let pos = {
@@ -2665,7 +2666,7 @@ fn flush_position(
             return;
         };
         match *p {
-            Some((pos, at)) if at.elapsed() > std::time::Duration::from_millis(300) => pos,
+            Some((pos, at)) if force || at.elapsed() > std::time::Duration::from_millis(300) => pos,
             _ => return,
         }
     };
@@ -2691,6 +2692,7 @@ fn flush_hud_position(app: &tauri::AppHandle) {
         &state.hud_pos_pending,
         |s| s.hud_position,
         |s, p| s.hud_position = Some(p),
+        false,
     );
 }
 
@@ -2701,6 +2703,7 @@ fn flush_desk_lyrics_position(app: &tauri::AppHandle) {
         &state.desk_lyrics_pos_pending,
         |s| s.desk_lyrics_position,
         |s, p| s.desk_lyrics_position = Some(p),
+        false,
     );
 }
 
@@ -4046,8 +4049,22 @@ pub fn run() {
                 if let Ok(mut t) = state.listen.lock() {
                     t.flush(&state.history, &state.history_path);
                 };
-                // Final position/settings flush — periodic saves can lag a
-                // few hundred milliseconds behind an abrupt quit.
+                // Final position/settings flush — debounced periodic saves can
+                // lag behind an abrupt quit even after their debounce expired.
+                flush_position(
+                    app,
+                    &state.hud_pos_pending,
+                    |s| s.hud_position,
+                    |s, p| s.hud_position = Some(p),
+                    true,
+                );
+                flush_position(
+                    app,
+                    &state.desk_lyrics_pos_pending,
+                    |s| s.desk_lyrics_position,
+                    |s, p| s.desk_lyrics_position = Some(p),
+                    true,
+                );
                 write_deferred_settings(&state, true);
                 write_session(&state);
             }
