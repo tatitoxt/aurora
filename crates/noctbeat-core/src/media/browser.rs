@@ -20,6 +20,11 @@ use super::{now_ms, Control, MediaError, NowPlaying, NowPlayingSource, PlaybackS
 pub const PORT: u16 = 17893;
 /// A snapshot older than this counts as "tab went quiet".
 const STALE: Duration = Duration::from_millis(4_000);
+/// Extrapolation is a prediction, not evidence that playback advanced. Cap it
+/// below the listening-history rewind threshold so buffering or a quick pause
+/// cannot create a large false backwards correction; exact reports still
+/// provide the real position and large genuine repeats remain detectable.
+const MAX_EXTRAPOLATED_ADVANCE_MS: u64 = 1_500;
 const MAX_BODY: usize = 64 * 1024;
 
 struct TabState {
@@ -65,7 +70,8 @@ fn extrapolated_tab_np(t: &TabState, now: Instant) -> NowPlaying {
     let mut np = t.np.clone();
     if np.status == PlaybackStatus::Playing {
         let elapsed_ms = now.saturating_duration_since(t.received_at).as_millis() as f32;
-        let advance_ms = (elapsed_ms * t.playback_rate).round() as u64;
+        let advance_ms =
+            ((elapsed_ms * t.playback_rate).round() as u64).min(MAX_EXTRAPOLATED_ADVANCE_MS);
         np.position_ms += advance_ms;
         np.position_estimated = advance_ms > 0;
     }
@@ -526,6 +532,18 @@ mod tests {
         let later = t.received_at + Duration::from_millis(1_500);
         let np = extrapolated_tab_np(t, later);
         assert_eq!(np.position_ms, 1_750);
+    }
+
+    #[test]
+    fn extrapolated_advance_is_capped_below_rewind_detection() {
+        let mut s = empty_shared();
+        let mut u = update("youtube.com", "Fast", true);
+        u.playback_rate = Some(16.0);
+        apply_update(&mut s, u);
+        let (_, t) = s.active().unwrap();
+        let later = t.received_at + Duration::from_millis(1_500);
+        let np = extrapolated_tab_np(t, later);
+        assert_eq!(np.position_ms, 1_000 + MAX_EXTRAPOLATED_ADVANCE_MS);
     }
 
     #[test]
