@@ -436,7 +436,13 @@ impl TagCache {
         if !valid {
             return None;
         }
-        self.entries.get(path).map(|cached| cached.track.clone())
+        let hit = self.entries.get(path).map(|cached| cached.track.clone());
+        if hit.is_some() && self.entries.len() == MAX_TAG_CACHE_ENTRIES {
+            // Hits in a full cache affect the next eviction. Persist that
+            // recency after scans even when no entry was added or removed.
+            self.dirty = true;
+        }
+        hit
     }
 
     /// Tags for one file, re-probing only when its file metadata changed.
@@ -766,8 +772,13 @@ mod tests {
                     test_track(&format!("Track {i}")),
                 );
             }
-            assert!(cache.cached_track(&first, &test_stamp()).is_some());
             cache.persist().unwrap();
+        }
+        {
+            let mut cache = TagCache::persistent(&cache_file);
+            cache.ensure_persisted_loaded();
+            assert!(cache.cached_track(&first, &test_stamp()).is_some());
+            cache.persist_after_scan();
         }
         {
             let mut cache = TagCache::persistent(&cache_file);
