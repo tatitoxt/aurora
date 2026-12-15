@@ -7,6 +7,8 @@ import { render, screen, fireEvent } from "@testing-library/react";
 import DlgModal from "../pages/browse/DlgModal";
 import CtxMenu from "../pages/browse/CtxMenu";
 import Rail from "../pages/browse/Rail";
+import HomeView from "../pages/browse/HomeView";
+import { MemoryRouter } from "react-router-dom";
 
 afterEach(cleanup);
 
@@ -142,5 +144,78 @@ describe("Rail drop guard", () => {
     // flash only fires when the backend reports n > 0 — a rejected
     // payload must never reach it
     expect(addSpy).not.toHaveBeenCalled();
+  });
+});
+
+
+describe("HomeView cards", () => {
+  const base = {
+    jumpTiles: [],
+    recent: [],
+    playRecent: () => {},
+    recArt: () => undefined,
+    queue: { items: [], currentIndex: null },
+    liked: [],
+    playLiked: () => {},
+    plArts: {},
+    go: () => {},
+  };
+
+  it("keeps artist open/play actions as sibling buttons", () => {
+    const go = vi.fn();
+    const playExternal = vi.fn();
+    render(
+      <MemoryRouter>
+        <HomeView
+          {...base}
+          stats={{
+            totalMs: 0,
+            plays: 0,
+            topTracks: [],
+            topArtists: [{ name: "A", sub: "", plays: 1, ms: 1 }],
+            days: [],
+          }}
+          playExternal={playExternal}
+          playlists={[]}
+          openPlaylist={() => {}}
+          playPlaylist={() => {}}
+          go={go}
+        />
+      </MemoryRouter>,
+    );
+    const open = screen.getByRole("button", { name: "A" });
+    const play = screen.getByRole("button", { name: /play a/i });
+    expect(open.contains(play)).toBe(false);
+    fireEvent.click(play);
+    expect(playExternal).toHaveBeenCalledWith("A");
+    expect(go).not.toHaveBeenCalled();
+    fireEvent.click(open);
+    expect(go).toHaveBeenCalledWith("ar:A");
+  });
+
+  it("keeps playlist open/play actions as sibling buttons", () => {
+    const openPlaylist = vi.fn();
+    const playPlaylist = vi.fn();
+    const pl = { name: "Mix", path: "/p/mix.m3u" };
+    render(
+      <MemoryRouter>
+        <HomeView
+          {...base}
+          stats={null}
+          playExternal={() => {}}
+          playlists={[pl]}
+          openPlaylist={openPlaylist}
+          playPlaylist={playPlaylist}
+        />
+      </MemoryRouter>,
+    );
+    const open = screen.getByRole("button", { name: "Mix" });
+    const play = screen.getByRole("button", { name: /play mix/i });
+    expect(open.contains(play)).toBe(false);
+    fireEvent.click(play);
+    expect(playPlaylist).toHaveBeenCalledWith(pl);
+    expect(openPlaylist).not.toHaveBeenCalled();
+    fireEvent.click(open);
+    expect(openPlaylist).toHaveBeenCalledWith(pl);
   });
 });

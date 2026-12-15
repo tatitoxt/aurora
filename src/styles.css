@@ -2534,12 +2534,23 @@ select { color-scheme: dark; }
   background: none; color: var(--text); font: inherit; cursor: pointer;
   text-align: left; text-decoration: none; min-width: 0;
 }
-.brw__card:hover { background: var(--surface-1); border-color: var(--hair); }
+.brw__card:hover, .brw__card:focus-within { background: var(--surface-1); border-color: var(--hair); }
+/* Full-card primary action. This overlay keeps the secondary play button
+   as a sibling instead of nesting interactive controls. */
+.brw__cardhit {
+  position: absolute; inset: 0; z-index: 1;
+  border: none; padding: 0; border-radius: inherit;
+  background: transparent; cursor: pointer;
+}
+.brw__cardhit:focus-visible {
+  outline: 2px solid var(--sys-accent, rgba(255, 255, 255, 0.55));
+  outline-offset: -2px;
+}
 /* Bottom of the square art is ~51px from the card's bottom edge
    (8px pad + 14px subtitle + 6px + 17px title + 6px); center the
    38px bubble on that edge. */
 .brw__cardplay {
-  position: absolute; right: 14px; bottom: 40px;
+  position: absolute; right: 14px; bottom: 40px; z-index: 2;
   width: 38px; height: 38px; display: grid; place-items: center;
   border: none; padding: 0; font: inherit;
   border-radius: 50%; background: #fff; color: var(--ink);
