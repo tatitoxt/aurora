@@ -228,6 +228,12 @@ pub(crate) fn tag_track_cached(state: &AppState, path: &std::path::Path) -> Trac
 
 /// Accumulates wall-clock listening per track; on change/stop the stretch
 /// becomes a PlayRecord once it passes `play_threshold_ms`.
+/// One normal poll interval can straddle a pause/track end, so listening
+/// credit is approximate. It is still capped at the scheduler's longest
+/// normal interval: without that, a suspended machine could turn hours of
+/// sleep into listening time on its first post-wake sample.
+const MAX_LISTEN_TICK_MS: u64 = 1_000;
+
 #[derive(Default)]
 struct ListenTracker {
     track: Option<Track>,
@@ -247,6 +253,13 @@ impl ListenTracker {
         hist: &Mutex<History>,
         path: &std::path::Path,
     ) -> bool {
+        // The elapsed interval belongs to the state observed at its start.
+        // Crediting it before boundary/stop handling both avoids counting an
+        // idle lead-in (the previous state was not playing) and preserves the
+        // final interval when a short track reaches its end between polls.
+        if self.was_playing {
+            self.ms += tick_ms.min(MAX_LISTEN_TICK_MS);
+        }
         // Stopped (even with track metadata still attached) ends the
         // listen: flush it and stay idle instead of buffering forever.
         if np.status == PlaybackStatus::Stopped {
@@ -277,23 +290,19 @@ impl ListenTracker {
             self.was_playing = false;
         }
         let playing = np.status == PlaybackStatus::Playing && np.track.is_some();
-        if playing {
-            if self.was_playing {
-                self.ms += tick_ms;
-            } else if boundary {
-                // The first playing sample may arrive a whole idle poll after
-                // the track started. Positions near zero tell us how much of
-                // that track was actually audible; positions farther in may be
-                // a mid-track join and must not become instant listening time.
-                let rate = if np.playback_rate.is_finite() && np.playback_rate > 0.0 {
-                    np.playback_rate as f64
-                } else {
-                    1.0
-                };
-                let audible_ms = reported_pos as f64 / rate;
-                if audible_ms <= 2_000.0 {
-                    self.ms += audible_ms as u64;
-                }
+        // A newly discovered track may have started partway through the idle
+        // poll. Near-zero positions recover that genuinely audible head start;
+        // rewound repeats/scrubs are excluded so their seek destination does
+        // not count as listening, and mid-track joins stay conservative.
+        if playing && !self.was_playing && !same_track {
+            let rate = if np.playback_rate.is_finite() && np.playback_rate > 0.0 {
+                np.playback_rate as f64
+            } else {
+                1.0
+            };
+            let audible_ms = reported_pos as f64 / rate;
+            if audible_ms <= 2_000.0 {
+                self.ms += audible_ms as u64;
             }
         }
         self.was_playing = playing;
@@ -4651,13 +4660,50 @@ mod tests {
         assert_eq!(tracker.ms, 200);
 
         let paused = tracker_now_playing(200, PlaybackStatus::Paused, None);
-        assert!(!tracker.update(&paused, 1_000, &hist, &path));
+        assert!(!tracker.update(&paused, 200, &hist, &path));
+        assert_eq!(tracker.ms, 400);
         let resumed = tracker_now_playing(200, PlaybackStatus::Playing, None);
         assert!(!tracker.update(&resumed, 1_000, &hist, &path));
-        assert_eq!(tracker.ms, 200);
+        assert_eq!(tracker.ms, 400);
         let progressed = tracker_now_playing(400, PlaybackStatus::Playing, None);
         assert!(!tracker.update(&progressed, 200, &hist, &path));
-        assert_eq!(tracker.ms, 400);
+        assert_eq!(tracker.ms, 600);
+    }
+
+    #[test]
+    fn listen_tracker_counts_the_final_interval_of_a_completed_short_track() {
+        let dir = std::env::temp_dir().join(format!("noctbeat-listen-short-{}", now_ms()));
+        let hist = Mutex::new(History::default());
+        let path = dir.join("history.json");
+        let mut tracker = ListenTracker::default();
+        let mut started = tracker_now_playing(0, PlaybackStatus::Playing, None);
+        if let Some(track) = started.track.as_mut() {
+            track.duration_ms = 1_000;
+        }
+        assert!(!tracker.update(&started, 500, &hist, &path));
+        let middle = tracker_now_playing(500, PlaybackStatus::Playing, None);
+        assert!(!tracker.update(&middle, 500, &hist, &path));
+        let stopped = tracker_now_playing(1_000, PlaybackStatus::Stopped, None);
+        assert!(tracker.update(&stopped, 500, &hist, &path));
+        assert_eq!(hist.lock().unwrap().records.len(), 1);
+    }
+
+    #[test]
+    fn listen_tracker_does_not_credit_a_backward_seek_destination() {
+        let dir = std::env::temp_dir().join(format!("noctbeat-listen-scrub-{}", now_ms()));
+        let hist = Mutex::new(History::default());
+        let path = dir.join("history.json");
+        let mut tracker = ListenTracker::default();
+        let started = tracker_now_playing(5_000, PlaybackStatus::Playing, None);
+        assert!(!tracker.update(&started, 200, &hist, &path));
+        let playing = tracker_now_playing(5_200, PlaybackStatus::Playing, None);
+        assert!(!tracker.update(&playing, 200, &hist, &path));
+        let scrubbed = tracker_now_playing(1_000, PlaybackStatus::Playing, None);
+        assert!(!tracker.update(&scrubbed, 200, &hist, &path));
+        assert_eq!(tracker.ms, 0);
+        let replayed = tracker_now_playing(1_200, PlaybackStatus::Playing, None);
+        assert!(!tracker.update(&replayed, 200, &hist, &path));
+        assert_eq!(tracker.ms, 200);
     }
 
     #[test]
