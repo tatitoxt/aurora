@@ -264,16 +264,16 @@ export default function Browse() {
     void bridge.listPlaylists().then(setPlaylists).catch(() => {});
     void bridge.getStats().then(setStats).catch(() => {});
     const offQ = subscribe<QueueState>("queue", setQueue);
-    /* now-playing emits every engine tick (position updates) — only
-       re-poll when the meaningful signature changes, or refresh()
-       would run its 4 IPCs hundreds of times a minute. */
+    /* Playing snapshots stream position updates — only re-poll when
+       the meaningful signature changes, or refresh() would run its 4
+       IPCs hundreds of times a minute. */
     const npSig = { current: "" };
     const offNp = subscribe<NowPlaying>("now-playing", (n) => {
       /* Everything except the volatile fields is render-worthy:
          metadata can arrive after the track starts (duration,
-         artwork). updatedAtMs is stamped fresh on every snapshot,
+         artwork). updatedAtMs is stamped fresh on emitted snapshots,
          so it must stay out of the signature together with
-         positionMs — otherwise every tick still re-renders. */
+         positionMs — otherwise playing tracks still re-render. */
       const { positionMs: _pos, updatedAtMs: _upd, ...rest } = n;
       const sig = JSON.stringify(rest);
       if (sig !== npSig.current) {
