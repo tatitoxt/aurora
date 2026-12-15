@@ -363,7 +363,7 @@ impl History {
         let month = civil_date(day_for(now_ms))[..7].to_string();
         let mut plays = 0u64;
         let mut total_ms = 0u64;
-        let mut track_ids = std::collections::HashSet::new();
+        let mut track_keys = std::collections::HashSet::new();
         let mut artist_names = std::collections::HashSet::new();
         let mut tracks: BTreeMap<(String, String), TrackAggregate> = BTreeMap::new();
         let mut artists: BTreeMap<String, ArtistAggregate> = BTreeMap::new();
@@ -375,7 +375,7 @@ impl History {
             }
             plays += 1;
             total_ms += r.ms_listened;
-            track_ids.insert(r.track_id.clone());
+            track_keys.insert(track_key(&r.title, &r.artist));
             if !r.artist.trim().is_empty() {
                 artist_names.insert(artist_key(&r.artist));
             }
@@ -430,7 +430,7 @@ impl History {
             month,
             total_ms,
             plays,
-            unique_tracks: track_ids.len() as u64,
+            unique_tracks: track_keys.len() as u64,
             unique_artists: artist_names.len() as u64,
             streak_days,
             best_day,
@@ -642,6 +642,18 @@ mod tests {
         let w = h.wrapped(day);
         assert_eq!(w.top_tracks.len(), 1);
         assert_eq!(w.top_tracks[0].plays, 5);
+    }
+
+    #[test]
+    fn wrapped_counts_track_spelling_variants_as_one_unique_track() {
+        let day = 20_470 * 86_400_000;
+        let mut h = History::default();
+        h.record(rec("id-a", "Song", "Artist X", 100_000, day));
+        h.record(rec("id-b", " song ", " artist x ", 100_000, day));
+
+        let w = h.wrapped(day);
+        assert_eq!(w.unique_tracks, 1);
+        assert_eq!(w.top_tracks.len(), 1);
     }
 
     #[test]
