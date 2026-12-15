@@ -3245,6 +3245,16 @@ select { color-scheme: dark; }
     grid-column: 5;
     grid-row: 1;
   }
+  .brw__bar--private {
+    grid-template-columns: 34px minmax(0, 1fr) repeat(5, 30px);
+  }
+  .brw__bar--private .brw__barextra--private {
+    grid-column: 6;
+    grid-row: 1;
+  }
+  .brw__bar--private .brw__icon--live {
+    grid-column: 7;
+  }
   .brw__icon--live {
     grid-column: 6;
     grid-row: 1;

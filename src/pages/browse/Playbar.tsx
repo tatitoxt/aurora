@@ -76,7 +76,7 @@ export default function Playbar({
   const t = useT();
   const nav = useNavigate();
   return (
-    <footer className="brw__bar">
+    <footer className={`brw__bar ${privateSession ? "brw__bar--private" : ""}`}>
   {track ? (
     <>
       <Art url={track.artworkUrl} />
