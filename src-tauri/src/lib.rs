@@ -3835,8 +3835,19 @@ pub fn run() {
         ])
         .setup(move |app| {
             #[cfg(target_os = "linux")]
-            if let Some(h) = mpris::start(app.handle()) {
-                let _ = app.state::<AppState>().mpris.set(h);
+            {
+                /* Session-bus autolaunch can block or fail in headless/minimal
+                Linux sessions. MPRIS is optional desktop integration, so it
+                must never hold the webview/startup critical path; demo mode
+                does not need a bus name at all. */
+                if !app.state::<AppState>().demo {
+                    let handle = app.handle().clone();
+                    std::thread::spawn(move || {
+                        if let Some(h) = mpris::start(&handle) {
+                            let _ = handle.state::<AppState>().mpris.set(h);
+                        }
+                    });
+                }
             }
             let state = app.state::<AppState>();
             restore_session(&state);
