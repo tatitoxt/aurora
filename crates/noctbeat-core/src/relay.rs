@@ -7,11 +7,13 @@
 //! URL is `https://<relay>/<key>` and `Follower::join` fetches it directly.
 
 use std::collections::HashMap;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::net::{IpAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+use crate::net::{find, read_chunk, ConnectionGuard};
 
 /// Rooms idle longer than this are dropped — the host pushes ~1Hz, so a
 /// minute and a half of silence means the session ended.
@@ -101,14 +103,6 @@ struct Room {
 struct PeerSeen {
     name: Option<String>,
     seen: Instant,
-}
-
-struct ConnectionGuard(Arc<AtomicUsize>);
-
-impl Drop for ConnectionGuard {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::Relaxed);
-    }
 }
 
 fn env_flag(name: &str) -> bool {
@@ -237,28 +231,6 @@ impl Relay {
 impl Drop for Relay {
     fn drop(&mut self) {
         self.alive.store(false, Ordering::Relaxed);
-    }
-}
-
-fn read_chunk(stream: &mut TcpStream, chunk: &mut [u8], deadline: Instant) -> Option<usize> {
-    loop {
-        let now = Instant::now();
-        if now >= deadline {
-            return None;
-        }
-        let _ = stream.set_read_timeout(Some(deadline.saturating_duration_since(now)));
-        match stream.read(chunk) {
-            Ok(0) => return None,
-            Ok(n) => return Some(n),
-            // A read timeout can fire marginally before `Instant` observes the
-            // deadline; loop once more so the absolute deadline is authoritative.
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                ) => {}
-            Err(_) => return None,
-        }
     }
 }
 
@@ -478,10 +450,6 @@ fn reply_with_headers(
         .as_bytes(),
     )?;
     stream.write_all(body)
-}
-
-fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
-    hay.windows(needle.len()).position(|w| w == needle)
 }
 
 #[cfg(test)]

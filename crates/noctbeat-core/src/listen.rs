@@ -11,11 +11,12 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::media::{now_ms, sanitize_playback_rate, NowPlaying, PlaybackStatus, Track};
+use crate::net::{find, read_chunk, ConnectionGuard};
 
 pub const LISTEN_PORT: u16 = 17894;
 /// Default public relay for "Host web" — override with `NOCTBEAT_RELAY`.
@@ -26,6 +27,11 @@ const PEER_FRESH: Duration = Duration::from_secs(15);
 /// Random listener IDs are client-supplied, so cap tracked identities just
 /// like the relay does; otherwise one hostile peer could grow memory forever.
 const MAX_PEERS: usize = 256;
+/// LAN state requests are small header-only GETs. Cap incomplete headers and
+/// live connection threads so a hostile LAN client cannot exhaust the host.
+const MAX_HEAD: usize = 4 * 1024;
+const MAX_CONNECTIONS: usize = 32;
+const HEADER_TIMEOUT: Duration = Duration::from_secs(2);
 /// Position error above which the follower hard-seeks to the host.
 pub const DRIFT_MS: u64 = 1_500;
 
@@ -286,17 +292,21 @@ pub(crate) fn decode_listener_name(encoded: &str) -> Option<String> {
 pub struct Host {
     shared: Arc<Mutex<HostShared>>,
     alive: Arc<AtomicBool>,
+    active: Arc<AtomicUsize>,
     /// Our LAN address as `ip:port`; None when no non-loopback interface
     /// was discovered (isolated setups share it by hand).
     pub addr: Option<String>,
     /// Session token — followers joining without it get 403.
     pub key: String,
+    /// Actual bound TCP port (useful when port 0 requested an ephemeral one).
+    pub port: u16,
 }
 
 impl Host {
     /// Start serving `GET /<key>` on `0.0.0.0:port`. None if the bind fails.
     pub fn start(host_name: impl Into<String>, port: u16) -> Option<Self> {
         let listener = TcpListener::bind(("0.0.0.0", port)).ok()?;
+        let bound_port = listener.local_addr().ok()?.port();
         listener.set_nonblocking(true).ok()?;
         let shared = Arc::new(Mutex::new(HostShared {
             np: None,
@@ -306,17 +316,38 @@ impl Host {
             peers: HashMap::new(),
         }));
         let alive = Arc::new(AtomicBool::new(true));
+        let active = Arc::new(AtomicUsize::new(0));
         let s = Arc::clone(&shared);
         let a = Arc::clone(&alive);
+        let act = Arc::clone(&active);
         std::thread::spawn(move || {
             while a.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((stream, peer)) => {
+                        // Accepted sockets inherit nonblocking mode on some
+                        // platforms; worker reads need blocking mode plus the
+                        // absolute deadline enforced by serve_state.
+                        if stream.set_nonblocking(false).is_err() {
+                            continue;
+                        }
+                        if act.load(Ordering::Relaxed) >= MAX_CONNECTIONS {
+                            let mut stream = stream;
+                            write_empty_response(&mut stream, 429, "Too Many Requests");
+                            continue;
+                        }
+                        act.fetch_add(1, Ordering::Relaxed);
                         // Per-connection thread: an idle client that never
                         // finishes its request must not stall other peers.
                         let s2 = Arc::clone(&s);
                         let ip = peer.ip().to_string();
-                        std::thread::spawn(move || serve_state(stream, &s2, ip));
+                        let act2 = Arc::clone(&act);
+                        let spawned = std::thread::Builder::new().spawn(move || {
+                            let _guard = ConnectionGuard(act2);
+                            serve_state(stream, &s2, ip);
+                        });
+                        if spawned.is_err() {
+                            act.fetch_sub(1, Ordering::Relaxed);
+                        }
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                         std::thread::sleep(Duration::from_millis(80));
@@ -325,13 +356,15 @@ impl Host {
                 }
             }
         });
-        let addr = lan_ip().map(|ip| format!("{ip}:{port}"));
+        let addr = lan_ip().map(|ip| format!("{ip}:{bound_port}"));
         let key = shared.lock().unwrap().key.clone();
         Some(Self {
             shared,
             alive,
+            active,
             addr,
             key,
+            port: bound_port,
         })
     }
 
@@ -366,6 +399,11 @@ impl Host {
     pub fn name(&self) -> String {
         self.shared.lock().unwrap().host_name.clone()
     }
+
+    /// Live connection count (diagnostics/tests).
+    pub fn active_connections(&self) -> usize {
+        self.active.load(Ordering::Relaxed)
+    }
 }
 
 impl Drop for Host {
@@ -396,21 +434,38 @@ fn header_value<'a>(head: &'a str, name: &str) -> Option<&'a str> {
     })
 }
 
+fn write_empty_response(stream: &mut TcpStream, code: u16, reason: &str) {
+    let _ = stream.write_all(
+        format!("HTTP/1.1 {code} {reason}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .as_bytes(),
+    );
+}
+
 fn serve_state(mut stream: TcpStream, shared: &Arc<Mutex<HostShared>>, ip: String) {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
-    // Consume the request head; only `GET /<key>` is served.
-    let mut buf = [0u8; 2048];
-    let n = stream.read(&mut buf).unwrap_or(0);
-    if n == 0 {
-        return;
-    }
-    let head = String::from_utf8_lossy(&buf[..n]);
+    // Consume the complete request head; only `GET /<key>` is served. The
+    // absolute deadline keeps a byte-at-a-time LAN client from occupying a
+    // worker indefinitely by resetting per-read timeouts.
+    let mut buf = Vec::with_capacity(1024);
+    let mut chunk = [0u8; 2048];
+    let deadline = Instant::now() + HEADER_TIMEOUT;
+    let head_end = loop {
+        let Some(n) = read_chunk(&mut stream, &mut chunk, deadline) else {
+            return;
+        };
+        buf.extend_from_slice(&chunk[..n]);
+        if let Some(pos) = find(&buf, b"\r\n\r\n") {
+            break pos + 4;
+        }
+        if buf.len() > MAX_HEAD {
+            return;
+        }
+    };
+    let head = String::from_utf8_lossy(&buf[..head_end]);
     let path = head.split_whitespace().nth(1).unwrap_or("");
     let key = shared.lock().unwrap().key.clone();
     if path != format!("/{key}") {
-        let _ = stream
-            .write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        write_empty_response(&mut stream, 403, "Forbidden");
         return;
     }
     let listener_name = header_value(&head, "x-listener-name").and_then(decode_listener_name);
@@ -1106,10 +1161,6 @@ pub fn norm(s: &str) -> String {
         .collect()
 }
 
-fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
-    hay.windows(needle.len()).position(|w| w == needle)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1481,6 +1532,120 @@ mod tests {
             .unwrap();
         assert_eq!(got.host, "test host");
         assert_eq!(got.np.track.unwrap().title, "Song");
+    }
+
+    fn raw_get(port: u16, key: &str) -> String {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(1)))
+            .unwrap();
+        write!(
+            stream,
+            "GET /{key} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
+        let mut out = String::new();
+        let _ = stream.read_to_string(&mut out);
+        out
+    }
+
+    #[test]
+    fn lan_host_reads_fragmented_request_headers() {
+        let host = Host::start("test host", 0).unwrap();
+        assert!(host.port != 0);
+        if let Some(url) = host.share_url() {
+            assert!(url.contains(&format!(":{}", host.port)), "{url}");
+        }
+        host.publish(&np("Song", "Artist", 1_234, PlaybackStatus::Playing));
+        let req = format!(
+            "GET /{} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
+            host.key
+        );
+        let mut stream = TcpStream::connect(("127.0.0.1", host.port)).unwrap();
+        let split = req.len() / 2;
+        stream.write_all(&req.as_bytes()[..split]).unwrap();
+        std::thread::sleep(Duration::from_millis(120));
+        stream.write_all(&req.as_bytes()[split..]).unwrap();
+        let mut out = String::new();
+        stream.read_to_string(&mut out).unwrap();
+        assert!(out.starts_with("HTTP/1.1 200 OK"), "{out}");
+    }
+
+    #[test]
+    fn lan_host_connection_cap_rejects_overflow_and_recovers() {
+        let host = Host::start("test host", 0).unwrap();
+        let mut idle = Vec::new();
+        for _ in 0..MAX_CONNECTIONS {
+            idle.push(TcpStream::connect(("127.0.0.1", host.port)).unwrap());
+        }
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while host.active_connections() < MAX_CONNECTIONS {
+            assert!(
+                Instant::now() < deadline,
+                "host did not accept idle connections"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        assert!(
+            raw_get(host.port, &host.key).starts_with("HTTP/1.1 429 Too Many Requests"),
+            "overflow connection must be rejected"
+        );
+
+        drop(idle.pop());
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while host.active_connections() >= MAX_CONNECTIONS {
+            assert!(
+                Instant::now() < deadline,
+                "closed connection did not free its slot"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            raw_get(host.port, &host.key).starts_with("HTTP/1.1 200 OK"),
+            "host must recover once a slot frees"
+        );
+    }
+
+    #[test]
+    fn lan_host_slow_header_drip_uses_absolute_deadline() {
+        let host = Host::start("test host", 0).unwrap();
+        let mut stream = TcpStream::connect(("127.0.0.1", host.port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_millis(150)))
+            .unwrap();
+        stream.write_all(b"GET /slow").unwrap();
+        let started = Instant::now();
+        let mut writer = stream.try_clone().unwrap();
+        std::thread::spawn(move || {
+            for _ in 0..5 {
+                std::thread::sleep(Duration::from_millis(400));
+                if writer.write_all(b"x").is_err() {
+                    break;
+                }
+            }
+        });
+        loop {
+            let mut byte = [0u8; 1];
+            match stream.read(&mut byte) {
+                Ok(0) => break,
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) => {}
+                Ok(_) | Err(_) => break,
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(4),
+                "slow drip connection was not closed"
+            );
+        }
+        assert!(
+            started.elapsed() < Duration::from_millis(3_500),
+            "per-read timeouts must not keep resetting forever: {:?}",
+            started.elapsed()
+        );
     }
 
     #[test]
