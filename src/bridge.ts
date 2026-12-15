@@ -196,6 +196,11 @@ export interface DayStat {
   plays: number;
   ms: number;
 }
+export interface TzOffsetChange {
+  atMs: number;
+  offsetMinutes: number;
+}
+
 export interface Stats {
   totalMs: number;
   plays: number;
@@ -674,10 +679,30 @@ function mockQueueState(): QueueState {
   };
 }
 
-/** Minutes to add to UTC for the user's current local time. JavaScript
- * exposes the sign inverted (`getTimezoneOffset`), so flip it here. */
-function localTzOffsetMinutes(): number {
-  return -new Date().getTimezoneOffset();
+/** Exact local-offset transitions over the last 45 days. Stats need 14 days
+ * and a monthly recap at most 31+13 trailing days, so this window covers both;
+ * scanning hourly and binary-searching each change preserves DST boundaries. */
+function localTzOffsetChanges(): TzOffsetChange[] {
+  const hour = 3_600_000;
+  const end = Date.now();
+  const start = end - 45 * 24 * hour;
+  const offsetAt = (ms: number) => -new Date(ms).getTimezoneOffset();
+  let offset = offsetAt(start);
+  const changes: TzOffsetChange[] = [{ atMs: start, offsetMinutes: offset }];
+  for (let t = start + hour; t <= end; t += hour) {
+    const next = offsetAt(t);
+    if (next === offset) continue;
+    let lo = t - hour;
+    let hi = t;
+    while (hi - lo > 1) {
+      const mid = lo + Math.floor((hi - lo) / 2);
+      if (offsetAt(mid) === offset) lo = mid;
+      else hi = mid;
+    }
+    changes.push({ atMs: hi, offsetMinutes: next });
+    offset = next;
+  }
+  return changes;
 }
 
 export const bridge = {
@@ -1204,7 +1229,7 @@ export const bridge = {
             .map(([title, a]) => ({ name: title, sub: a, plays: 3, ms: 700_000 })),
         }),
   getStats: (): Promise<Stats> => {
-    if (isTauri()) return invokeCmd<Stats>("get_stats", { tzOffsetMinutes: localTzOffsetMinutes() });
+    if (isTauri()) return invokeCmd<Stats>("get_stats", { tzOffsets: localTzOffsetChanges() });
     // Deterministic sample so the page renders in browser dev.
     const day = 86_400_000;
     const today = Math.floor(Date.now() / day) * day;
@@ -1313,7 +1338,7 @@ export const bridge = {
     return Promise.resolve(mockListen);
   },
   getWrapped: (): Promise<Wrapped> => {
-    if (isTauri()) return invokeCmd<Wrapped>("get_wrapped", { tzOffsetMinutes: localTzOffsetMinutes() });
+    if (isTauri()) return invokeCmd<Wrapped>("get_wrapped", { tzOffsets: localTzOffsetChanges() });
     const month = new Date().toISOString().slice(0, 7);
     return Promise.resolve({
       month,

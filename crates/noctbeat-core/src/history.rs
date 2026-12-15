@@ -36,6 +36,16 @@ pub struct History {
     pub records: Vec<PlayRecord>,
 }
 
+/// UTC instant where a local-timezone offset becomes effective. The first
+/// entry is also the baseline for older timestamps in a bounded table.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TzOffsetChange {
+    pub at_ms: u64,
+    /// Minutes to add to UTC (negative west of UTC).
+    pub offset_minutes: i32,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TopEntry {
@@ -129,20 +139,38 @@ impl History {
         }
     }
 
-    /// Aggregate in UTC. Prefer `stats_with_offset` for user-facing stats.
+    /// Aggregate in UTC. Prefer `stats_with_timezone` for user-facing stats.
     pub fn stats(&self, days: usize, now_ms: u64) -> Stats {
         self.stats_with_offset(days, now_ms, 0)
     }
 
-    /// Aggregate: totals, top tracks/artists, and a `days`-long daily
-    /// activity strip ending today. `tz_offset_ms` is the offset to add to
-    /// Unix time to obtain the user's local time (negative west of UTC).
+    /// Aggregate with one fixed offset. Useful for tests and fixed-offset zones.
     pub fn stats_with_offset(&self, days: usize, now_ms: u64, tz_offset_ms: i64) -> Stats {
+        self.stats_inner(days, now_ms, |ms| local_day(ms, tz_offset_ms))
+    }
+
+    /// Aggregate with exact timezone offset transitions supplied by the
+    /// client's clock. `tz_offsets` must be sorted by `at_ms`; its first entry
+    /// is the baseline for timestamps before the table.
+    pub fn stats_with_timezone(
+        &self,
+        days: usize,
+        now_ms: u64,
+        tz_offsets: &[TzOffsetChange],
+    ) -> Stats {
+        self.stats_inner(days, now_ms, |ms| {
+            local_day(ms, tz_offset_ms_at(ms, tz_offsets))
+        })
+    }
+
+    /// Aggregate: totals, top tracks/artists, and a `days`-long daily
+    /// activity strip ending today.
+    fn stats_inner(&self, days: usize, now_ms: u64, day_for: impl Fn(u64) -> i64) -> Stats {
         let mut plays = 0u64;
         let mut total_ms = 0u64;
         let mut tracks: BTreeMap<(String, String), (u64, u64)> = BTreeMap::new();
         let mut artists: BTreeMap<String, (u64, u64)> = BTreeMap::new();
-        let today = local_day(now_ms, tz_offset_ms);
+        let today = day_for(now_ms);
         let mut by_day: BTreeMap<i64, (u64, u64)> = BTreeMap::new();
         for r in &self.records {
             plays += 1;
@@ -157,7 +185,7 @@ impl History {
                 a.0 += 1;
                 a.1 += r.ms_listened;
             }
-            let d = local_day(r.played_at_ms, tz_offset_ms);
+            let d = day_for(r.played_at_ms);
             if d + days as i64 > today {
                 let e = by_day.entry(d).or_default();
                 e.0 += 1;
@@ -244,16 +272,27 @@ impl History {
         }
     }
 
-    /// Monthly recap in UTC. Prefer `wrapped_with_offset` for user-facing recaps.
+    /// Monthly recap in UTC. Prefer `wrapped_with_timezone` for user-facing recaps.
     pub fn wrapped(&self, now_ms: u64) -> Wrapped {
         self.wrapped_with_offset(now_ms, 0)
     }
 
-    /// Monthly recap for the calendar month containing `now_ms` in the
-    /// user's timezone: totals, uniques, listening streak, best day and
-    /// top-5 lists.
+    /// Monthly recap with one fixed offset. Useful for tests and fixed-offset zones.
     pub fn wrapped_with_offset(&self, now_ms: u64, tz_offset_ms: i64) -> Wrapped {
-        let month = civil_date(local_day(now_ms, tz_offset_ms))[..7].to_string();
+        self.wrapped_inner(now_ms, |ms| local_day(ms, tz_offset_ms))
+    }
+
+    /// Monthly recap with exact timezone offset transitions supplied by the
+    /// client's clock. `tz_offsets` must be sorted by `at_ms`; its first entry
+    /// is the baseline for timestamps before the table.
+    pub fn wrapped_with_timezone(&self, now_ms: u64, tz_offsets: &[TzOffsetChange]) -> Wrapped {
+        self.wrapped_inner(now_ms, |ms| local_day(ms, tz_offset_ms_at(ms, tz_offsets)))
+    }
+
+    /// Monthly recap for the calendar month containing `now_ms`: totals,
+    /// uniques, listening streak, best day and top-5 lists.
+    fn wrapped_inner(&self, now_ms: u64, day_for: impl Fn(u64) -> i64) -> Wrapped {
+        let month = civil_date(day_for(now_ms))[..7].to_string();
         let mut plays = 0u64;
         let mut total_ms = 0u64;
         let mut track_ids = std::collections::HashSet::new();
@@ -262,7 +301,7 @@ impl History {
         let mut artists: BTreeMap<String, (u64, u64)> = BTreeMap::new();
         let mut by_day: BTreeMap<i64, (u64, u64)> = BTreeMap::new();
         for r in &self.records {
-            let d = local_day(r.played_at_ms, tz_offset_ms);
+            let d = day_for(r.played_at_ms);
             if !civil_date(d).starts_with(&month) {
                 continue;
             }
@@ -339,6 +378,27 @@ impl History {
 }
 
 const DAY_MS: i128 = 86_400_000;
+
+fn clamp_offset_minutes(offset_minutes: i32) -> i32 {
+    offset_minutes.clamp(-14 * 60, 14 * 60)
+}
+
+/// Offset in milliseconds for `ms` from a sorted transition table. The first
+/// row is a baseline, not a hard start date, so older records still use the
+/// oldest known offset instead of silently falling back to UTC.
+fn tz_offset_ms_at(ms: u64, tz_offsets: &[TzOffsetChange]) -> i64 {
+    let Some(first) = tz_offsets.first() else {
+        return 0;
+    };
+    let mut offset = clamp_offset_minutes(first.offset_minutes);
+    for change in tz_offsets {
+        if change.at_ms > ms {
+            break;
+        }
+        offset = clamp_offset_minutes(change.offset_minutes);
+    }
+    offset as i64 * 60_000
+}
 
 /// Unix-ms timestamp → local day number after applying `tz_offset_ms`.
 /// Euclidean division keeps the half hour before epoch zero on the correct
@@ -478,6 +538,44 @@ mod tests {
         assert_eq!(w.month, "2026-01");
         assert_eq!(w.plays, 1);
         assert_eq!(w.best_day.as_ref().unwrap().date, "2026-01-31");
+    }
+
+    #[test]
+    fn timezone_transitions_apply_the_offset_valid_at_each_play() {
+        let utc_midnight = 20_470 * 86_400_000; // 2026-01-17T00:00Z
+        let transition = utc_midnight + 3_600_000;
+        let offsets = [
+            TzOffsetChange {
+                at_ms: utc_midnight - 86_400_000,
+                offset_minutes: -180,
+            },
+            TzOffsetChange {
+                at_ms: transition,
+                offset_minutes: -120,
+            },
+        ];
+        let mut h = History::default();
+        // 00:30 UTC before the transition is 21:30 previous day at UTC-3.
+        h.record(rec(
+            "a",
+            "Before",
+            "Artist X",
+            100_000,
+            utc_midnight + 1_800_000,
+        ));
+        // 02:30 UTC after the transition is 00:30 the same day at UTC-2.
+        h.record(rec(
+            "b",
+            "After",
+            "Artist X",
+            100_000,
+            transition + 5_400_000,
+        ));
+        let s = h.stats_with_timezone(2, transition + 7_200_000, &offsets);
+        assert_eq!(s.days[0].date, "2026-01-16");
+        assert_eq!(s.days[0].plays, 1);
+        assert_eq!(s.days[1].date, "2026-01-17");
+        assert_eq!(s.days[1].plays, 1);
     }
 
     #[test]

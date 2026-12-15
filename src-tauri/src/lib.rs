@@ -2,7 +2,9 @@
 //! Commands/event names are the contract in docs/CONTRACT.md.
 
 use noctbeat_core::energy::{BeatDetector, EnergyUpdate};
-use noctbeat_core::history::{play_threshold_ms, History, PlayRecord, Stats, Wrapped};
+use noctbeat_core::history::{
+    play_threshold_ms, History, PlayRecord, Stats, TzOffsetChange, Wrapped,
+};
 use noctbeat_core::licensing::{LicenseClient, LicenseState, UreqHttp};
 use noctbeat_core::listen::{self, SyncAction};
 use noctbeat_core::lyrics::{active_line, LrcLine, LrclibClient, LyricsCache};
@@ -733,16 +735,15 @@ async fn ext_play(app: tauri::AppHandle, provider: String, query: String) -> Res
     .await
 }
 
-fn local_tz_offset_ms(tz_offset_minutes: i32) -> i64 {
-    // Valid civil timezones stay inside UTC±14h; clamp hostile/stale clients
-    // rather than letting an extreme offset move every record across months.
-    tz_offset_minutes.clamp(-14 * 60, 14 * 60) as i64 * 60_000
+fn sorted_tz_offsets(mut tz_offsets: Vec<TzOffsetChange>) -> Vec<TzOffsetChange> {
+    tz_offsets.sort_by_key(|change| change.at_ms);
+    tz_offsets
 }
 
 #[tauri::command]
-fn get_stats(state: State<AppState>, tz_offset_minutes: i32) -> Result<Stats, String> {
+fn get_stats(state: State<AppState>, tz_offsets: Vec<TzOffsetChange>) -> Result<Stats, String> {
     let h = state.history.lock().map_err(|e| e.to_string())?;
-    Ok(h.stats_with_offset(14, now_ms(), local_tz_offset_ms(tz_offset_minutes)))
+    Ok(h.stats_with_timezone(14, now_ms(), &sorted_tz_offsets(tz_offsets)))
 }
 
 /// Per-artist totals + full ranked track list (unlike stats()' top-10).
@@ -757,9 +758,9 @@ fn get_artist_stats(
 
 /// Monthly recap (wrapped) for the calendar month containing now.
 #[tauri::command]
-fn get_wrapped(state: State<AppState>, tz_offset_minutes: i32) -> Result<Wrapped, String> {
+fn get_wrapped(state: State<AppState>, tz_offsets: Vec<TzOffsetChange>) -> Result<Wrapped, String> {
     let h = state.history.lock().map_err(|e| e.to_string())?;
-    Ok(h.wrapped_with_offset(now_ms(), local_tz_offset_ms(tz_offset_minutes)))
+    Ok(h.wrapped_with_timezone(now_ms(), &sorted_tz_offsets(tz_offsets)))
 }
 
 #[tauri::command]
@@ -4248,10 +4249,19 @@ mod tests {
     }
 
     #[test]
-    fn timezone_offsets_are_clamped_to_civil_timezones() {
-        assert_eq!(local_tz_offset_ms(14 * 60), 14 * 60 * 60_000);
-        assert_eq!(local_tz_offset_ms(20 * 60), 14 * 60 * 60_000);
-        assert_eq!(local_tz_offset_ms(-20 * 60), -14 * 60 * 60_000);
+    fn timezone_transition_tables_are_sorted_before_aggregation() {
+        let changes = sorted_tz_offsets(vec![
+            TzOffsetChange {
+                at_ms: 20,
+                offset_minutes: 60,
+            },
+            TzOffsetChange {
+                at_ms: 10,
+                offset_minutes: -60,
+            },
+        ]);
+        assert_eq!(changes[0].at_ms, 10);
+        assert_eq!(changes[1].at_ms, 20);
     }
 
     #[test]
