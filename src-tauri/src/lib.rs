@@ -1761,8 +1761,7 @@ fn player_start_drag(app: tauri::AppHandle) -> Result<(), String> {
 /// Bring the full player window forward (HUD expand button / tray Open).
 /// The player and the HUD never coexist: showing the player turns the
 /// HUD off (the settings flag is updated so nothing resurrects it).
-#[tauri::command]
-fn show_player(app: tauri::AppHandle) -> Result<(), String> {
+fn show_player_inner(app: &tauri::AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
     {
         let mut s = state.settings.lock().map_err(|e| e.to_string())?;
@@ -1771,7 +1770,7 @@ fn show_player(app: tauri::AppHandle) -> Result<(), String> {
             s.save(&state.settings_path).map_err(|e| e.to_string())?;
             let _ = app.emit("settings", s.clone());
         }
-        sync_hud_window(&app, &s);
+        sync_hud_window(app, &s);
     }
     if let Some(win) = app.get_webview_window("player") {
         let _ = win.show();
@@ -1779,6 +1778,11 @@ fn show_player(app: tauri::AppHandle) -> Result<(), String> {
         let _ = win.set_focus();
     }
     Ok(())
+}
+
+#[tauri::command]
+fn show_player(app: tauri::AppHandle) -> Result<(), String> {
+    show_player_inner(&app)
 }
 
 /// iBaila-style "wallpaper" mode: fullscreen the player window so karaoke
@@ -3057,11 +3061,7 @@ pub fn run() {
     local_player.set_crossfade_ms(settings.crossfade_ms);
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(window) = app.get_webview_window("player") {
-                let _ = window.unminimize();
-                let _ = window.show();
-                let _ = window.set_focus();
-            }
+            let _ = show_player_inner(app);
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
