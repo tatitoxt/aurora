@@ -150,8 +150,7 @@ struct ListenTracker {
     source: String,
     ms: u64,
     since_ms: u64,
-    last_pos_ms: u64,
-    last_pos_estimated: bool,
+    last_exact_pos_ms: Option<u64>,
 }
 
 impl ListenTracker {
@@ -171,12 +170,16 @@ impl ListenTracker {
             return flushed;
         }
         // Boundary: the track id changed, or the position rewound — repeat
-        // and restart reset it near zero. A >2 s user seek-back also reads
-        // as a new play; an accepted trade-off for catching repeats.
+        // and restart reset it near zero. Only exact source reports move the
+        // rewind reference: extrapolated positions are predictions, so treating
+        // their later corrections as user seeks would split buffered/paused
+        // plays. A >2 s exact user seek-back still reads as a new play.
         let same_track = matches!((&self.track, &np.track), (Some(a), Some(b)) if a.id == b.id);
-        let estimate_correction = self.last_pos_estimated && np.status != PlaybackStatus::Playing;
-        let rewound =
-            same_track && !estimate_correction && np.position_ms + 2_000 < self.last_pos_ms;
+        let rewound = same_track
+            && !np.position_estimated
+            && self
+                .last_exact_pos_ms
+                .is_some_and(|last| np.position_ms + 2_000 < last);
         let mut flushed = false;
         if !same_track || rewound {
             flushed = self.flush(hist, path);
@@ -184,19 +187,19 @@ impl ListenTracker {
             self.source = np.source.clone();
             self.ms = 0;
             self.since_ms = np.updated_at_ms;
-            self.last_pos_estimated = false;
+            self.last_exact_pos_ms = None;
         }
         if np.status == PlaybackStatus::Playing && np.track.is_some() {
             self.ms += tick_ms;
         }
-        self.last_pos_ms = np.position_ms;
-        self.last_pos_estimated = np.position_estimated;
+        if !np.position_estimated {
+            self.last_exact_pos_ms = Some(np.position_ms);
+        }
         flushed
     }
 
     fn flush(&mut self, hist: &Mutex<History>, path: &std::path::Path) -> bool {
-        self.last_pos_ms = 0;
-        self.last_pos_estimated = false;
+        self.last_exact_pos_ms = None;
         let Some(t) = self.track.take() else {
             return false;
         };
@@ -3867,22 +3870,53 @@ mod tests {
         }
     }
 
+    fn feed_browser_cycles(
+        tracker: &mut ListenTracker,
+        hist: &Mutex<History>,
+        path: &std::path::Path,
+        cycles: u64,
+    ) -> u64 {
+        let mut last_report_pos = 1_000;
+        for cycle in 0..cycles {
+            let report_pos = 1_000 + cycle * 1_500;
+            last_report_pos = report_pos;
+            let exact = tracker_now_playing(report_pos, PlaybackStatus::Playing, false);
+            assert!(!tracker.update(&exact, 200, hist, path));
+            for step in 1..8 {
+                let estimated =
+                    tracker_now_playing(report_pos + step * 200, PlaybackStatus::Playing, true);
+                assert!(!tracker.update(&estimated, 200, hist, path));
+            }
+        }
+        last_report_pos
+    }
+
     #[test]
     fn listen_tracker_ignores_correction_from_estimated_browser_positions() {
         let dir = std::env::temp_dir().join(format!("noctbeat-listen-estimated-{}", now_ms()));
         let hist = Mutex::new(History::default());
         let path = dir.join("history.json");
         let mut tracker = ListenTracker::default();
-        for i in 0..150 {
-            let np = tracker_now_playing(1_000 + i * 100, PlaybackStatus::Playing, true);
-            assert!(!tracker.update(&np, 200, &hist, &path));
-        }
-        let paused_exact = tracker_now_playing(2_000, PlaybackStatus::Paused, false);
+        let last_report_pos = feed_browser_cycles(&mut tracker, &hist, &path, 19);
+        let paused_exact =
+            tracker_now_playing(last_report_pos + 100, PlaybackStatus::Paused, false);
         assert!(!tracker.update(&paused_exact, 200, &hist, &path));
         assert!(hist.lock().unwrap().records.is_empty());
-        let stopped = tracker_now_playing(2_000, PlaybackStatus::Stopped, false);
+        let stopped = tracker_now_playing(last_report_pos + 100, PlaybackStatus::Stopped, false);
         assert!(tracker.update(&stopped, 200, &hist, &path));
         assert_eq!(hist.lock().unwrap().records.len(), 1);
+    }
+
+    #[test]
+    fn listen_tracker_ignores_buffering_correction_from_estimates() {
+        let dir = std::env::temp_dir().join(format!("noctbeat-listen-buffering-{}", now_ms()));
+        let hist = Mutex::new(History::default());
+        let path = dir.join("history.json");
+        let mut tracker = ListenTracker::default();
+        let frozen_pos = feed_browser_cycles(&mut tracker, &hist, &path, 19);
+        let buffering_exact = tracker_now_playing(frozen_pos, PlaybackStatus::Playing, false);
+        assert!(!tracker.update(&buffering_exact, 200, &hist, &path));
+        assert!(hist.lock().unwrap().records.is_empty());
     }
 
     #[test]
@@ -3891,11 +3925,8 @@ mod tests {
         let hist = Mutex::new(History::default());
         let path = dir.join("history.json");
         let mut tracker = ListenTracker::default();
-        for i in 0..150 {
-            let np = tracker_now_playing(1_000 + i * 100, PlaybackStatus::Playing, true);
-            assert!(!tracker.update(&np, 200, &hist, &path));
-        }
-        let repeat = tracker_now_playing(1_000, PlaybackStatus::Playing, true);
+        feed_browser_cycles(&mut tracker, &hist, &path, 19);
+        let repeat = tracker_now_playing(1_000, PlaybackStatus::Playing, false);
         assert!(tracker.update(&repeat, 200, &hist, &path));
         assert_eq!(hist.lock().unwrap().records.len(), 1);
     }
