@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::media::{now_ms, NowPlaying, PlaybackStatus};
+use crate::media::{now_ms, sanitize_playback_rate, NowPlaying, PlaybackStatus, Track};
 
 pub const LISTEN_PORT: u16 = 17894;
 /// Default public relay for "Host web" — override with `NOCTBEAT_RELAY`.
@@ -54,7 +54,8 @@ impl Broadcast {
         let mut pos = self.np.position_ms;
         if self.np.status == PlaybackStatus::Playing {
             if let Some(t) = self.received_at {
-                pos += t.elapsed().as_millis() as u64;
+                let rate = sanitize_playback_rate(self.np.playback_rate);
+                pos += (t.elapsed().as_millis() as f32 * rate).round() as u64;
             }
         }
         if let Some(tr) = &self.np.track {
@@ -1036,10 +1037,7 @@ pub fn sync_decision(host: &Broadcast, local: Option<&NowPlaying>, drift_ms: u64
 
     let same = local
         .and_then(|l| l.track.as_ref())
-        .map(|lt| {
-            lt.id == ht.id
-                || (norm(&lt.title) == norm(&ht.title) && norm(&lt.artist) == norm(&ht.artist))
-        })
+        .map(|lt| same_track(ht, lt))
         .unwrap_or(false);
     if !same {
         return SyncAction::FindTrack {
@@ -1068,6 +1066,22 @@ pub fn sync_decision(host: &Broadcast, local: Option<&NowPlaying>, drift_ms: u64
         // apply layer reloads the selected item.
         _ => SyncAction::Resume,
     }
+}
+
+/// Whether a host broadcast and a local snapshot refer to the same song.
+/// Host ids are source-specific, so title+artist remains the cross-library
+/// fallback used by sync decisions.
+pub fn same_track(host: &Track, local: &Track) -> bool {
+    local.id == host.id
+        || (norm(&local.title) == norm(&host.title) && norm(&local.artist) == norm(&host.artist))
+}
+
+/// Speed the follower should use right now. Speed belongs to the mirrored
+/// track, so a missing/unrelated local track keeps the user's own setting.
+pub fn mirrored_playback_rate(host: &Broadcast, local: Option<&NowPlaying>) -> Option<f32> {
+    let host_track = host.np.track.as_ref()?;
+    let local_track = local?.track.as_ref()?;
+    same_track(host_track, local_track).then(|| sanitize_playback_rate(host.np.playback_rate))
 }
 
 /// Case/space-insensitive compare for the fuzzy title+artist match.
@@ -1099,6 +1113,7 @@ mod tests {
             }),
             status,
             position_ms: pos,
+            playback_rate: 1.0,
             source_position_ms: None,
             source: "test".into(),
             updated_at_ms: 0,
@@ -1114,6 +1129,50 @@ mod tests {
             seq: 1,
             received_at: Some(Instant::now()),
         }
+    }
+
+    #[test]
+    fn older_snapshots_default_to_normal_playback_rate() {
+        let older: NowPlaying = serde_json::from_str(
+            r#"{"track":null,"status":"playing","positionMs":1000,"source":"browser","updatedAtMs":0}"#,
+        )
+        .unwrap();
+        assert_eq!(older.playback_rate, 1.0);
+    }
+
+    #[test]
+    fn broadcast_position_scales_with_playback_rate() {
+        let mut half = b(np("A", "X", 10_000, PlaybackStatus::Playing));
+        half.np.playback_rate = 0.5;
+        half.received_at = Some(Instant::now() - Duration::from_secs(2));
+        assert!((10_900..=11_100).contains(&half.position_ms()));
+
+        let mut double = b(np("A", "X", 10_000, PlaybackStatus::Playing));
+        double.np.playback_rate = 2.0;
+        double.received_at = Some(Instant::now() - Duration::from_secs(2));
+        assert!((13_900..=14_100).contains(&double.position_ms()));
+    }
+
+    #[test]
+    fn broadcast_position_sanitizes_invalid_playback_rate() {
+        let mut invalid = b(np("A", "X", 10_000, PlaybackStatus::Playing));
+        invalid.np.playback_rate = f32::NAN;
+        invalid.received_at = Some(Instant::now() - Duration::from_secs(2));
+        assert!((11_900..=12_100).contains(&invalid.position_ms()));
+    }
+
+    #[test]
+    fn mirrored_rate_only_applies_to_the_matching_track() {
+        let mut host = b(np("A", "X", 10_000, PlaybackStatus::Playing));
+        host.np.playback_rate = 0.5;
+        let local = np("A", "X", 10_000, PlaybackStatus::Playing);
+        assert_eq!(mirrored_playback_rate(&host, Some(&local)), Some(0.5));
+
+        let unrelated = np("Other", "X", 10_000, PlaybackStatus::Playing);
+        assert_eq!(mirrored_playback_rate(&host, Some(&unrelated)), None);
+
+        host.np.track = None;
+        assert_eq!(mirrored_playback_rate(&host, Some(&local)), None);
     }
 
     #[test]

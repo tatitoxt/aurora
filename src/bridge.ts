@@ -16,6 +16,8 @@ export interface NowPlaying {
   track: Track | null;
   status: PlaybackStatus;
   positionMs: number;
+  /** Source-reported speed multiplier; absent only in older/demo payloads. */
+  playbackRate?: number;
   /** Which source produced this snapshot ("local", "mpris", "demo", ...). */
   source: string;
   updatedAtMs: number;

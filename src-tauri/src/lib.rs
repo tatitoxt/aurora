@@ -7,7 +7,8 @@ use noctbeat_core::licensing::{LicenseClient, LicenseState, UreqHttp};
 use noctbeat_core::listen::{self, SyncAction};
 use noctbeat_core::lyrics::{active_line, LrcLine, LrclibClient, LyricsCache};
 use noctbeat_core::media::{
-    now_ms, Control, DemoSource, NowPlaying, NowPlayingSource, PlaybackStatus, Track,
+    now_ms, sanitize_playback_rate, Control, DemoSource, NowPlaying, NowPlayingSource,
+    PlaybackStatus, Track,
 };
 use noctbeat_core::palette::{extract_palette_bytes, Palette, Rgb};
 use noctbeat_core::player::{LocalPlayer, QueueItem, RepeatMode};
@@ -99,6 +100,9 @@ pub(crate) struct AppState {
     pub(crate) listen_missing: Mutex<Option<String>>,
     /// Host track whose library scan is already running on a blocking worker.
     pub(crate) listen_scanning: Mutex<Option<String>>,
+    /// User-selected playback speed before a Listen session temporarily
+    /// mirrored the host. Restored when the session ends or is lost.
+    pub(crate) listen_saved_speed: Mutex<Option<f32>>,
     /// Last listen status emitted; the event only fires on change.
     pub(crate) listen_emitted: Mutex<String>,
     /// Tray icon handle for the live cover + beat ring (iBaila-style).
@@ -261,6 +265,7 @@ fn null_now_playing() -> NowPlaying {
         track: None,
         status: PlaybackStatus::Stopped,
         position_ms: 0,
+        playback_rate: 1.0,
         source_position_ms: None,
         source: "null".into(),
         updated_at_ms: now_ms(),
@@ -2584,6 +2589,28 @@ fn configured_listen_name(state: &State<AppState>) -> Option<String> {
         .and_then(clean_listen_name)
 }
 
+fn capture_listen_speed(state: &State<AppState>) {
+    let current = state.player.lock().ok().map(|p| p.speed());
+    if let (Ok(mut saved), Some(current)) = (state.listen_saved_speed.lock(), current) {
+        if saved.is_none() {
+            *saved = Some(current);
+        }
+    }
+}
+
+fn restore_listen_speed(state: &State<AppState>) {
+    let saved = state
+        .listen_saved_speed
+        .lock()
+        .ok()
+        .and_then(|mut saved| saved.take());
+    if let Some(speed) = saved {
+        if let Ok(mut player) = state.player.lock() {
+            player.set_speed(speed);
+        }
+    }
+}
+
 /// Start hosting: friends on the same network join the share address.
 /// Hosting and following are mutually exclusive — a host plays, it doesn't
 /// mirror someone else's.
@@ -2612,6 +2639,7 @@ fn listen_host_start(
                 .ok_or_else(|| "could not start the session (port busy?)".to_string())?,
         )
     };
+    restore_listen_speed(&state);
     *state.listen_host.lock().map_err(|e| e.to_string())? = Some(host);
     *state.listen_follower.lock().map_err(|e| e.to_string())? = None;
     *state.listen_missing.lock().map_err(|e| e.to_string())? = None;
@@ -2652,6 +2680,7 @@ async fn listen_join(
     })
     .await
     .map_err(|e| e.to_string())??;
+    capture_listen_speed(&state);
     *state.listen_follower.lock().map_err(|e| e.to_string())? = Some(f);
     *state.listen_host.lock().map_err(|e| e.to_string())? = None;
     *state.listen_missing.lock().map_err(|e| e.to_string())? = None;
@@ -2661,6 +2690,7 @@ async fn listen_join(
 
 #[tauri::command]
 fn listen_leave(state: State<AppState>) -> listen::ListenStatus {
+    restore_listen_speed(&state);
     if let Ok(mut f) = state.listen_follower.lock() {
         *f = None;
     }
@@ -2679,14 +2709,18 @@ fn converge_listen_index(
     current_track_id: &str,
     position_ms: u64,
     playing: bool,
+    playback_rate: f32,
 ) {
+    let previous_speed = player.speed();
+    player.set_speed(playback_rate);
     let should_play = player
         .queue()
         .get(index)
         .map(|it| it.track.id != current_track_id)
         .unwrap_or(false);
-    if should_play {
-        let _ = player.play_index(index);
+    if should_play && player.play_index(index).is_err() {
+        player.set_speed(previous_speed);
+        return;
     }
     let _ = player.seek(position_ms);
     if !playing && player.status() == PlaybackStatus::Playing {
@@ -2697,15 +2731,40 @@ fn converge_listen_index(
 /// Follower convergence, run at ~1Hz from the poller: locate the host's
 /// track in the local queue (then the library), seek on drift, mirror
 /// play/pause.
-fn apply_listen_sync(app: &tauri::AppHandle, state: &State<AppState>, local: &NowPlaying) {
-    let Some(bcast) = state
+fn apply_listen_sync(
+    app: &tauri::AppHandle,
+    state: &State<AppState>,
+    local: &NowPlaying,
+    local_active: bool,
+) {
+    let (bcast, lost) = state
         .listen_follower
         .lock()
         .ok()
-        .and_then(|f| f.as_ref().and_then(|f| f.latest()))
-    else {
+        .and_then(|f| {
+            f.as_ref()
+                .map(|f| (f.latest(), f.connection() == listen::ListenConnection::Lost))
+        })
+        .unwrap_or((None, false));
+    let Some(bcast) = bcast else {
+        if lost {
+            restore_listen_speed(state);
+        }
         return;
     };
+    let mirrored_rate = local_active
+        .then(|| listen::mirrored_playback_rate(&bcast, Some(local)))
+        .flatten();
+    if let Some(host_speed) = mirrored_rate {
+        capture_listen_speed(state);
+        if let Ok(mut p) = state.player.lock() {
+            if (p.speed() - host_speed).abs() > 0.001 {
+                p.set_speed(host_speed);
+            }
+        }
+    } else {
+        restore_listen_speed(state);
+    }
     match listen::sync_decision(&bcast, Some(local), listen::DRIFT_MS) {
         SyncAction::Nothing => {}
         SyncAction::Seek(pos) => {
@@ -2763,8 +2822,17 @@ fn apply_listen_sync(app: &tauri::AppHandle, state: &State<AppState>, local: &No
                 })
             });
             if let Some(i) = idx {
+                capture_listen_speed(state);
+                let playback_rate = sanitize_playback_rate(bcast.np.playback_rate);
                 if let Ok(mut player) = state.player.lock() {
-                    converge_listen_index(&mut player, i, &current_track_id, position_ms, playing);
+                    converge_listen_index(
+                        &mut player,
+                        i,
+                        &current_track_id,
+                        position_ms,
+                        playing,
+                        playback_rate,
+                    );
                 }
                 if let Ok(mut m) = state.listen_missing.lock() {
                     if m.as_deref() == Some(key.as_str()) {
@@ -2788,6 +2856,7 @@ fn apply_listen_sync(app: &tauri::AppHandle, state: &State<AppState>, local: &No
                     }
                     let scan_app = app.clone();
                     let scan_key = key.clone();
+                    let scan_playback_rate = sanitize_playback_rate(bcast.np.playback_rate);
                     tauri::async_runtime::spawn_blocking(move || {
                         let state = scan_app.state::<AppState>();
                         let st = state.inner();
@@ -2822,9 +2891,14 @@ fn apply_listen_sync(app: &tauri::AppHandle, state: &State<AppState>, local: &No
                             .as_ref()
                             .map(|b| b.np.status == PlaybackStatus::Playing)
                             .unwrap_or(playing);
+                        let live_playback_rate = latest
+                            .as_ref()
+                            .map(|b| sanitize_playback_rate(b.np.playback_rate))
+                            .unwrap_or(scan_playback_rate);
                         let mut added = false;
                         match item {
                             Some(it) if still_wanted => {
+                                capture_listen_speed(&state);
                                 if let Ok(mut player) = st.player.lock() {
                                     let existing = player.queue().iter().position(|q| {
                                         listen::norm(&q.track.title) == want.0
@@ -2852,6 +2926,7 @@ fn apply_listen_sync(app: &tauri::AppHandle, state: &State<AppState>, local: &No
                                         &current_id,
                                         live_position_ms,
                                         live_playing,
+                                        live_playback_rate,
                                     );
                                     if let Ok(mut m) = st.listen_missing.lock() {
                                         if m.as_deref() == Some(scan_key.as_str()) {
@@ -2893,6 +2968,7 @@ struct NowPlayingEmitKey {
     track: Option<Track>,
     status: PlaybackStatus,
     position_ms: u64,
+    playback_rate: f32,
     source: String,
 }
 
@@ -2901,6 +2977,7 @@ fn now_playing_emit_key(np: &NowPlaying) -> NowPlayingEmitKey {
         track: np.track.clone(),
         status: np.status,
         position_ms: np.position_ms,
+        playback_rate: np.playback_rate,
         source: np.source.clone(),
     }
 }
@@ -3074,7 +3151,7 @@ fn spawn_poller(app: &tauri::AppHandle) {
                     }
                 }
                 if ticks.is_multiple_of(5) {
-                    apply_listen_sync(&app, &state, &np);
+                    apply_listen_sync(&app, &state, &np, np_local);
                 }
                 if ticks.is_multiple_of(10) {
                     let st = listen_status_of(&state);
@@ -3285,6 +3362,7 @@ pub fn run() {
             listen_follower: Mutex::new(None),
             listen_missing: Mutex::new(None),
             listen_scanning: Mutex::new(None),
+            listen_saved_speed: Mutex::new(None),
             listen_emitted: Mutex::new(String::new()),
             hud_pos_pending: Mutex::new(None),
             desk_lyrics_pos_pending: Mutex::new(None),
@@ -3840,6 +3918,7 @@ mod tests {
             }),
             status: PlaybackStatus::Paused,
             position_ms,
+            playback_rate: 1.0,
             source_position_ms: None,
             source: "local".into(),
             updated_at_ms,
@@ -3862,6 +3941,7 @@ mod tests {
             }),
             status,
             position_ms,
+            playback_rate: 1.0,
             source_position_ms,
             source: "browser".into(),
             updated_at_ms: 1_000,
