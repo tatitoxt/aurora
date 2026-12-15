@@ -4,7 +4,7 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Rgb(pub u8, pub u8, pub u8);
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Palette {
     pub dominant: Rgb,
     /// Up to 4 accent colors, most vibrant first.
@@ -143,6 +143,35 @@ pub fn extract_palette_bytes(bytes: &[u8]) -> Result<Palette, image::ImageError>
     Ok(extract_palette(img.as_raw(), w, h))
 }
 
+const PALETTE_CACHE_ENTRIES: usize = 64;
+
+/// Small LRU cache for decoded artwork palettes. Keys are artwork URLs/paths;
+/// provider artwork URLs are effectively immutable, and local embedded artwork
+/// paths are content-derived, so a changed image normally means a changed key.
+pub struct PaletteCache {
+    entries: lru::LruCache<String, Palette>,
+}
+
+impl Default for PaletteCache {
+    fn default() -> Self {
+        Self {
+            entries: lru::LruCache::new(
+                std::num::NonZeroUsize::new(PALETTE_CACHE_ENTRIES).unwrap(),
+            ),
+        }
+    }
+}
+
+impl PaletteCache {
+    pub fn get(&mut self, key: &str) -> Option<Palette> {
+        self.entries.get(key).cloned()
+    }
+
+    pub fn insert(&mut self, key: String, palette: Palette) {
+        self.entries.put(key, palette);
+    }
+}
+
 pub fn to_hex(c: Rgb) -> String {
     format!("#{:02x}{:02x}{:02x}", c.0, c.1, c.2)
 }
@@ -219,5 +248,21 @@ mod tests {
             extract_palette(&px, 16, 16).dominant,
             extract_palette(&px, 16, 16).dominant
         );
+    }
+    #[test]
+    fn palette_cache_reuses_entries_and_stays_bounded() {
+        let mut cache = PaletteCache::default();
+        let palette = Palette {
+            dominant: Rgb(1, 2, 3),
+            accents: vec![Rgb(4, 5, 6)],
+        };
+        cache.insert("art".into(), palette.clone());
+        assert_eq!(cache.get("art"), Some(palette.clone()));
+
+        for i in 0..(PALETTE_CACHE_ENTRIES + 2) {
+            cache.insert(format!("art-{i}"), palette.clone());
+        }
+        assert!(cache.entries.len() <= PALETTE_CACHE_ENTRIES);
+        assert_eq!(cache.get("art"), None);
     }
 }
