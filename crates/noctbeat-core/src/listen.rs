@@ -1099,6 +1099,7 @@ mod tests {
             }),
             status,
             position_ms: pos,
+            position_estimated: false,
             source: "test".into(),
             updated_at_ms: 0,
         }

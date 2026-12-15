@@ -65,7 +65,9 @@ fn extrapolated_tab_np(t: &TabState, now: Instant) -> NowPlaying {
     let mut np = t.np.clone();
     if np.status == PlaybackStatus::Playing {
         let elapsed_ms = now.saturating_duration_since(t.received_at).as_millis() as f32;
-        np.position_ms += (elapsed_ms * t.playback_rate).round() as u64;
+        let advance_ms = (elapsed_ms * t.playback_rate).round() as u64;
+        np.position_ms += advance_ms;
+        np.position_estimated = advance_ms > 0;
     }
     np
 }
@@ -122,6 +124,7 @@ impl NowPlayingSource for BrowserSource {
                 track: None,
                 status: PlaybackStatus::Stopped,
                 position_ms: 0,
+                position_estimated: false,
                 source: "browser".into(),
                 updated_at_ms: 0,
             });
@@ -277,6 +280,7 @@ fn apply_update(s: &mut Shared, u: Update) {
             PlaybackStatus::Paused
         },
         position_ms: u.position_ms.unwrap_or(0),
+        position_estimated: false,
         source: provider,
         updated_at_ms: now_ms(),
     };

@@ -151,6 +151,7 @@ struct ListenTracker {
     ms: u64,
     since_ms: u64,
     last_pos_ms: u64,
+    last_pos_estimated: bool,
 }
 
 impl ListenTracker {
@@ -173,7 +174,10 @@ impl ListenTracker {
         // and restart reset it near zero. A >2 s user seek-back also reads
         // as a new play; an accepted trade-off for catching repeats.
         let same_track = matches!((&self.track, &np.track), (Some(a), Some(b)) if a.id == b.id);
-        let rewound = same_track && np.position_ms + 2_000 < self.last_pos_ms;
+        let rewound = same_track
+            && !self.last_pos_estimated
+            && !np.position_estimated
+            && np.position_ms + 2_000 < self.last_pos_ms;
         let mut flushed = false;
         if !same_track || rewound {
             flushed = self.flush(hist, path);
@@ -181,16 +185,19 @@ impl ListenTracker {
             self.source = np.source.clone();
             self.ms = 0;
             self.since_ms = np.updated_at_ms;
+            self.last_pos_estimated = false;
         }
         if np.status == PlaybackStatus::Playing && np.track.is_some() {
             self.ms += tick_ms;
         }
         self.last_pos_ms = np.position_ms;
+        self.last_pos_estimated = np.position_estimated;
         flushed
     }
 
     fn flush(&mut self, hist: &Mutex<History>, path: &std::path::Path) -> bool {
         self.last_pos_ms = 0;
+        self.last_pos_estimated = false;
         let Some(t) = self.track.take() else {
             return false;
         };
@@ -254,6 +261,7 @@ fn null_now_playing() -> NowPlaying {
         track: None,
         status: PlaybackStatus::Stopped,
         position_ms: 0,
+        position_estimated: false,
         source: "null".into(),
         updated_at_ms: now_ms(),
     }
@@ -3832,9 +3840,65 @@ mod tests {
             }),
             status: PlaybackStatus::Paused,
             position_ms,
+            position_estimated: false,
             source: "local".into(),
             updated_at_ms,
         }
+    }
+
+    fn tracker_now_playing(
+        position_ms: u64,
+        status: PlaybackStatus,
+        position_estimated: bool,
+    ) -> NowPlaying {
+        NowPlaying {
+            track: Some(Track {
+                id: "artist — title".into(),
+                title: "title".into(),
+                artist: "artist".into(),
+                album: "album".into(),
+                artwork_url: String::new(),
+                duration_ms: 180_000,
+            }),
+            status,
+            position_ms,
+            position_estimated,
+            source: "browser".into(),
+            updated_at_ms: 1_000,
+        }
+    }
+
+    #[test]
+    fn listen_tracker_ignores_correction_from_estimated_browser_positions() {
+        let dir = std::env::temp_dir().join(format!("noctbeat-listen-estimated-{}", now_ms()));
+        let hist = Mutex::new(History::default());
+        let path = dir.join("history.json");
+        let mut tracker = ListenTracker::default();
+        for i in 0..150 {
+            let np = tracker_now_playing(1_000 + i * 100, PlaybackStatus::Playing, true);
+            assert!(!tracker.update(&np, 200, &hist, &path));
+        }
+        let paused_exact = tracker_now_playing(2_000, PlaybackStatus::Paused, false);
+        assert!(!tracker.update(&paused_exact, 200, &hist, &path));
+        assert!(hist.lock().unwrap().records.is_empty());
+        let stopped = tracker_now_playing(2_000, PlaybackStatus::Stopped, false);
+        assert!(tracker.update(&stopped, 200, &hist, &path));
+        assert_eq!(hist.lock().unwrap().records.len(), 1);
+    }
+
+    #[test]
+    fn listen_tracker_still_splits_exact_rewinds() {
+        let dir = std::env::temp_dir().join(format!("noctbeat-listen-exact-{}", now_ms()));
+        let hist = Mutex::new(History::default());
+        let path = dir.join("history.json");
+        let mut tracker = ListenTracker::default();
+        for i in 0..150 {
+            let np = tracker_now_playing(1_000 + i * 100, PlaybackStatus::Playing, false);
+            assert!(!tracker.update(&np, 200, &hist, &path));
+        }
+        let rewound = tracker_now_playing(1_000, PlaybackStatus::Playing, false);
+        assert!(tracker.update(&rewound, 200, &hist, &path));
+        assert_eq!(hist.lock().unwrap().records.len(), 1);
     }
 
     #[test]

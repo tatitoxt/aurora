@@ -46,6 +46,9 @@ pub struct NowPlaying {
     pub track: Option<Track>,
     pub status: PlaybackStatus,
     pub position_ms: u64,
+    /// True when position was extrapolated rather than reported by the source.
+    #[serde(skip)]
+    pub position_estimated: bool,
     /// Which source produced this snapshot ("local", "mpris", "demo", ...).
     pub source: String,
     /// Unix milliseconds when this snapshot was taken.
@@ -102,6 +105,7 @@ impl NowPlayingSource for NullSource {
             track: None,
             status: PlaybackStatus::Stopped,
             position_ms: 0,
+            position_estimated: false,
             source: "null".into(),
             updated_at_ms: now_ms(),
         })
