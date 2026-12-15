@@ -1562,8 +1562,9 @@ async fn play_items(
         }
         {
             let mut p = state.player.lock().map_err(|e| e.to_string())?;
-            p.set_queue(items);
-            p.play_index(index)?;
+            // Atomic: an undecodable first track errors before the
+            // listener's queue and playback are touched.
+            p.play_new_queue(items, index)?;
         }
         emit_queue(&emit_app, state);
         Ok(())

@@ -413,6 +413,37 @@ impl LocalPlayer {
         Ok(())
     }
 
+    /// Replace the queue and start playing `index` atomically: the file
+    /// is decoded before any player state changes, so an undecodable or
+    /// missing track leaves the current queue and playback untouched
+    /// instead of wiping the listener's session.
+    pub fn play_new_queue(&mut self, items: Vec<QueueItem>, index: usize) -> Result<(), String> {
+        let item = items
+            .get(index)
+            .cloned()
+            .ok_or_else(|| format!("no item at index {index}"))?;
+        let path = self.item_path(&item)?;
+        let duration = if let Some(d) = self.audio.take_crossfaded(&path) {
+            (d > 0).then_some(d)
+        } else {
+            let d = self.audio.open(&path)?;
+            // Success-only cleanup: an in-flight fade of the old queue's
+            // next track must not play on beside the new queue. On the
+            // error path nothing — including the fade — is disturbed.
+            self.audio.cancel_crossfade();
+            self.audio.play();
+            d
+        };
+        self.xfade_armed = None;
+        self.queue = items;
+        self.current_duration_ms = duration;
+        self.index = Some(index);
+        self.loaded = true;
+        self.resume_position_ms = 0;
+        self.status = PlaybackStatus::Playing;
+        Ok(())
+    }
+
     /// Restore a persisted session: queue, repeat and shuffle modes and
     /// the current item paused at `position_ms` — without opening any
     /// audio (remote items are not re-downloaded at startup). The first
@@ -706,6 +737,7 @@ mod tests {
         opened: std::sync::Mutex<Vec<String>>,
         xfaded: std::sync::Mutex<Option<(String, u64)>>,
         speed_bits: AtomicU64,
+        fail_open: std::sync::atomic::AtomicBool,
     }
     impl FakeAudio {
         fn new() -> Self {
@@ -716,11 +748,15 @@ mod tests {
                 opened: vec![].into(),
                 xfaded: None.into(),
                 speed_bits: (1.0f32.to_bits() as u64).into(),
+                fail_open: false.into(),
             }
         }
     }
     impl AudioOut for FakeAudio {
         fn open(&self, path: &str) -> Result<Option<u64>, String> {
+            if self.fail_open.load(Ordering::SeqCst) {
+                return Err("decode failed".into());
+            }
             self.opened.lock().unwrap().push(path.into());
             self.pos.store(0, Ordering::SeqCst);
             self.finished.store(false, Ordering::SeqCst);
@@ -1296,5 +1332,31 @@ mod tests {
         audio.finished.store(true, Ordering::SeqCst);
         p.tick();
         assert!(!audio.playing.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn play_new_queue_swaps_and_plays_on_success() {
+        let (mut p, audio) = player();
+        p.play_new_queue(vec![item("one"), item("two")], 1).unwrap();
+        assert_eq!(audio.opened.lock().unwrap()[0], "/music/two.mp3");
+        let np = p.tick();
+        assert_eq!(np.status, PlaybackStatus::Playing);
+        assert_eq!(np.track.unwrap().title, "two");
+    }
+
+    #[test]
+    fn play_new_queue_failure_keeps_queue_and_playback() {
+        let (mut p, audio) = player();
+        p.set_queue(vec![item("one"), item("two")]);
+        p.play_index(0).unwrap();
+        audio.fail_open.store(true, Ordering::SeqCst);
+        let result = p.play_new_queue(vec![item("three"), item("corrupt")], 1);
+        assert!(result.is_err());
+        let np = p.tick();
+        // Nothing was discarded: the old queue still plays its first track.
+        assert_eq!(np.status, PlaybackStatus::Playing);
+        assert_eq!(np.track.unwrap().title, "one");
+        assert_eq!(p.queue().len(), 2);
+        assert_eq!(p.current_index(), Some(0));
     }
 }
