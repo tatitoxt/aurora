@@ -1613,18 +1613,28 @@ fn palette_out(palette: &Palette) -> PaletteOut {
     }
 }
 
+fn cacheable_palette_url(url: &str) -> bool {
+    // MPRIS and other external players can reuse a file:// path after replacing
+    // its image. Noctbeat's own embedded-artwork cache uses bare content-derived
+    // paths instead, so those keys change whenever the image bytes change.
+    !url.starts_with("file://")
+}
+
 #[tauri::command]
 async fn get_palette(
     state: State<'_, AppState>,
     artwork_url: String,
 ) -> Result<PaletteOut, String> {
-    if let Some(palette) = state
-        .palette_cache
-        .lock()
-        .map_err(|e| e.to_string())?
-        .get(&artwork_url)
-    {
-        return Ok(palette_out(&palette));
+    let cacheable = cacheable_palette_url(&artwork_url);
+    if cacheable {
+        if let Some(palette) = state
+            .palette_cache
+            .lock()
+            .map_err(|e| e.to_string())?
+            .get(&artwork_url)
+        {
+            return Ok(palette_out(&palette));
+        }
     }
 
     let fetch_url = artwork_url.clone();
@@ -1635,11 +1645,13 @@ async fn get_palette(
     .await
     .map_err(|e| e.to_string())??;
 
-    state
-        .palette_cache
-        .lock()
-        .map_err(|e| e.to_string())?
-        .insert(artwork_url, palette.clone());
+    if cacheable {
+        state
+            .palette_cache
+            .lock()
+            .map_err(|e| e.to_string())?
+            .insert(artwork_url, palette.clone());
+    }
     Ok(palette_out(&palette))
 }
 
@@ -4189,6 +4201,15 @@ mod tests {
         assert_eq!(writer.write(&path, None), SessionWriteOutcome::Removed);
         assert!(!path.exists());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn external_file_artwork_urls_bypass_palette_cache() {
+        assert!(!cacheable_palette_url("file:///tmp/noctbeat-cover.png"));
+        assert!(cacheable_palette_url(
+            "/home/me/.local/share/noctbeat/art/ab12-100.img"
+        ));
+        assert!(cacheable_palette_url("https://images.example/cover.jpg"));
     }
 
     #[test]
