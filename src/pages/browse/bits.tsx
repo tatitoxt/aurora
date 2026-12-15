@@ -63,13 +63,15 @@ export function GenCover({ name }: { name: string }) {
    would re-render on every playback tick. */
 export function usePosMs() {
   const [pos, setPos] = useState(0);
-  useEffect(
-    () =>
-      subscribe<NowPlaying>("now-playing", (n) =>
-        setPos(n.positionMs ?? 0),
-      ),
-    [],
-  );
+  useEffect(() => {
+    void bridge
+      .getNowPlaying()
+      .then((n) => setPos(n.positionMs ?? 0))
+      .catch(() => {});
+    return subscribe<NowPlaying>("now-playing", (n) =>
+      setPos(n.positionMs ?? 0),
+    );
+  }, []);
   return pos;
 }
 

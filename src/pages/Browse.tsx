@@ -268,7 +268,7 @@ export default function Browse() {
        the meaningful signature changes, or refresh() would run its 4
        IPCs hundreds of times a minute. */
     const npSig = { current: "" };
-    const offNp = subscribe<NowPlaying>("now-playing", (n) => {
+    const applyNowPlaying = (n: NowPlaying, refreshToo = true) => {
       /* Everything except the volatile fields is render-worthy:
          metadata can arrive after the track starts (duration,
          artwork). updatedAtMs is stamped fresh on emitted snapshots,
@@ -279,9 +279,14 @@ export default function Browse() {
       if (sig !== npSig.current) {
         npSig.current = sig;
         setNp(n);
-        refresh();
+        if (refreshToo) refresh();
       }
-    });
+    };
+    // Event emission is change-based now; paused snapshots must be
+    // explicitly loaded when a window opens instead of relying on a
+    // perpetual duplicate stream.
+    void bridge.getNowPlaying().then((n) => applyNowPlaying(n, false)).catch(() => {});
+    const offNp = subscribe<NowPlaying>("now-playing", (n) => applyNowPlaying(n));
     const offFavs = subscribeFavs(() => setFavs(loadFavs()));
     void bridge.getShuffle().then(setShuffle).catch(() => {});
     void bridge.getRepeat().then(setRepeat).catch(() => {});

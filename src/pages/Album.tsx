@@ -38,6 +38,7 @@ export default function Album() {
       })
       .catch((e) => setError(String(e)))
       .finally(() => setLoading(false));
+    void bridge.getNowPlaying().then(setNp).catch(() => {});
     const off = subscribe<NowPlaying>("now-playing", setNp);
     return off;
   }, [artist, album]);
