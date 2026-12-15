@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   bridge,
-  subscribe,
   type QueueState,
   type Settings,
   type SettingsPatch,
@@ -76,7 +75,6 @@ export default function Palette({
   const [query, setQuery] = useState("");
   const [sel, setSel] = useState(0);
   const [queue, setQueue] = useState<QueueState>({ items: [], currentIndex: null });
-  const [settings, setSettings] = useState<Settings | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const nav = useNavigate();
@@ -97,11 +95,9 @@ export default function Palette({
     const onCustom = () => setOpen(true);
     window.addEventListener("keydown", onKey);
     window.addEventListener(PALETTE_EVENT, onCustom);
-    const offS = subscribe<Settings>("settings", setSettings);
     return () => {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener(PALETTE_EVENT, onCustom);
-      offS();
     };
   }, []);
 
@@ -110,13 +106,17 @@ export default function Palette({
     setQuery("");
     setSel(0);
     void bridge.getQueue().then(setQueue).catch(() => {});
-    void bridge.getSettings().then(setSettings).catch(() => {});
     inputRef.current?.focus();
   }, [open]);
 
-  const patch = (p: SettingsPatch) => {
-    if (!settings) return;
-    void bridge.patchSettings(p);
+  /* Read settings when a toggle runs, not when the palette renders. Besides
+     keeping the closed palette free of settings IPC, this avoids acting on a
+     partially loaded or stale object when the user hits Enter immediately. */
+  const patchFresh = (build: (settings: Settings) => SettingsPatch) => {
+    void bridge
+      .getSettings()
+      .then((current) => bridge.patchSettings(build(current)))
+      .catch(() => {});
   };
 
   const close = () => setOpen(false);
@@ -162,6 +162,12 @@ export default function Palette({
         run: () => void bridge.setSleepTimer(null),
       },
       {
+        id: "private",
+        label: tr("pal.privateSession"),
+        hint: tr("pal.hint.privacy"),
+        run: () => patchFresh((current) => ({ privateSession: !current.privateSession })),
+      },
+      {
         id: "fullscreen",
         label: tr("pal.fullscreen"),
         hint: tr("pal.hint.window"),
@@ -189,31 +195,35 @@ export default function Palette({
         id: "hud",
         label: tr("pal.hud"),
         hint: tr("pal.hint.window"),
-        run: () => patch({ hudEnabled: !settings?.hudEnabled }),
+        run: () => patchFresh((current) => ({ hudEnabled: !current.hudEnabled })),
       },
       {
         id: "dlyrics",
         label: tr("pal.deskLyrics"),
         hint: tr("pal.hint.window"),
-        run: () => patch({ deskLyricsEnabled: !settings?.deskLyricsEnabled }),
+        run: () => patchFresh((current) => ({ deskLyricsEnabled: !current.deskLyricsEnabled })),
       },
       {
         id: "lmode",
         label: tr("pal.lyricsMode"),
         hint: tr("pal.hint.lyrics"),
-        run: () => patch({ lyricsMode: settings?.lyricsMode === "karaoke" ? "lines" : "karaoke" }),
+        run: () =>
+          patchFresh((current) => ({
+            lyricsMode: current.lyricsMode === "karaoke" ? "lines" : "karaoke",
+          })),
       },
       {
         id: "video",
         label: tr("pal.videoBackdrop"),
         hint: tr("pal.hint.lyrics"),
-        run: () => patch({ videoBackdrop: !settings?.videoBackdrop }),
+        run: () => patchFresh((current) => ({ videoBackdrop: !current.videoBackdrop })),
       },
       ...THEMES.map((t) => ({
         id: `theme-${t.name}`,
         label: tr("pal.theme", { name: t.label }),
         hint: tr("pal.hint.theme"),
-        run: () => patch({ theme: { ...settings!.theme, name: t.name } }),
+        run: () =>
+          patchFresh((current) => ({ theme: { ...current.theme, name: t.name } })),
       })),
     ];
     const tracks: Item[] = queue.items.map((it, i) => ({
@@ -232,7 +242,7 @@ export default function Palette({
       .sort((a, b) => b.s - a.s)
       .map((x) => x.it)
       .slice(0, 40);
-  }, [query, queue, settings, nav, loc.pathname, tr]);
+  }, [query, queue, nav, loc.pathname, tr]);
 
   useEffect(() => {
     setSel(0);

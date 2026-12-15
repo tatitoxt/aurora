@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import Palette, { fuzzy, openPalette } from "../Palette";
+import { bridge } from "../bridge";
 
 afterEach(cleanup);
 
@@ -13,6 +14,21 @@ describe("Palette lazy activation", () => {
       </MemoryRouter>,
     );
     expect(screen.getByPlaceholderText("Type a command or search tracks…")).toBeInTheDocument();
+  });
+});
+
+describe("Palette settings commands", () => {
+  it("toggles private session from the current settings, not palette load state", async () => {
+    await bridge.patchSettings({ privateSession: true });
+    render(
+      <MemoryRouter>
+        <Palette initialOpen />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(await screen.findByText("Toggle private session"));
+    await expect.poll(() => bridge.getSettings().then((s) => s.privateSession)).toBe(false);
+    await bridge.patchSettings({ privateSession: false });
   });
 });
 
