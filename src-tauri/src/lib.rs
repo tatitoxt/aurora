@@ -7,8 +7,7 @@ use noctbeat_core::licensing::{LicenseClient, LicenseState, UreqHttp};
 use noctbeat_core::listen::{self, SyncAction};
 use noctbeat_core::lyrics::{active_line, LrcLine, LrclibClient, LyricsCache};
 use noctbeat_core::media::{
-    now_ms, sanitize_playback_rate, Control, DemoSource, NowPlaying, NowPlayingSource,
-    PlaybackStatus, Track,
+    now_ms, Control, DemoSource, NowPlaying, NowPlayingSource, PlaybackStatus, Track,
 };
 use noctbeat_core::palette::{extract_palette_bytes, Palette, Rgb};
 use noctbeat_core::player::{LocalPlayer, QueueItem, RepeatMode};
@@ -2743,12 +2742,15 @@ fn apply_listen_sync(app: &tauri::AppHandle, state: &State<AppState>, local: &No
         }
         return;
     };
-    let host_speed = sanitize_playback_rate(bcast.np.playback_rate);
-    capture_listen_speed(state);
-    if let Ok(mut p) = state.player.lock() {
-        if (p.speed() - host_speed).abs() > 0.001 {
-            p.set_speed(host_speed);
+    if let Some(host_speed) = listen::mirrored_playback_rate(&bcast, Some(local)) {
+        capture_listen_speed(state);
+        if let Ok(mut p) = state.player.lock() {
+            if (p.speed() - host_speed).abs() > 0.001 {
+                p.set_speed(host_speed);
+            }
         }
+    } else {
+        restore_listen_speed(state);
     }
     match listen::sync_decision(&bcast, Some(local), listen::DRIFT_MS) {
         SyncAction::Nothing => {}
