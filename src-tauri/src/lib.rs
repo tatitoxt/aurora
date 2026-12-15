@@ -296,7 +296,14 @@ impl ListenTracker {
         path: &std::path::Path,
     ) -> bool {
         if self.private {
-            self.private_track_id = np.track.as_ref().map(|t| t.id.clone());
+            if np.status == PlaybackStatus::Stopped {
+                // Player snapshots can retain the just-finished track's
+                // metadata. That identity is not an ongoing private playback,
+                // so a later replay must not inherit head-start suppression.
+                self.private_track_id = None;
+            } else if let Some(track) = np.track.as_ref() {
+                self.private_track_id = Some(track.id.clone());
+            }
             return false;
         }
         // The elapsed interval belongs to the state observed at its start.
@@ -4843,6 +4850,33 @@ mod tests {
         np.status = PlaybackStatus::Stopped;
         assert!(!tracker.update(&np, 200, &hist, &path));
         assert!(hist.lock().unwrap().records.is_empty());
+    }
+
+    #[test]
+    fn replay_after_private_track_end_counts_public_head_start() {
+        let dir = std::env::temp_dir().join(format!("noctbeat-listen-private-replay-{}", now_ms()));
+        let hist = Mutex::new(History::default());
+        let path = dir.join("history.json");
+        let mut tracker = ListenTracker::default();
+        let mut np = tracker_now_playing(0, PlaybackStatus::Playing, None);
+        if let Some(track) = np.track.as_mut() {
+            track.duration_ms = 2_000;
+        }
+
+        tracker.set_private(true);
+        assert!(!tracker.update(&np, 200, &hist, &path));
+        np.status = PlaybackStatus::Stopped;
+        assert!(!tracker.update(&np, 200, &hist, &path));
+        tracker.set_private(false);
+
+        np.status = PlaybackStatus::Playing;
+        np.position_ms = 1_600;
+        assert!(!tracker.update(&np, 200, &hist, &path));
+        np.position_ms = 1_800;
+        assert!(!tracker.update(&np, 200, &hist, &path));
+        np.status = PlaybackStatus::Stopped;
+        assert!(tracker.update(&np, 200, &hist, &path));
+        assert_eq!(hist.lock().unwrap().records.len(), 1);
     }
 
     #[test]
