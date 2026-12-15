@@ -189,6 +189,10 @@ struct PlayerIface {
 }
 
 impl PlayerIface {
+    fn wake_poller(&self) {
+        self.app.state::<AppState>().poller_wake.wake();
+    }
+
     fn ctrl(&self, c: Control) -> fdo::Result<()> {
         let state = self.app.state::<AppState>();
         let r = state
@@ -196,6 +200,7 @@ impl PlayerIface {
             .lock()
             .map_err(|_| fdo::Error::Failed("player lock poisoned".into()))
             .and_then(|mut p| p.control(c).map_err(|e| fdo::Error::Failed(e.to_string())));
+        self.wake_poller();
         r
     }
 
@@ -243,6 +248,7 @@ impl PlayerIface {
             .lock()
             .map(|mut p| p.stop())
             .map_err(|_| fdo::Error::Failed("player lock poisoned".into()));
+        self.wake_poller();
         r
     }
 
@@ -261,7 +267,10 @@ impl PlayerIface {
             .lock()
             .map_err(|_| fdo::Error::Failed("player lock poisoned".into()))?;
         let target = p.position_ms() as i64 + offset_us / 1000;
-        p.seek(target.max(0) as u64).map_err(fdo::Error::Failed)
+        let out = p.seek(target.max(0) as u64).map_err(fdo::Error::Failed);
+        drop(p);
+        self.wake_poller();
+        out
     }
 
     /// Absolute position for the given track id (id is advisory here).
@@ -269,6 +278,7 @@ impl PlayerIface {
         self.with_player((), |p| {
             let _ = p.seek(pos_us.max(0) as u64 / 1000);
         });
+        self.wake_poller();
         Ok(())
     }
 
@@ -297,6 +307,7 @@ impl PlayerIface {
         };
         let state = self.app.state::<AppState>();
         let _ = state.player.lock().map(|mut p| p.set_repeat(mode));
+        self.wake_poller();
     }
 
     #[zbus(property)]
@@ -308,6 +319,7 @@ impl PlayerIface {
     fn set_shuffle(&self, v: bool) {
         let state = self.app.state::<AppState>();
         let _ = state.player.lock().map(|mut p| p.set_shuffle(v));
+        self.wake_poller();
     }
 
     #[zbus(property)]
@@ -331,6 +343,7 @@ impl PlayerIface {
             RateWrite::Speed(v) => {
                 let state = self.app.state::<AppState>();
                 let _ = state.player.lock().map(|mut p| p.set_speed(v as f32));
+                self.wake_poller();
             }
         }
     }
@@ -354,6 +367,7 @@ impl PlayerIface {
     fn set_volume(&self, v: f64) {
         let state = self.app.state::<AppState>();
         let _ = state.player.lock().map(|mut p| p.set_volume(v as f32));
+        self.wake_poller();
     }
 
     /// Position in microseconds; clients extrapolate with `rate`.
