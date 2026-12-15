@@ -84,8 +84,16 @@ impl BeatDetector {
         self.sample_rate
     }
 
-    /// Feed mono samples normalized to [-1, 1].
+    /// Feed mono samples normalized to [-1, 1], including visualizer spectrum.
     pub fn push(&mut self, samples: &[f32]) -> EnergyUpdate {
+        self.push_with_spectrum(samples, true)
+    }
+
+    /// Feed mono samples. Loudness/beat analysis always runs because the tray
+    /// consumes it; the 16 Goertzel band filters only run while the spectrum
+    /// visualizer is visible. With spectrum off, existing bands decay toward
+    /// zero so pause/idle settling cannot be pinned by stale visual state.
+    pub fn push_with_spectrum(&mut self, samples: &[f32], analyze_spectrum: bool) -> EnergyUpdate {
         // Aggregate over all complete windows in this push: level/bpm from the
         // latest window, `beat` if any window had an onset (beats must not be
         // lost when a push spans several windows).
@@ -93,7 +101,7 @@ impl BeatDetector {
         for &s in samples {
             self.buf.push(s);
             if self.buf.len() == WINDOW {
-                if self.process_window().beat {
+                if self.process_window_with_spectrum(analyze_spectrum).beat {
                     beat = true;
                 }
                 self.buf.clear();
@@ -110,31 +118,37 @@ impl BeatDetector {
     /// Analyze the current window in one pass: RMS plus every Goertzel band.
     /// Keeping the band states in arrays lets the inner loop vectorize across
     /// independent bands instead of rereading the whole window 16 times.
-    fn analyze_window(&self) -> (f32, [f32; BANDS]) {
+    fn analyze_window(&self, analyze_spectrum: bool) -> (f32, [f32; BANDS]) {
         let n = self.buf.len();
         let mut sumsq = 0.0f32;
         let mut s1 = [0.0f32; BANDS];
         let mut s2 = [0.0f32; BANDS];
         for &x in &self.buf {
             sumsq += x * x;
-            for i in 0..BANDS {
-                let coeff = self.band_coeffs[i].1;
-                let s0 = x + coeff * s1[i] - s2[i];
-                s2[i] = s1[i];
-                s1[i] = s0;
+            if analyze_spectrum {
+                for i in 0..BANDS {
+                    let coeff = self.band_coeffs[i].1;
+                    let s0 = x + coeff * s1[i] - s2[i];
+                    s2[i] = s1[i];
+                    s1[i] = s0;
+                }
             }
         }
         let scale = n.max(1) as f32;
-        let bands = std::array::from_fn(|i| {
-            let coeff = self.band_coeffs[i].1;
-            let mag = (s1[i] * s1[i] + s2[i] * s2[i] - coeff * s1[i] * s2[i]).sqrt();
-            2.0 * mag / scale
-        });
+        let bands = if analyze_spectrum {
+            std::array::from_fn(|i| {
+                let coeff = self.band_coeffs[i].1;
+                let mag = (s1[i] * s1[i] + s2[i] * s2[i] - coeff * s1[i] * s2[i]).sqrt();
+                2.0 * mag / scale
+            })
+        } else {
+            [0.0; BANDS]
+        };
         ((sumsq / scale).sqrt(), bands)
     }
 
-    fn process_window(&mut self) -> EnergyUpdate {
-        let (energy, band_amps) = self.analyze_window();
+    fn process_window_with_spectrum(&mut self, analyze_spectrum: bool) -> EnergyUpdate {
+        let (energy, band_amps) = self.analyze_window(analyze_spectrum);
         let elapsed = WINDOW as u64 * 1000 + self.cursor_rem_ms;
         self.cursor_ms += elapsed / self.sample_rate as u64;
         self.cursor_rem_ms = elapsed % self.sample_rate as u64;
@@ -224,7 +238,7 @@ mod tests {
         let mut d = BeatDetector::new(44_100);
         for _ in 0..441 {
             d.buf = vec![0.0; WINDOW];
-            d.process_window();
+            d.process_window_with_spectrum(true);
         }
         // 441 * 1024 frames at 44.1 kHz is exactly 10.24 s. Per-window
         // integer division would instead lose 97 ms over the same span.
@@ -322,6 +336,27 @@ mod tests {
         assert!(u.bands[max_i] > 0.3);
         // The far top band stays low.
         assert!(u.bands[15] < 0.15);
+    }
+
+    #[test]
+    fn inactive_spectrum_decays_without_losing_loudness_analysis() {
+        let mut d = BeatDetector::new(48_000);
+        let sig = sine(440.0, 48_000, 1.0);
+        let active = d.push(&sig);
+        let active_band = active.bands[6];
+        assert!(active_band > 0.3);
+        assert!(active.level > 0.2);
+
+        let mut inactive = active;
+        for _ in 0..30 {
+            inactive = d.push_with_spectrum(&sig[..4096], false);
+        }
+        assert!(inactive.level > 0.2, "level={}", inactive.level);
+        assert!(
+            inactive.bands[6] < active_band * 0.2,
+            "active={active_band} inactive={}",
+            inactive.bands[6]
+        );
     }
 
     #[test]

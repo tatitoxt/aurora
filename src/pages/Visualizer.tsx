@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
-import { subscribe, type EnergyUpdate } from "../bridge";
+import { bridge, subscribe, type EnergyUpdate } from "../bridge";
 import { useNowPlayingMeta } from "../useNowPlayingMeta";
 
 const BANDS = 16;
@@ -13,6 +13,13 @@ export default function Visualizer() {
   const energy = useRef<EnergyUpdate>({ level: 0, beat: false, bands: new Array(BANDS).fill(0) });
   const flash = useRef(0);
   const np = useNowPlayingMeta();
+
+  useEffect(() => {
+    void bridge.setVisualizerActive(true).catch(() => {});
+    return () => {
+      void bridge.setVisualizerActive(false).catch(() => {});
+    };
+  }, []);
 
   useEffect(() => {
     const offE = subscribe<EnergyUpdate>("energy", (e) => {
