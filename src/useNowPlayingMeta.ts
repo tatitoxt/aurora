@@ -16,6 +16,12 @@ let liveGeneration = 0;
 const INITIAL_RETRY_ATTEMPTS = 50;
 const INITIAL_RETRY_MS = 100;
 
+/* Test-only seam for commit-order regressions; production consumers use
+   subscribeNowPlaying/useNowPlaying*. */
+export function publishNowPlayingForTest(n: NowPlaying, initial = false) {
+  publishNowPlaying(n, initial);
+}
+
 function publishNowPlaying(n: NowPlaying, initial = false) {
   // The initial command response can be delivered after a newer event. Event
   // delivery itself is ordered, so only cross-channel ordering needs this guard.
@@ -94,7 +100,12 @@ export function useNowPlayingMeta(): NowPlaying | null {
   const [np, setNp] = useState<NowPlaying | null>(latestNowPlaying);
 
   useEffect(() => {
-    const sig = { current: latestNowPlaying ? nowPlayingMetaSignature(latestNowPlaying) : "" };
+    /* Start with an empty signature rather than the snapshot visible when the
+       effect runs. Native startup can publish that snapshot after this hook's
+       first render but before its effect: seeding from it here would skip the
+       immediate replay and leave the initial null state on screen. React
+       already no-ops when the replayed object is the one useState captured. */
+    const sig = { current: "" };
     return addNowPlayingListener((n) => {
       const next = nowPlayingMetaSignature(n);
       if (next === sig.current) return;
