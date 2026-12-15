@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { artSrc, bridge, subscribe, type ArtistStats, type NowPlaying, type QueueItem } from "../bridge";
+import { artSrc, bridge, type ArtistStats, type QueueItem } from "../bridge";
+import { useNowPlayingMeta } from "../useNowPlayingMeta";
 import { formatDuration, formatTime } from "../lib";
 import { useI18n } from "../i18n";
 import ArtBackdrop from "../ArtBackdrop";
@@ -20,7 +21,7 @@ export default function Artist() {
   const artist = name;
   const [items, setItems] = useState<QueueItem[]>([]);
   const [stats, setStats] = useState<ArtistStats | null>(null);
-  const [np, setNp] = useState<NowPlaying | null>(null);
+  const np = useNowPlayingMeta();
   const [arts, setArts] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -46,9 +47,6 @@ export default function Artist() {
       .catch((e) => setError(String(e)))
       .finally(() => setLoading(false));
     void bridge.getArtistStats(artist).then(setStats).catch(() => {});
-    void bridge.getNowPlaying().then(setNp).catch(() => {});
-    const off = subscribe<NowPlaying>("now-playing", setNp);
-    return off;
   }, [artist]);
 
   // History play counts keyed by title — artist_stats is per-artist and

@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
-import { bridge, subscribe, type EnergyUpdate, type NowPlaying } from "../bridge";
+import { subscribe, type EnergyUpdate } from "../bridge";
+import { useNowPlayingMeta } from "../useNowPlayingMeta";
 
 const BANDS = 16;
 
@@ -11,18 +12,15 @@ export default function Visualizer() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const energy = useRef<EnergyUpdate>({ level: 0, beat: false, bands: new Array(BANDS).fill(0) });
   const flash = useRef(0);
-  const [np, setNp] = useState<NowPlaying | null>(null);
+  const np = useNowPlayingMeta();
 
   useEffect(() => {
     const offE = subscribe<EnergyUpdate>("energy", (e) => {
       energy.current = e;
       if (e.beat) flash.current = 1;
     });
-    const offN = subscribe<NowPlaying>("now-playing", setNp);
-    void bridge.getNowPlaying().then(setNp).catch(() => {});
     return () => {
       offE();
-      offN();
     };
   }, []);
 
