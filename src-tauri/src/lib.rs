@@ -2636,8 +2636,8 @@ fn listen_host_start(
         )
     } else {
         AnyHost::Lan(
-            listen::Host::start(name, listen::LISTEN_PORT)
-                .ok_or_else(|| "could not start the session (port busy?)".to_string())?,
+            listen::Host::start_preferred(name)
+                .ok_or_else(|| "could not start the session".to_string())?,
         )
     };
     restore_listen_speed(&state);

@@ -3,8 +3,9 @@
 //! position, play/pause) against their own local library.
 //!
 //! Two transports share the same Broadcast payload:
-//! - LAN: `Host` serves `GET /<key>` on `0.0.0.0:LISTEN_PORT`; followers
-//!   join `ip:port/<key>` (raw TCP, no DNS/TLS needed).
+//! - LAN: `Host` serves `GET /<key>` on `0.0.0.0:LISTEN_PORT` when free
+//!   (falling back to an ephemeral port); followers join `ip:port/<key>`
+//!   (raw TCP, no DNS/TLS needed).
 //! - WAN: `RelayHost` POSTs to `<relay>/<key>` on a `relay::Relay` room
 //!   store; followers join the `https://relay/<key>` URL via ureq.
 
@@ -307,6 +308,14 @@ pub struct Host {
 }
 
 impl Host {
+    /// Start on the well-known LAN port, or an ephemeral one when another
+    /// process already occupies it. The share URL always carries the actual
+    /// bound port, so followers do not need the port to be predictable.
+    pub fn start_preferred(host_name: impl Into<String>) -> Option<Self> {
+        let host_name = host_name.into();
+        Self::start(host_name.clone(), LISTEN_PORT).or_else(|| Self::start(host_name, 0))
+    }
+
     /// Start serving `GET /<key>` on `0.0.0.0:port`. None if the bind fails.
     pub fn start(host_name: impl Into<String>, port: u16) -> Option<Self> {
         let listener = TcpListener::bind(("0.0.0.0", port)).ok()?;
@@ -1602,6 +1611,18 @@ mod tests {
         let mut out = String::new();
         let _ = stream.read_to_string(&mut out);
         out
+    }
+
+    #[test]
+    fn lan_host_preferred_port_falls_back_to_ephemeral() {
+        let blocker = TcpListener::bind(("0.0.0.0", LISTEN_PORT)).unwrap();
+        let host = Host::start_preferred("test host").unwrap();
+        assert_ne!(host.port, LISTEN_PORT);
+        assert!(
+            raw_get(host.port, &host.key).starts_with("HTTP/1.1 200 OK"),
+            "fallback listener must serve state"
+        );
+        drop(blocker);
     }
 
     #[test]
