@@ -1,8 +1,10 @@
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { createElement, useLayoutEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { bridge, type NowPlaying } from "../bridge";
 import {
   nowPlayingMetaSignature,
+  publishNowPlayingForTest,
   subscribeNowPlaying,
   useNowPlayingLive,
   useNowPlayingMeta,
@@ -45,8 +47,32 @@ describe("nowPlayingMetaSignature", () => {
 });
 
 describe("useNowPlayingMeta", () => {
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
 
+  it("replays a snapshot published between the first render and effect", () => {
+    // Keep the shared store active, then land a snapshot in a layout effect:
+    // layout effects run before the passive effect that subscribes this hook.
+    vi.spyOn(bridge, "getNowPlaying").mockImplementation(() => new Promise(() => {}));
+    const off = subscribeNowPlaying(() => {});
+
+    function Probe() {
+      const np = useNowPlayingMeta();
+      useLayoutEffect(() => {
+        publishNowPlayingForTest(base, true);
+      }, []);
+      return createElement("div", null, np?.track ? "has-track" : "nothing");
+    }
+
+    const view = render(createElement(Probe));
+    try {
+      expect(screen.getByText("has-track")).toBeInTheDocument();
+    } finally {
+      view.unmount();
+      off();
+    }
+  });
 
   it("shares one backend snapshot across meta and live consumers", async () => {
     const spy = vi.spyOn(bridge, "getNowPlaying");
