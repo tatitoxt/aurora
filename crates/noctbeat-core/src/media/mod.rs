@@ -40,12 +40,30 @@ pub enum PlaybackStatus {
     Stopped,
 }
 
+fn default_playback_rate() -> f32 {
+    1.0
+}
+
+/// Clamp a source-reported speed to the range browser media supports and
+/// fall back to normal speed for missing/invalid values.
+pub(crate) fn sanitize_playback_rate(rate: f32) -> f32 {
+    if rate.is_finite() && rate > 0.0 {
+        rate.clamp(0.0625, 16.0)
+    } else {
+        1.0
+    }
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NowPlaying {
     pub track: Option<Track>,
     pub status: PlaybackStatus,
     pub position_ms: u64,
+    /// Source-reported speed multiplier. Defaults to normal speed so
+    /// snapshots from older app/extension versions stay compatible.
+    #[serde(default = "default_playback_rate")]
+    pub playback_rate: f32,
     /// Position contained in the source's latest report before client-side
     /// extrapolation. None when `position_ms` is itself the source report.
     #[serde(skip)]
@@ -111,6 +129,7 @@ impl NowPlayingSource for NullSource {
             track: None,
             status: PlaybackStatus::Stopped,
             position_ms: 0,
+            playback_rate: 1.0,
             source_position_ms: None,
             source: "null".into(),
             updated_at_ms: now_ms(),

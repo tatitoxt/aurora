@@ -15,7 +15,10 @@ use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use super::{now_ms, Control, MediaError, NowPlaying, NowPlayingSource, PlaybackStatus, Track};
+use super::{
+    now_ms, sanitize_playback_rate, Control, MediaError, NowPlaying, NowPlayingSource,
+    PlaybackStatus, Track,
+};
 
 pub const PORT: u16 = 17893;
 /// A snapshot older than this counts as "tab went quiet".
@@ -29,7 +32,6 @@ const MAX_BODY: usize = 64 * 1024;
 struct TabState {
     np: NowPlaying,
     received_at: Instant,
-    playback_rate: f32,
     progressing: bool,
     /// YouTube video id when the tab is a watch page (official embed backdrop).
     video_id: Option<String>,
@@ -71,7 +73,7 @@ fn extrapolated_tab_np(t: &TabState, now: Instant) -> NowPlaying {
     np.source_position_ms = Some(t.np.position_ms);
     if np.status == PlaybackStatus::Playing && t.progressing {
         let elapsed_ms = now.saturating_duration_since(t.received_at).as_millis() as f32;
-        let advance_ms = (elapsed_ms * t.playback_rate).round() as u64;
+        let advance_ms = (elapsed_ms * t.np.playback_rate).round() as u64;
         np.position_ms += advance_ms;
     }
     np
@@ -151,6 +153,7 @@ impl NowPlayingSource for BrowserSource {
                 track: None,
                 status: PlaybackStatus::Stopped,
                 position_ms: 0,
+                playback_rate: 1.0,
                 source_position_ms: None,
                 source: "browser".into(),
                 updated_at_ms: 0,
@@ -288,11 +291,7 @@ fn youtube_video_id(url: &str) -> Option<String> {
 fn apply_update(s: &mut Shared, u: Update) {
     let key = tab_key(&u);
     let video_id = u.url.as_deref().and_then(youtube_video_id);
-    let playback_rate = u
-        .playback_rate
-        .filter(|r| r.is_finite() && *r > 0.0)
-        .unwrap_or(1.0)
-        .clamp(0.0625, 16.0);
+    let playback_rate = sanitize_playback_rate(u.playback_rate.unwrap_or(1.0));
     let provider = u.provider.clone().unwrap_or_else(|| "browser".into());
     let title = u.title.clone().unwrap_or_default();
     let artist = u.artist.clone().unwrap_or_default();
@@ -318,6 +317,7 @@ fn apply_update(s: &mut Shared, u: Update) {
             PlaybackStatus::Paused
         },
         position_ms: u.position_ms.unwrap_or(0),
+        playback_rate,
         source_position_ms: None,
         source: provider,
         updated_at_ms: now_ms(),
@@ -330,7 +330,6 @@ fn apply_update(s: &mut Shared, u: Update) {
         TabState {
             np,
             received_at: Instant::now(),
-            playback_rate,
             progressing: u.progressing.unwrap_or(true),
             video_id,
         },
@@ -585,6 +584,7 @@ mod tests {
             }),
             status,
             position_ms,
+            playback_rate: 1.0,
             source_position_ms: None,
             source: "osascript".into(),
             updated_at_ms: 1_000,
@@ -746,6 +746,7 @@ mod tests {
         let later = t.received_at + Duration::from_millis(1_500);
         let np = extrapolated_tab_np(t, later);
         assert_eq!(np.position_ms, 1_750);
+        assert_eq!(np.playback_rate, 0.5);
     }
 
     #[test]
@@ -767,7 +768,7 @@ mod tests {
         u.playback_rate = Some(f32::NAN);
         apply_update(&mut s, u);
         let (_, t) = s.active().unwrap();
-        assert_eq!(t.playback_rate, 1.0);
+        assert_eq!(t.np.playback_rate, 1.0);
     }
 
     #[test]

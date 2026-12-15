@@ -97,6 +97,7 @@ impl NowPlayingSource for SmtcSource {
             track,
             status,
             position_ms,
+            playback_rate: 1.0,
             source_position_ms: None,
             source: "smtc".into(),
             updated_at_ms: super::now_ms(),

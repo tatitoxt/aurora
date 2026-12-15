@@ -570,6 +570,7 @@ impl LocalPlayer {
                 .map(|q| q.track.clone()),
             status: self.status,
             position_ms: self.position_ms(),
+            playback_rate: 1.0,
             source_position_ms: None,
             source: "local".into(),
             updated_at_ms: now_ms(),

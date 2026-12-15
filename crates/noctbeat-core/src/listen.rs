@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::media::{now_ms, NowPlaying, PlaybackStatus};
+use crate::media::{now_ms, sanitize_playback_rate, NowPlaying, PlaybackStatus};
 
 pub const LISTEN_PORT: u16 = 17894;
 /// Default public relay for "Host web" — override with `NOCTBEAT_RELAY`.
@@ -54,7 +54,8 @@ impl Broadcast {
         let mut pos = self.np.position_ms;
         if self.np.status == PlaybackStatus::Playing {
             if let Some(t) = self.received_at {
-                pos += t.elapsed().as_millis() as u64;
+                let rate = sanitize_playback_rate(self.np.playback_rate);
+                pos += (t.elapsed().as_millis() as f32 * rate).round() as u64;
             }
         }
         if let Some(tr) = &self.np.track {
@@ -1099,6 +1100,7 @@ mod tests {
             }),
             status,
             position_ms: pos,
+            playback_rate: 1.0,
             source_position_ms: None,
             source: "test".into(),
             updated_at_ms: 0,
@@ -1114,6 +1116,36 @@ mod tests {
             seq: 1,
             received_at: Some(Instant::now()),
         }
+    }
+
+    #[test]
+    fn older_snapshots_default_to_normal_playback_rate() {
+        let older: NowPlaying = serde_json::from_str(
+            r#"{"track":null,"status":"playing","positionMs":1000,"source":"browser","updatedAtMs":0}"#,
+        )
+        .unwrap();
+        assert_eq!(older.playback_rate, 1.0);
+    }
+
+    #[test]
+    fn broadcast_position_scales_with_playback_rate() {
+        let mut half = b(np("A", "X", 10_000, PlaybackStatus::Playing));
+        half.np.playback_rate = 0.5;
+        half.received_at = Some(Instant::now() - Duration::from_secs(2));
+        assert!((10_900..=11_100).contains(&half.position_ms()));
+
+        let mut double = b(np("A", "X", 10_000, PlaybackStatus::Playing));
+        double.np.playback_rate = 2.0;
+        double.received_at = Some(Instant::now() - Duration::from_secs(2));
+        assert!((13_900..=14_100).contains(&double.position_ms()));
+    }
+
+    #[test]
+    fn broadcast_position_sanitizes_invalid_playback_rate() {
+        let mut invalid = b(np("A", "X", 10_000, PlaybackStatus::Playing));
+        invalid.np.playback_rate = f32::NAN;
+        invalid.received_at = Some(Instant::now() - Duration::from_secs(2));
+        assert!((11_900..=12_100).contains(&invalid.position_ms()));
     }
 
     #[test]

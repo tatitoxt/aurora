@@ -24,7 +24,7 @@ bench/                        resource profiling script
 
 - `Track { id, title, artist, album, artwork_url, duration_ms }`
 - `PlaybackStatus { Playing, Paused, Stopped }`
-- `NowPlaying { track: Option<Track>, status, position_ms, updated_at_ms }`
+- `NowPlaying { track: Option<Track>, status, position_ms, playback_rate, source_position_ms, source, updated_at_ms }`
 - `Control { PlayPause, Next, Previous }`
 - `trait NowPlayingSource { name(), poll(), control() }`
 - `NullSource`, `DemoSource` (`media/demo.rs`), `platform_source()`
