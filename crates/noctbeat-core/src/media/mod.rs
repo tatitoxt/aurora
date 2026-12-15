@@ -159,9 +159,11 @@ pub use demo::DemoSource;
 pub mod browser;
 pub mod demo;
 // Platform modules (implemented in crates/noctbeat-core/src/media/):
+// osascript is process-spawning rather than FFI, so compiling it everywhere
+// keeps its parser under Linux CI coverage even though platform dispatch only
+// instantiates it on macOS.
 #[cfg(target_os = "linux")]
 pub mod mpris;
-#[cfg(target_os = "macos")]
 pub mod osascript;
 #[cfg(target_os = "windows")]
 pub mod smtc;

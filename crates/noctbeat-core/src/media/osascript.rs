@@ -6,23 +6,26 @@ use super::{Control, MediaError, NowPlaying, NowPlayingSource, PlaybackStatus, T
 use std::process::Command;
 
 const QUERY_SCRIPT: &str = r#"
+set rs to character id 30
 set out to ""
 if application "Spotify" is running then
     tell application "Spotify"
         if player state is playing or player state is paused then
-            set out to "spotify|" & (player state as text) & "|" & name of current track & "|" & artist of current track & "|" & album of current track & "|" & ((duration of current track) as text) & "|" & ((player position) as text) & "|" & (artwork url of current track)
+            set out to "spotify" & rs & (player state as text) & rs & name of current track & rs & artist of current track & rs & album of current track & rs & ((duration of current track) as text) & rs & ((round ((player position) * 1000)) as text) & rs & (artwork url of current track)
         end if
     end tell
 end if
 if out is "" and application "Music" is running then
     tell application "Music"
         if player state is playing or player state is paused then
-            set out to "music|" & (player state as text) & "|" & name of current track & "|" & artist of current track & "|" & album of current track & "|" & (((duration of current track) * 1000) as text) & "|" & ((player position) as text) & "|"
+            set out to "music" & rs & (player state as text) & rs & name of current track & rs & artist of current track & rs & album of current track & rs & ((round ((duration of current track) * 1000)) as text) & rs & ((round ((player position) * 1000)) as text) & rs
         end if
     end tell
 end if
 return out
 "#;
+
+const FIELD_SEP: char = '\u{1e}';
 
 pub struct OsascriptSource {
     /// App that answered the last successful query ("spotify" | "music").
@@ -55,11 +58,22 @@ impl OsascriptSource {
     }
 }
 
-/// Pure: parse `app|state|title|artist|album|duration_ms|position_s|artUrl`.
-/// Spotify durations arrive in ms, Music.app in s*1000 (already converted in
-/// the script). Positions arrive in seconds.
+/// Integer AppleScript results can still be localized with grouping spaces or
+/// separators depending on the macOS locale. The script rounds positions to
+/// whole milliseconds, so keeping digits is both sufficient and locale-safe.
+fn parse_integer_ms(raw: &str) -> u64 {
+    raw.chars()
+        .filter(|c| c.is_ascii_digit())
+        .collect::<String>()
+        .parse()
+        .unwrap_or(0)
+}
+
+/// Pure: parse `app<RS>state<RS>title<RS>artist<RS>album<RS>duration_ms<RS>position_ms<RS>artUrl`.
+/// Record separators keep pipe characters in track metadata from corrupting
+/// the machine-readable fields.
 pub fn parse_player_line(line: &str) -> Option<(String, NowPlaying)> {
-    let f: Vec<&str> = line.split('|').collect();
+    let f: Vec<&str> = line.split(FIELD_SEP).collect();
     if f.len() < 7 || f[2].is_empty() {
         return None;
     }
@@ -68,8 +82,8 @@ pub fn parse_player_line(line: &str) -> Option<(String, NowPlaying)> {
         "paused" => PlaybackStatus::Paused,
         _ => PlaybackStatus::Stopped,
     };
-    let duration_ms = f[5].parse::<f64>().unwrap_or(0.0).max(0.0) as u64;
-    let position_ms = (f[6].parse::<f64>().unwrap_or(0.0).max(0.0) * 1000.0) as u64;
+    let duration_ms = parse_integer_ms(f[5]);
+    let position_ms = parse_integer_ms(f[6]);
     let artist = f[3].to_string();
     let title = f[2].to_string();
     Some((
@@ -85,6 +99,7 @@ pub fn parse_player_line(line: &str) -> Option<(String, NowPlaying)> {
             }),
             status,
             position_ms,
+            source_position_ms: None,
             source: "osascript".into(),
             updated_at_ms: super::now_ms(),
         },
@@ -107,6 +122,7 @@ impl NowPlayingSource for OsascriptSource {
                 track: None,
                 status: PlaybackStatus::Stopped,
                 position_ms: 0,
+                source_position_ms: None,
                 source: "osascript".into(),
                 updated_at_ms: super::now_ms(),
             }),
@@ -131,11 +147,23 @@ impl NowPlayingSource for OsascriptSource {
 mod tests {
     use super::*;
 
+    fn line(fields: &[&str]) -> String {
+        fields.join(&FIELD_SEP.to_string())
+    }
+
     #[test]
     fn parses_spotify_line() {
-        let (app, np) =
-            parse_player_line("spotify|playing|Song|Artist|Album|200000|12.5|https://i/a.png")
-                .unwrap();
+        let (app, np) = parse_player_line(&line(&[
+            "spotify",
+            "playing",
+            "Song",
+            "Artist",
+            "Album",
+            "200000",
+            "12500",
+            "https://i/a.png",
+        ]))
+        .unwrap();
         assert_eq!(app, "spotify");
         let t = np.track.unwrap();
         assert_eq!(t.title, "Song");
@@ -147,15 +175,46 @@ mod tests {
 
     #[test]
     fn parses_music_line_no_art() {
-        let (app, np) = parse_player_line("music|paused|Track|B|C|180000|60|").unwrap();
+        let (app, np) = parse_player_line(&line(&[
+            "music", "paused", "Track", "B", "C", "180000", "60000", "",
+        ]))
+        .unwrap();
         assert_eq!(app, "music");
         assert_eq!(np.status, PlaybackStatus::Paused);
+        assert_eq!(np.position_ms, 60_000);
         assert_eq!(np.track.unwrap().artwork_url, "");
+    }
+
+    #[test]
+    fn pipes_inside_metadata_do_not_shift_fields() {
+        let (_, np) = parse_player_line(&line(&[
+            "spotify",
+            "playing",
+            "Song | Remix",
+            "Artist | Guest",
+            "Album",
+            "200000",
+            "12500",
+            "",
+        ]))
+        .unwrap();
+        let t = np.track.unwrap();
+        assert_eq!(t.title, "Song | Remix");
+        assert_eq!(t.artist, "Artist | Guest");
+        assert_eq!(np.position_ms, 12_500);
+    }
+
+    #[test]
+    fn localized_integer_grouping_is_ignored() {
+        assert_eq!(parse_integer_ms("1 234 567"), 1_234_567);
+        assert_eq!(parse_integer_ms("1\u{202f}234\u{202f}567"), 1_234_567);
+        assert_eq!(parse_integer_ms("1,234,567"), 1_234_567);
+        assert_eq!(parse_integer_ms("1.234.567"), 1_234_567);
     }
 
     #[test]
     fn garbage_is_none() {
         assert!(parse_player_line("").is_none());
-        assert!(parse_player_line("spotify|playing|").is_none());
+        assert!(parse_player_line(&line(&["spotify", "playing", ""])).is_none());
     }
 }
