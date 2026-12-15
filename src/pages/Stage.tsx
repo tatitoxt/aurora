@@ -8,6 +8,7 @@ import {
   bridge,
   subscribe,
   DEFAULT_SETTINGS,
+  type ExtStatus,
   type NowPlaying,
   type QueueState,
   type Settings,
@@ -173,11 +174,7 @@ export default function Stage() {
     });
   const [timingOpen, setTimingOpen] = useState(false);
   const [searchSrc, setSearchSrc] = useState("auto");
-  const [ext, setExt] = useState<{
-    tabs: number;
-    provider: string | null;
-    providers?: string[];
-  } | null>(null);
+  const [ext, setExt] = useState<ExtStatus | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const [provOpen, setProvOpen] = useState(false);
   const [provMode, setProvMode] = useState<"prov" | "search">("prov");
@@ -274,23 +271,26 @@ export default function Stage() {
     const off = subscribe<NowPlaying>("now-playing", setNp);
     const offQ = subscribe<QueueState>("queue", setQueue);
     const offS = subscribe<Settings>("settings", setSettings);
+    const offV = subscribe<number>("volume", setVol);
     const clock = setInterval(() => setNow(new Date()), 1000);
     return () => {
       off();
       offQ();
       offS();
+      offV();
       clearInterval(clock);
     };
   }, []);
 
-  /* Refresh the bridge state each time the picker opens — tabs can
-     connect or go quiet while the stage stays mounted. */
+  /* Refresh the bridge state each time the picker opens, then follow
+     backend change events while it stays open. */
   useEffect(() => {
     if (!provOpen) return;
     bridge
       .getExtStatus()
       .then(setExt)
       .catch(() => {});
+    return subscribe<ExtStatus | null>("ext-status", setExt);
   }, [provOpen]);
 
   const connected = new Set(

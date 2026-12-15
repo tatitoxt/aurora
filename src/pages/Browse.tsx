@@ -7,6 +7,7 @@ import {
   type PlaylistFile,
   type PlaylistTrack,
   type CatalogSong,
+  type ExtStatus,
   type PlayRecord,
   type QueueItem,
   type QueueState,
@@ -108,11 +109,7 @@ export default function Browse() {
   const [favs, setFavs] = useState<FavEntry[]>(loadFavs);
   const [stats, setStats] = useState<Stats | null>(null);
   const [np, setNp] = useState<NowPlaying | null>(null);
-  const [ext, setExt] = useState<{
-    tabs: number;
-    provider: string | null;
-    providers?: string[];
-  } | null>(null);
+  const [ext, setExt] = useState<ExtStatus | null>(null);
   const [err, setErr] = useState("");
   const [note, setNote] = useState("");
   const [q, setQ] = useState("");
@@ -228,8 +225,9 @@ export default function Browse() {
     setFuture((f) => f.slice(1));
   };
 
-  /* The 4 s poll closes over the first render's view — read the live
-     one through a ref so Show all doesn't get clipped back to 12. */
+  /* Initial/history refreshes close over the first render's view —
+     read the live one through a ref so Show all doesn't get clipped
+     back to 12. */
   const viewRef = useRef<View>(view);
   viewRef.current = view;
 
@@ -238,8 +236,8 @@ export default function Browse() {
       .getQueue()
       .then((q2) => setQueue((p) => (sameJson(p, q2) ? p : q2)))
       .catch(() => {});
-    /* Tabs can connect while Browse is mounted — keep the provider set
-       live or playback still reports no tab. */
+    /* Initial load and playback invalidation need the active provider
+       set; live tab changes after that arrive through ext-status. */
     void bridge
       .getExtStatus()
       .then((e) => setExt((p) => (sameJson(p, e) ? p : e)))
@@ -249,8 +247,8 @@ export default function Browse() {
       .recentPlays(viewRef.current === "recent" ? 50 : 12)
       .then((r) => setRecent((p) => (sameJson(p, r) ? p : r)))
       .catch(() => {});
-    /* Volume can change outside this page (arrow-key shortcuts on
-       Stage) — re-read or the mute button lies. */
+    /* Volume can start out changed by another window; later updates
+       arrive through the backend volume event. */
     void bridge
       .getVolume()
       .then((v) => {
@@ -290,16 +288,26 @@ export default function Browse() {
     const offFavs = subscribeFavs(() => setFavs(loadFavs()));
     void bridge.getShuffle().then(setShuffle).catch(() => {});
     void bridge.getRepeat().then(setRepeat).catch(() => {});
-    void bridge.getVolume().then((v) => {
+    const applyVolume = (v: number) => {
       setVol(v);
       if (v > 0) preMuteVolRef.current = v;
-    }).catch(() => {});
-    const poll = setInterval(refresh, 4000);
+    };
+    void bridge.getVolume().then(applyVolume).catch(() => {});
+    // These backend events replace a fixed 4s polling loop: provider
+    // tabs, volume and listening history now invalidate only when they
+    // actually change.
+    const offExt = subscribe<ExtStatus | null>("ext-status", (e) =>
+      setExt((p) => (sameJson(p, e) ? p : e)),
+    );
+    const offVolume = subscribe<number>("volume", applyVolume);
+    const offHistory = subscribe<boolean>("history", refresh);
     return () => {
       offQ();
       offNp();
       offFavs();
-      clearInterval(poll);
+      offExt();
+      offVolume();
+      offHistory();
     };
   }, []);
 
