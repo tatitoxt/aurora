@@ -154,6 +154,7 @@ impl NowPlayingSource for MprisSource {
             },
             position_ms: (position_us.max(0) / 1000) as u64,
             playback_rate: 1.0,
+            progressing: status == "Playing",
             source_position_ms: None,
             source: "mpris".into(),
             updated_at_ms: super::now_ms(),

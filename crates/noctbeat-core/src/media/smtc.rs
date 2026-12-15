@@ -98,6 +98,7 @@ impl NowPlayingSource for SmtcSource {
             status,
             position_ms,
             playback_rate: 1.0,
+            progressing: status == PlaybackStatus::Playing,
             source_position_ms: None,
             source: "smtc".into(),
             updated_at_ms: super::now_ms(),

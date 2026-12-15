@@ -44,6 +44,10 @@ fn default_playback_rate() -> f32 {
     1.0
 }
 
+fn default_progressing() -> bool {
+    true
+}
+
 /// Clamp a source-reported speed to the range browser media supports and
 /// fall back to normal speed for missing/invalid values.
 pub fn sanitize_playback_rate(rate: f32) -> f32 {
@@ -64,6 +68,10 @@ pub struct NowPlaying {
     /// snapshots from older app/extension versions stay compatible.
     #[serde(default = "default_playback_rate")]
     pub playback_rate: f32,
+    /// Whether the source is actually advancing right now. False while a
+    /// browser stream buffers or seeks; defaults true for older senders.
+    #[serde(default = "default_progressing")]
+    pub progressing: bool,
     /// Position contained in the source's latest report before client-side
     /// extrapolation. None when `position_ms` is itself the source report.
     #[serde(skip)]
@@ -130,6 +138,7 @@ impl NowPlayingSource for NullSource {
             status: PlaybackStatus::Stopped,
             position_ms: 0,
             playback_rate: 1.0,
+            progressing: false,
             source_position_ms: None,
             source: "null".into(),
             updated_at_ms: now_ms(),

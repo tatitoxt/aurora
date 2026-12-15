@@ -571,6 +571,7 @@ impl LocalPlayer {
             status: self.status,
             position_ms: self.position_ms(),
             playback_rate: self.speed,
+            progressing: self.status == PlaybackStatus::Playing,
             source_position_ms: None,
             source: "local".into(),
             updated_at_ms: now_ms(),

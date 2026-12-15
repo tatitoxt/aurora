@@ -266,6 +266,7 @@ fn null_now_playing() -> NowPlaying {
         status: PlaybackStatus::Stopped,
         position_ms: 0,
         playback_rate: 1.0,
+        progressing: false,
         source_position_ms: None,
         source: "null".into(),
         updated_at_ms: now_ms(),
@@ -2767,7 +2768,10 @@ fn apply_listen_sync(
     }
     match listen::sync_decision(&bcast, Some(local), listen::DRIFT_MS) {
         SyncAction::Nothing => {}
-        SyncAction::Seek(pos) => {
+        SyncAction::Seek {
+            position_ms,
+            playing,
+        } => {
             if let Ok(mut p) = state.player.lock() {
                 // Stopped (queue ended on this track): reload it, then land
                 // on the host position — a seek alone can't restart audio.
@@ -2775,7 +2779,10 @@ fn apply_listen_sync(
                     let i = p.current_index().unwrap_or(0);
                     let _ = p.play_index(i);
                 }
-                let _ = p.seek(pos);
+                let _ = p.seek(position_ms);
+                if playing && p.status() != PlaybackStatus::Playing {
+                    let _ = p.control(Control::PlayPause);
+                }
             }
         }
         SyncAction::Pause => {
@@ -2969,6 +2976,7 @@ struct NowPlayingEmitKey {
     status: PlaybackStatus,
     position_ms: u64,
     playback_rate: f32,
+    progressing: bool,
     source: String,
 }
 
@@ -2978,6 +2986,7 @@ fn now_playing_emit_key(np: &NowPlaying) -> NowPlayingEmitKey {
         status: np.status,
         position_ms: np.position_ms,
         playback_rate: np.playback_rate,
+        progressing: np.progressing,
         source: np.source.clone(),
     }
 }
@@ -3919,6 +3928,7 @@ mod tests {
             status: PlaybackStatus::Paused,
             position_ms,
             playback_rate: 1.0,
+            progressing: true,
             source_position_ms: None,
             source: "local".into(),
             updated_at_ms,
@@ -3942,6 +3952,7 @@ mod tests {
             status,
             position_ms,
             playback_rate: 1.0,
+            progressing: true,
             source_position_ms,
             source: "browser".into(),
             updated_at_ms: 1_000,

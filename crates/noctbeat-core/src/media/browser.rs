@@ -32,7 +32,6 @@ const MAX_BODY: usize = 64 * 1024;
 struct TabState {
     np: NowPlaying,
     received_at: Instant,
-    progressing: bool,
     /// YouTube video id when the tab is a watch page (official embed backdrop).
     video_id: Option<String>,
 }
@@ -71,7 +70,7 @@ pub fn provider_id(host: &str) -> &'static str {
 fn extrapolated_tab_np(t: &TabState, now: Instant) -> NowPlaying {
     let mut np = t.np.clone();
     np.source_position_ms = Some(t.np.position_ms);
-    if np.status == PlaybackStatus::Playing && t.progressing {
+    if np.status == PlaybackStatus::Playing && np.progressing {
         let elapsed_ms = now.saturating_duration_since(t.received_at).as_millis() as f32;
         let advance_ms = (elapsed_ms * t.np.playback_rate).round() as u64;
         np.position_ms += advance_ms;
@@ -154,6 +153,7 @@ impl NowPlayingSource for BrowserSource {
                 status: PlaybackStatus::Stopped,
                 position_ms: 0,
                 playback_rate: 1.0,
+                progressing: false,
                 source_position_ms: None,
                 source: "browser".into(),
                 updated_at_ms: 0,
@@ -318,6 +318,7 @@ fn apply_update(s: &mut Shared, u: Update) {
         },
         position_ms: u.position_ms.unwrap_or(0),
         playback_rate,
+        progressing: u.progressing.unwrap_or(true),
         source_position_ms: None,
         source: provider,
         updated_at_ms: now_ms(),
@@ -330,7 +331,6 @@ fn apply_update(s: &mut Shared, u: Update) {
         TabState {
             np,
             received_at: Instant::now(),
-            progressing: u.progressing.unwrap_or(true),
             video_id,
         },
     );
@@ -585,6 +585,7 @@ mod tests {
             status,
             position_ms,
             playback_rate: 1.0,
+            progressing: true,
             source_position_ms: None,
             source: "osascript".into(),
             updated_at_ms: 1_000,
@@ -781,6 +782,7 @@ mod tests {
         let later = t.received_at + Duration::from_millis(1_500);
         let np = extrapolated_tab_np(t, later);
         assert_eq!(np.position_ms, 1_000);
+        assert!(!np.progressing);
     }
 
     #[test]

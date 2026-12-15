@@ -18,6 +18,8 @@ export interface NowPlaying {
   positionMs: number;
   /** Source-reported speed multiplier; absent only in older/demo payloads. */
   playbackRate?: number;
+  /** False while a browser stream is buffering or seeking; absent in older payloads. */
+  progressing?: boolean;
   /** Which source produced this snapshot ("local", "mpris", "demo", ...). */
   source: string;
   updatedAtMs: number;
