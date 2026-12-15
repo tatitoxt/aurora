@@ -3,6 +3,7 @@
 // Run: NOCTBEAT_DEMO=1 node e2e/app.test.mjs
 import { spawn } from "node:child_process";
 import http from "node:http";
+import { readdirSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 
 const DRIVER_PORT = 4444;
 const APP = process.env.NOCTBEAT_BIN || "target/debug/noctbeat";
@@ -26,6 +27,27 @@ async function wd(method, path, body) {
     req.end();
   });
   return res;
+}
+
+function processDiagnostics() {
+  try {
+    const appPath = realpathSync(APP);
+    const rows = [];
+    for (const pid of readdirSync("/proc").filter((name) => /^\d+$/.test(name))) {
+      try {
+        if (readlinkSync(`/proc/${pid}/exe`) !== appPath) continue;
+        const env = readFileSync(`/proc/${pid}/environ`, "utf8").split("\0");
+        rows.push(
+          `pid=${pid} ppid=${readFileSync(`/proc/${pid}/stat`, "utf8").split(" ")[3]} demo=${env.includes("NOCTBEAT_DEMO=1")}`,
+        );
+      } catch {
+        /* process exited while scanning */
+      }
+    }
+    return rows.length ? rows.join("; ") : "no app process found";
+  } catch (error) {
+    return `process scan failed: ${error}`;
+  }
 }
 
 let session;
@@ -64,7 +86,7 @@ try {
     }
   }
   if (!/Aurora Reversal|Slow Meridian|Glass Tide/.test(text)) {
-    throw new Error(`expected a demo track title, got "${text}"`);
+    throw new Error(`expected a demo track title, got "${text}"; ${processDiagnostics()}`);
   }
   console.log(`E2E ok: mini player shows "${text}" in NOCTBEAT_DEMO mode`);
 } finally {
