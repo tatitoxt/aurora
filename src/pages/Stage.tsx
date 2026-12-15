@@ -9,8 +9,9 @@ import {
   subscribe,
   DEFAULT_SETTINGS,
   type ExtStatus,
-  type NowPlaying,
+  type LrcLine,
   type QueueState,
+  type Track,
   type Settings,
 } from "../bridge";
 import {
@@ -81,6 +82,7 @@ import AmbientBg from "../AmbientBg";
 import { openPalette } from "../Palette";
 import { StickerLayer } from "../Stickers";
 import { useTrackLyrics } from "../useTrackLyrics";
+import { useNowPlayingLive, useNowPlayingMeta } from "../useNowPlayingMeta";
 
 const PROVIDERS = [
   { id: "auto", label: "Automatic", icon: Sparkle, live: true },
@@ -122,6 +124,183 @@ function FsVideo({
   );
 }
 
+/** Position-driven video wrapper. The full tick stream stays inside this
+ * small leaf instead of re-rendering the whole Stage tree five times a second. */
+function LiveFsVideo({ url, audible }: { url: string; audible: boolean }) {
+  const np = useNowPlayingLive();
+  return (
+    <FsVideo
+      url={url}
+      posMs={np?.positionMs ?? 0}
+      playing={np?.status === "playing"}
+      audible={audible}
+    />
+  );
+}
+
+/** Karaoke center line and its immediate context. Position ticks are local
+ * to this component; Stage only supplies track metadata and user preferences. */
+function LyricCenter({
+  track,
+  lyrics,
+  lanim,
+  lyroff,
+  onToggleTiming,
+}: {
+  track: Track | null;
+  lyrics: LrcLine[] | null;
+  lanim: string;
+  lyroff: number;
+  onToggleTiming: () => void;
+}) {
+  const np = useNowPlayingLive();
+  const posL = (np?.positionMs ?? 0) + lyroff;
+  const active = lyrics ? activeLyricIndex(lyrics, posL) : -1;
+  const lineObj = lyrics && active >= 0 ? lyrics[active] : null;
+  const nextObj =
+    lyrics && active + 1 < lyrics.length ? lyrics[active + 1] : null;
+  const timedWords = !!lineObj?.words?.length;
+  const wordSegs = !lineObj
+    ? []
+    : timedWords
+      ? lineObj.words!.map((w) => w.text)
+      : lineObj.text
+          .split(/\s+/)
+          .filter(Boolean)
+          .map((w) => w + " ");
+  const wordAdlib = adlibMask(wordSegs);
+  const wordNow = !lineObj
+    ? -1
+    : timedWords
+      ? lineObj.words!.reduce((acc, w, i) => (posL >= w.atMs ? i : acc), -1)
+      : Math.floor(
+          (posL - lineObj.atMs) /
+            (Math.max(nextObj ? nextObj.atMs - lineObj.atMs : 5000, 800) /
+              Math.max(wordSegs.length, 1)),
+        );
+
+  // Timestamp-only/instrumental cues have no words to show. Keep the title
+  // fallback rather than mounting an empty keyboard-focusable timing button.
+  if (!lineObj || !lineObj.text) {
+    return track ? (
+      <div className="fs__lyric fs__lyric--title">{track.title}</div>
+    ) : (
+      <div className="fs__lyric fs__lyric--title">{bridge.productName}</div>
+    );
+  }
+  return (
+    <div className="fs__lyrics">
+      {active > 0 && (
+        <div className="fs__lyrctx fs__lyrctx--up" key={`p${active}`}>
+          {adlibSegments(lyrics![active - 1].text)
+            .map((s) => s.text)
+            .join("")}
+        </div>
+      )}
+      <div
+        className={`fs__lyric ${lanim}`}
+        key={active}
+        role="button"
+        tabIndex={0}
+        onClick={onToggleTiming}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          onToggleTiming();
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            onToggleTiming();
+          }
+        }}
+      >
+        {wordSegs.map((w, i) => {
+          // inline-block words drop trailing spaces, so keep them outside
+          const word = w.trimEnd();
+          return (
+            <Fragment key={i}>
+              <span
+                className={`fsword ${wordAdlib[i] ? "adlib" : ""} ${
+                  i < wordNow
+                    ? "fsword--done"
+                    : i === wordNow
+                      ? "fsword--now"
+                      : ""
+                }`}
+                style={{ "--i": i } as CSSProperties}
+              >
+                {word}
+              </span>
+              {w.slice(word.length)}
+            </Fragment>
+          );
+        })}
+      </div>
+      {lyrics && active + 1 < lyrics.length && (
+        <div className="fs__lyrctx fs__lyrctx--dn" key={`n${active}`}>
+          {adlibSegments(lyrics[active + 1].text)
+            .map((s) => s.text)
+            .join("")}
+        </div>
+      )}
+      {lyrics && active + 2 < lyrics.length && (
+        <div className="fs__lyrctx fs__lyrctx--dn2" key={`m${active}`}>
+          {adlibSegments(lyrics[active + 2].text)
+            .map((s) => s.text)
+            .join("")}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Seek/time row. This is deliberately the only transport chrome leaf that
+ * follows the continuous playback clock. */
+function TimeRow() {
+  const np = useNowPlayingLive();
+  const pos = np?.positionMs ?? 0;
+  const dur = np?.track?.durationMs ?? 0;
+  const canSeek = np?.source === "local" || np?.source === "demo";
+  const scrubTo = (el: HTMLElement, clientX: number) => {
+    if (!canSeek || !dur) return;
+    const r = el.getBoundingClientRect();
+    const frac = Math.min(1, Math.max(0, (clientX - r.left) / r.width));
+    void bridge.seek(Math.floor(frac * dur));
+  };
+
+  return (
+    <div className="fs__timerow">
+      <span className="fs__tm">{formatTime(pos)}</span>
+      <div
+        className={`fs__hair ${canSeek && dur ? "" : "fs__hair--off"}`}
+        role="slider"
+        aria-label="Seek"
+        style={{ cursor: canSeek ? "pointer" : "default" }}
+        onPointerDown={(e) => {
+          if (!canSeek || e.button !== 0) return;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          scrubTo(e.currentTarget, e.clientX);
+        }}
+        onPointerMove={(e) => {
+          if (e.buttons & 1) scrubTo(e.currentTarget, e.clientX);
+        }}
+      >
+        <div className="fs__hairclip">
+          <div
+            className="fs__hairfill"
+            style={{
+              transform: `translateX(${(dur ? Math.min(100, (pos / dur) * 100) : 0) - 100}%)`,
+            }}
+          />
+        </div>
+      </div>
+      <span className="fs__tm fs__tm--end">
+        {dur ? formatTime(dur) : "-:--"}
+      </span>
+    </div>
+  );
+}
+
 /** The single player surface: the same composition at every window size
  * and in fullscreen — videoclip behind, lyric center, covers strip and the
  * transport pill. No view modes. */
@@ -147,7 +326,7 @@ export default function Stage() {
       else if (loc.pathname === "/fullscreen") nav("/");
     });
   };
-  const [np, setNp] = useState<NowPlaying | null>(null);
+  const np = useNowPlayingMeta();
   const [queue, setQueue] = useState<QueueState>({
     items: [],
     currentIndex: null,
@@ -162,6 +341,11 @@ export default function Stage() {
   const [vol, setVol] = useState(1);
   const [volOpen, setVolOpen] = useState(false);
   const [share, setShare] = useState(false);
+  const [shareSnapshot, setShareSnapshot] = useState<{
+    track: Track | null;
+    artUrl: string;
+    posMs: number;
+  } | null>(null);
   const [speed, setSpeed] = useState(1.0);
   const [lyricsOn, setLyricsOn] = useState(true);
   const [thumbsOn, setThumbsOn] = useState(
@@ -252,12 +436,33 @@ export default function Stage() {
   );
   const [favs, setFavs] = useState<FavEntry[]>(loadFavs);
   useEffect(() => subscribeFavs(() => setFavs(loadFavs())), []);
+  const openShareCard = () => {
+    // The card freezes one coherent moment in time: song, artwork and clock
+    // must move together even if the queue advances while the dialog is open.
+    void (async () => {
+      let snapshot = { track: null as Track | null, artUrl: "", posMs: 0 };
+      try {
+        const n = await bridge.getNowPlaying();
+        const artUrl = n.track?.artworkUrl
+          ? await bridge.artSrc(n.track.artworkUrl).catch(() => "")
+          : "";
+        snapshot = { track: n.track, artUrl, posMs: n.positionMs };
+      } catch {
+        // Keep the empty fallback snapshot; ShareCard already renders a
+        // neutral tile when no track/artwork is available.
+      }
+      setShareSnapshot(snapshot);
+      setShare(true);
+    })();
+  };
+
   // Palette's "Share now playing" dispatches a window event — the share card
   // is only mounted here, so listen for it.
   useEffect(() => {
-    const on = () => setShare(true);
+    const on = () => openShareCard();
     window.addEventListener(SHARE_EVENT, on);
     return () => window.removeEventListener(SHARE_EVENT, on);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const favSet = useMemo(() => favKeys(favs), [favs]);
 
@@ -268,19 +473,16 @@ export default function Stage() {
   }, [np?.source, np?.playbackRate]);
 
   useEffect(() => {
-    bridge.getNowPlaying().then(setNp);
     bridge.getQueue().then(setQueue);
     bridge.getShuffle().then(setShuffle);
     bridge.getRepeat().then(setRepeat);
     bridge.getVolume().then(setVol);
     bridge.getSettings().then(setSettings);
-    const off = subscribe<NowPlaying>("now-playing", setNp);
     const offQ = subscribe<QueueState>("queue", setQueue);
     const offS = subscribe<Settings>("settings", setSettings);
     const offV = subscribe<number>("volume", setVol);
     const clock = setInterval(() => setNow(new Date()), 1000);
     return () => {
-      off();
       offQ();
       offS();
       offV();
@@ -314,13 +516,16 @@ export default function Stage() {
   const ProvIcon =
     PROVIDERS.find((p) => p.id === searchSrc)?.icon ?? YoutubeLogo;
   const track = np?.track ?? null;
-  const pos = np?.positionMs ?? 0;
-  const dur = track?.durationMs ?? 0;
   const favKey = favKeyFor(np);
   const fav = favKey !== "" && favSet.has(favKey);
   const onToggleFav = () => {
     const entry = favEntryFor(np);
     if (entry) setFavs((prev) => toggleFav(prev, entry));
+  };
+  const seekBy = (deltaMs: number) => {
+    void bridge.getNowPlaying().then((cur) => {
+      void bridge.seek(Math.max(0, cur.positionMs + deltaMs));
+    });
   };
 
   // Resolved artwork URLs for the mosaic wall and the cover carousel.
@@ -373,10 +578,10 @@ export default function Stage() {
         void bridge.mediaControl("play-pause");
       } else if (e.key === "ArrowRight") {
         if (e.shiftKey) void bridge.mediaControl("next");
-        else void bridge.seek(pos + 10_000);
+        else seekBy(10_000);
       } else if (e.key === "ArrowLeft") {
         if (e.shiftKey) void bridge.mediaControl("previous");
-        else void bridge.seek(Math.max(0, pos - 10_000));
+        else seekBy(-10_000);
       } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
         e.preventDefault();
         const d = e.key === "ArrowUp" ? 0.05 : -0.05;
@@ -416,7 +621,7 @@ export default function Stage() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nav, pos, loc.pathname, volOpen, moreOpen, provOpen, qOpen, qPinned]);
+  }, [nav, np, loc.pathname, volOpen, moreOpen, provOpen, qOpen, qPinned]);
 
   // Outside click dismisses the transient pill popovers (volume, ··· menu,
   // provider/search panels). Clicks on buttons are left to the buttons
@@ -466,8 +671,6 @@ export default function Stage() {
   useEffect(() => subscribeLyroff(() => setLyroffTick((t) => t + 1)), []);
   void lyroffTick;
   const lyroff = lyricOffsetFor(np);
-  const active = lyrics ? activeLyricIndex(lyrics, pos + lyroff) : -1;
-
   // Close the timing editor when the playing track changes — its nudges
   // would otherwise save to the new track instead of the edited one.
   const timingKey = np?.track ? `${np.source}:${np.track.id}` : "";
@@ -479,57 +682,6 @@ export default function Stage() {
     }
   }, [timingKey]);
   const playing = np?.status === "playing";
-  const line = lyrics && active >= 0 ? lyrics[active].text : null;
-  /* Karaoke word timing: enhanced-LRC word tags when present, else an even
-     split of the line's duration across its words. */
-  const lineObj = lyrics && active >= 0 ? lyrics[active] : null;
-  const nextObj =
-    lyrics && active + 1 < lyrics.length ? lyrics[active + 1] : null;
-  const timedWords = !!lineObj?.words?.length;
-  const wordSegs = !lineObj
-    ? []
-    : timedWords
-      ? lineObj.words!.map((w) => w.text)
-      : lineObj.text
-          .split(/\s+/)
-          .filter(Boolean)
-          .map((w) => w + " ");
-  const wordAdlib = adlibMask(wordSegs);
-  const posL = pos + lyroff;
-  const wordNow = !lineObj
-    ? -1
-    : timedWords
-      ? lineObj.words!.reduce((acc, w, i) => (posL >= w.atMs ? i : acc), -1)
-      : Math.floor(
-          (posL - lineObj.atMs) /
-            (Math.max(nextObj ? nextObj.atMs - lineObj.atMs : 5000, 800) /
-              Math.max(wordSegs.length, 1)),
-        );
-
-  // "local" files seek via rodio; "demo" (web preview / mock) seeks its own
-  // clock. Other sources may not support seeking.
-  const canSeek = np?.source === "local" || np?.source === "demo";
-  const scrubTo = (el: HTMLElement, clientX: number) => {
-    if (!canSeek || !dur) return;
-    const r = el.getBoundingClientRect();
-    const frac = Math.min(1, Math.max(0, (clientX - r.left) / r.width));
-    void bridge.seek(Math.floor(frac * dur));
-  };
-  // Click AND drag to scrub, like YouTube/Apple.
-  const scrubProps = {
-    role: "slider" as const,
-    "aria-label": "Seek",
-    style: { cursor: canSeek ? "pointer" : "default" },
-    onPointerDown: (e: React.PointerEvent<HTMLElement>) => {
-      if (!canSeek || e.button !== 0) return;
-      e.currentTarget.setPointerCapture(e.pointerId);
-      scrubTo(e.currentTarget, e.clientX);
-    },
-    onPointerMove: (e: React.PointerEvent<HTMLElement>) => {
-      if (e.buttons & 1) scrubTo(e.currentTarget, e.clientX);
-    },
-  };
-
   /* Cover carousel: whichever cover sits nearest the strip's center is the
      highlighted card — scrolling never changes the song, only clicking does. */
   const ci = queue.currentIndex ?? 0;
@@ -726,7 +878,7 @@ export default function Stage() {
           <div className={playing ? "fs__mesh" : "fs__mesh fs__mesh--still"} />
         )}
         {videoUrl && (
-          <FsVideo url={videoUrl} posMs={pos} playing={playing} audible={!bridge.isTauri()} />
+          <LiveFsVideo url={videoUrl} audible={!bridge.isTauri()} />
         )}
         <div className="fs__veil" />
         {settings.ambientBg && <AmbientBg playing={playing} />}
@@ -904,75 +1056,14 @@ export default function Stage() {
         {lyricsOn ? (
           premium === "free" ? (
             <PremiumLock />
-          ) : premium === "loading" ? null : line ? (
-            <div className="fs__lyrics">
-              {active > 0 && (
-                <div className="fs__lyrctx fs__lyrctx--up" key={`p${active}`}>
-                  {adlibSegments(lyrics![active - 1].text)
-                    .map((s) => s.text)
-                    .join("")}
-                </div>
-              )}
-              <div
-                className={`fs__lyric ${lanim}`}
-                key={active}
-                role="button"
-                tabIndex={0}
-                onClick={() => setTimingOpen((v) => !v)}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  setTimingOpen((v) => !v);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    setTimingOpen((v) => !v);
-                  }
-                }}
-              >
-                {wordSegs.map((w, i) => {
-                  // inline-block words drop trailing spaces, so keep them outside
-                  const word = w.trimEnd();
-                  return (
-                    <Fragment key={i}>
-                      <span
-                        className={`fsword ${wordAdlib[i] ? "adlib" : ""} ${
-                          i < wordNow
-                            ? "fsword--done"
-                            : i === wordNow
-                              ? "fsword--now"
-                              : ""
-                        }`}
-                        style={{ "--i": i } as CSSProperties}
-                      >
-                        {word}
-                      </span>
-                      {w.slice(word.length)}
-                    </Fragment>
-                  );
-                })}
-              </div>
-              {lyrics && active + 1 < lyrics.length && (
-                <div className="fs__lyrctx fs__lyrctx--dn" key={`n${active}`}>
-                  {adlibSegments(lyrics[active + 1].text)
-                    .map((s) => s.text)
-                    .join("")}
-                </div>
-              )}
-              {lyrics && active + 2 < lyrics.length && (
-                <div className="fs__lyrctx fs__lyrctx--dn2" key={`m${active}`}>
-                  {adlibSegments(lyrics[active + 2].text)
-                    .map((s) => s.text)
-                    .join("")}
-                </div>
-              )}
-            </div>
-          ) : track ? (
-            <div className="fs__lyric fs__lyric--title">{track.title}</div>
-          ) : (
-            <div className="fs__lyric fs__lyric--title">
-              {bridge.productName}
-            </div>
+          ) : premium === "loading" ? null : (
+            <LyricCenter
+              track={track}
+              lyrics={lyrics}
+              lanim={lanim}
+              lyroff={lyroff}
+              onToggleTiming={() => setTimingOpen((v) => !v)}
+            />
           )
         ) : null}
         {timingOpen && (
@@ -1163,25 +1254,7 @@ export default function Stage() {
                 </button>
               )}
             </div>
-            <div className="fs__timerow">
-              <span className="fs__tm">{formatTime(pos)}</span>
-              <div
-                className={`fs__hair ${canSeek && dur ? "" : "fs__hair--off"}`}
-                {...scrubProps}
-              >
-                <div className="fs__hairclip">
-                  <div
-                    className="fs__hairfill"
-                    style={{
-                      transform: `translateX(${(dur ? Math.min(100, (pos / dur) * 100) : 0) - 100}%)`,
-                    }}
-                  />
-                </div>
-              </div>
-              <span className="fs__tm fs__tm--end">
-                {dur ? formatTime(dur) : "-:--"}
-              </span>
-            </div>
+            <TimeRow />
           </div>
           <div className="fs__pill">
             <span className="fs__pgl">
@@ -1458,7 +1531,7 @@ export default function Stage() {
                     <button
                       className="fs__morebtn"
                       onClick={() => {
-                        setShare(true);
+                        openShareCard();
                         setMoreOpen(false);
                       }}
                     >
@@ -1629,11 +1702,11 @@ export default function Stage() {
         </div>
       </div>
       <StickerLayer />
-      {share && (
+      {share && shareSnapshot && (
         <ShareCard
-          track={track}
-          artUrl={art}
-          posMs={pos}
+          track={shareSnapshot.track}
+          artUrl={shareSnapshot.artUrl}
+          posMs={shareSnapshot.posMs}
           onClose={() => setShare(false)}
         />
       )}

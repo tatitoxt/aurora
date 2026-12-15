@@ -38,3 +38,23 @@ export function useNowPlayingMeta(): NowPlaying | null {
 
   return np;
 }
+
+/** Full now-playing stream for small position-sensitive widgets. Keep this
+ * out of large page components: every playback tick intentionally re-renders
+ * the subscriber, so only lyric/seek/video pieces should use it. */
+export function useNowPlayingLive(): NowPlaying | null {
+  const [np, setNp] = useState<NowPlaying | null>(null);
+
+  useEffect(() => {
+    const newestStamp = { current: 0 };
+    const apply = (n: NowPlaying) => {
+      if (n.updatedAtMs < newestStamp.current) return;
+      newestStamp.current = n.updatedAtMs;
+      setNp(n);
+    };
+    void bridge.getNowPlaying().then(apply).catch(() => {});
+    return subscribe<NowPlaying>("now-playing", apply);
+  }, []);
+
+  return np;
+}
