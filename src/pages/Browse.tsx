@@ -65,6 +65,7 @@ import { Art, GenCover, SeekCluster, SyncBackdrop } from "./browse/bits";
 import {
   AUTO_ORDER,
   LAST_VIEW_KEY,
+  LIST_PAGE_SIZE,
   LYRICS_PANEL_KEY,
   PINNED_PLAYLISTS_KEY,
   RECENT_SEARCHES_KEY,
@@ -177,7 +178,7 @@ export default function Browse() {
     listEndObserver.current = null;
     if (!el) return;
     const io = new IntersectionObserver((es) => {
-      if (es.some((e) => e.isIntersecting)) setListLimit((l) => l + 200);
+      if (es.some((e) => e.isIntersecting)) setListLimit((l) => l + LIST_PAGE_SIZE);
     });
     io.observe(el);
     listEndObserver.current = io;
@@ -806,7 +807,7 @@ export default function Browse() {
   );
 
   /* A new view or filter restarts the reveal window. */
-  useEffect(() => setListLimit(200), [view, plQuery]);
+  useEffect(() => setListLimit(LIST_PAGE_SIZE), [view, plQuery]);
   useEffect(() => {
     setSel(new Set());
     selAnchor.current = null;

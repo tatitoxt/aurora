@@ -284,6 +284,32 @@ describe("playlist row actions", () => {
     expect(screen.getByRole("button", { name: "Track 206 — Artist" })).toBeTruthy();
   });
 
+  it("continues revealing deep queues after the first page increment", () => {
+    const items = Array.from({ length: 500 }, (_, i) => queueItem(i + 1));
+    const props = {
+      queue: { items, currentIndex: 398 },
+      playing: true,
+      queueLeftMs: 1000,
+      navRow: () => {},
+      dragIdx: null,
+      setDragIdx: () => {},
+      dropIdx: null,
+      setDropIdx: () => {},
+      setCtx: () => {},
+      setDlgName: () => {},
+      setDlg: () => {},
+      fail: () => {},
+      listEndRef: { current: null },
+    } as const;
+    const view = render(<QueueView {...props} listLimit={200} />);
+    expect(document.querySelectorAll(".lib__rowhit")).toHaveLength(400);
+
+    view.rerender(<QueueView {...props} listLimit={400} />);
+    expect(document.querySelectorAll(".lib__rowhit")).toHaveLength(500);
+    expect(screen.getByRole("button", { name: "Track 500 — Artist" })).toBeTruthy();
+    view.unmount();
+  });
+
   it("keeps liked play/add actions as sibling buttons", () => {
     const fav: FavEntry = {
       key: "local:/music/one.mp3",

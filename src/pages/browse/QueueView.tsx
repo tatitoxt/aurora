@@ -3,6 +3,7 @@ import { useT } from "../../i18n";
 import { bridge, type QueueState } from "../../bridge";
 import { formatTime } from "../../lib";
 import { Art } from "./bits";
+import { LIST_PAGE_SIZE } from "./types";
 import { X } from "@phosphor-icons/react";
 
 /** Up-next queue: save/clear tools, rows with drag-reorder,
@@ -41,8 +42,11 @@ export default function QueueView({
 }) {
   const t = useT();
   // Include one row after the cursor so the “next in queue” marker never
-  // lands in the unrevealed tail while the current track is playing.
-  const visibleCount = Math.max(listLimit, (queue.currentIndex ?? -1) + 2);
+  // lands in the unrevealed tail while the current track is playing. Pages
+  // past the initial 200 must extend that deep cursor baseline too: otherwise
+  // a queue playing track 399+ can consume a reveal without showing new rows.
+  const deepCursorCount = (queue.currentIndex ?? -1) + 2 + Math.max(0, listLimit - LIST_PAGE_SIZE);
+  const visibleCount = Math.max(listLimit, deepCursorCount);
   return (
 <>
   {queue.items.length > 0 && (
