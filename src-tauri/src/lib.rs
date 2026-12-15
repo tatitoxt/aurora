@@ -54,6 +54,8 @@ pub(crate) struct AppState {
     pub(crate) last_energy: Mutex<EnergyUpdate>,
     pub(crate) lyrics: Mutex<Option<(String, Vec<LrcLine>)>>,
     pub(crate) lyrics_cache: LyricsCache,
+    /// Coalesces simultaneous first-time LRCLIB fetches across webview windows.
+    pub(crate) lyrics_jobs: Mutex<std::collections::HashMap<String, std::sync::Arc<LyricsJob>>>,
     /// Small shared cache so alternating tracks/windows do not repeatedly
     /// decode artwork and run k-means for the same image.
     pub(crate) palette_cache: Mutex<PaletteCache>,
@@ -1625,12 +1627,12 @@ struct PaletteJob {
 /// Removes an abandoned keyed job if the leader future is cancelled before
 /// publishing. Without this, a closed/reloaded webview could leave a job
 /// that later callers wait on forever.
-struct PaletteJobCleanup<'a> {
-    jobs: &'a Mutex<std::collections::HashMap<String, std::sync::Arc<PaletteJob>>>,
+struct JobCleanup<'a, T> {
+    jobs: &'a Mutex<std::collections::HashMap<String, std::sync::Arc<T>>>,
     key: String,
 }
 
-impl Drop for PaletteJobCleanup<'_> {
+impl<T> Drop for JobCleanup<'_, T> {
     fn drop(&mut self) {
         if let Ok(mut jobs) = self.jobs.lock() {
             jobs.remove(&self.key);
@@ -1688,7 +1690,7 @@ async fn deduped_palette(state: &AppState, artwork_url: String) -> Result<Palett
         }
     };
 
-    let _cleanup = PaletteJobCleanup {
+    let _cleanup = JobCleanup {
         jobs: &state.palette_jobs,
         key: artwork_url.clone(),
     };
@@ -1758,12 +1760,79 @@ fn fetch_artwork(url: &str) -> Result<Vec<u8>, String> {
     Ok(body)
 }
 
+type LyricsResult = Result<Option<Vec<LrcLine>>, String>;
+
+/// Same cancellation-safe fan-in shape as palette jobs, keyed by track id:
+/// player and desktop-lyrics windows usually request a new track together.
+struct LyricsJob {
+    result: tokio::sync::watch::Receiver<Option<LyricsResult>>,
+}
+
+async fn fetch_lyrics_for_track(track: Track, disk_cache: LyricsCache) -> LyricsResult {
+    tauri::async_runtime::spawn_blocking(move || {
+        let client = LrclibClient::new();
+        client
+            .fetch_cached(&track, &disk_cache)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+async fn deduped_lyrics(state: &AppState, track: Track, disk_cache: LyricsCache) -> LyricsResult {
+    let key = track.id.clone();
+    let (job, result_tx) = {
+        let mut jobs = state.lyrics_jobs.lock().map_err(|e| e.to_string())?;
+        if let Some(existing) = jobs.get(&key) {
+            (existing.clone(), None)
+        } else {
+            let (tx, rx) = tokio::sync::watch::channel(None);
+            let job = std::sync::Arc::new(LyricsJob { result: rx });
+            jobs.insert(key.clone(), job.clone());
+            (job, Some(tx))
+        }
+    };
+
+    let Some(result_tx) = result_tx else {
+        let mut rx = job.result.clone();
+        loop {
+            if let Some(result) = rx.borrow().clone() {
+                return result;
+            }
+            if rx.changed().await.is_err() {
+                if let Some(result) = rx.borrow().clone() {
+                    return result;
+                }
+                return fetch_lyrics_for_track(track, disk_cache).await;
+            }
+        }
+    };
+
+    let _cleanup = JobCleanup {
+        jobs: &state.lyrics_jobs,
+        key: key.clone(),
+    };
+    let result = fetch_lyrics_for_track(track, disk_cache).await;
+    if let Ok(Some(lines)) = result.as_ref() {
+        state
+            .lyrics
+            .lock()
+            .map_err(|e| e.to_string())?
+            .replace((key, lines.clone()));
+    }
+    let _ = result_tx.send(Some(result.clone()));
+    result
+}
+
 #[tauri::command]
-async fn get_lyrics(state: State<'_, AppState>) -> Result<Option<Vec<LrcLine>>, String> {
-    let np = poll_np(&state);
+async fn get_lyrics(app: tauri::AppHandle) -> Result<Option<Vec<LrcLine>>, String> {
+    // OS/backend playback probes can block on subprocesses or IPC; keep them
+    // off the async runtime just like the explicit now-playing command.
+    let np = state_blocking(&app, |state| Ok(poll_np(state))).await?;
     let Some(track) = np.track else {
         return Ok(None);
     };
+    let state = app.state::<AppState>();
     {
         let cache = state.lyrics.lock().map_err(|e| e.to_string())?;
         if let Some((id, lines)) = cache.as_ref() {
@@ -1772,19 +1841,7 @@ async fn get_lyrics(state: State<'_, AppState>) -> Result<Option<Vec<LrcLine>>, 
             }
         }
     }
-    let disk_cache = state.lyrics_cache.clone();
-    let track_id = track.id.clone();
-    let lines = tauri::async_runtime::spawn_blocking(move || {
-        let client = LrclibClient::new();
-        client
-            .fetch_cached(&track, &disk_cache)
-            .map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())??;
-    let mut cache = state.lyrics.lock().map_err(|e| e.to_string())?;
-    *cache = lines.clone().map(|l| (track_id, l));
-    Ok(lines)
+    deduped_lyrics(state.inner(), track, state.lyrics_cache.clone()).await
 }
 
 #[tauri::command]
@@ -3468,6 +3525,7 @@ pub fn run() {
                 dir.join("lyrics"),
                 std::time::Duration::from_secs(7 * 24 * 3600),
             ),
+            lyrics_jobs: Mutex::new(std::collections::HashMap::new()),
             palette_cache: Mutex::new(PaletteCache::default()),
             palette_jobs: Mutex::new(std::collections::HashMap::new()),
             license_path: dir.join("license.json"),
@@ -4299,7 +4357,7 @@ mod tests {
             }),
         );
         {
-            let _cleanup = PaletteJobCleanup {
+            let _cleanup = JobCleanup {
                 jobs: &jobs,
                 key: key.clone(),
             };
