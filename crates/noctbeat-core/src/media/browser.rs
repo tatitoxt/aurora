@@ -12,6 +12,7 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::TcpListener;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -28,6 +29,25 @@ const STALE: Duration = Duration::from_millis(4_000);
 /// Query them at most this often and interpolate between reports instead.
 const FALLBACK_POLL_INTERVAL: Duration = Duration::from_millis(750);
 const MAX_BODY: usize = 64 * 1024;
+/// Bridge metadata headers are small. Cap incomplete header blocks separately
+/// so a slow sender cannot grow the per-connection buffer before authorization.
+const MAX_HEAD: usize = 8 * 1024;
+/// The bridge serves one connection per blocking thread. Cap live connections
+/// so a web page spraying loopback connections cannot exhaust memory or thread
+/// creation before the CSRF checks even see a complete request.
+const MAX_CONNECTIONS: usize = 32;
+/// Read timeouts alone reset whenever a slow drip sends another byte. Bound
+/// total header/body time so every accepted connection has a finite lifetime.
+const HEADER_TIMEOUT: Duration = Duration::from_secs(2);
+const BODY_TIMEOUT: Duration = Duration::from_secs(3);
+
+struct ConnectionGuard(Arc<AtomicUsize>);
+
+impl Drop for ConnectionGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
 
 struct TabState {
     np: NowPlaying,
@@ -336,8 +356,11 @@ fn apply_update(s: &mut Shared, u: Update) {
     );
 }
 
-fn spawn_server(shared: Arc<Mutex<Shared>>, port: u16) {
+fn spawn_server(shared: Arc<Mutex<Shared>>, port: u16) -> Arc<AtomicUsize> {
+    let active = Arc::new(AtomicUsize::new(0));
+    let active_accept = Arc::clone(&active);
     std::thread::spawn(move || {
+        let active = active_accept;
         let mut backoff = Duration::from_millis(250);
         loop {
             let listener = match TcpListener::bind(("127.0.0.1", port)) {
@@ -354,13 +377,27 @@ fn spawn_server(shared: Arc<Mutex<Shared>>, port: u16) {
             };
             backoff = Duration::from_millis(250);
             for stream in listener.incoming().flatten() {
+                if active.load(Ordering::Relaxed) >= MAX_CONNECTIONS {
+                    let mut stream = stream;
+                    write_response(&mut stream, 429, "{\"commands\":[]}");
+                    continue;
+                }
+                active.fetch_add(1, Ordering::Relaxed);
                 // One thread per connection: a slow or stalled tab must not
                 // starve the others' reports and command polling.
                 let shared = Arc::clone(&shared);
-                std::thread::spawn(move || handle(stream, &shared));
+                let active_worker = Arc::clone(&active);
+                let spawned = std::thread::Builder::new().spawn(move || {
+                    let _guard = ConnectionGuard(active_worker);
+                    handle(stream, &shared);
+                });
+                if spawned.is_err() {
+                    active.fetch_sub(1, Ordering::Relaxed);
+                }
             }
         }
     });
+    active
 }
 
 fn header_value<'a>(head: &'a str, name: &str) -> Option<&'a str> {
@@ -391,22 +428,47 @@ fn bridge_request_authorized(head: &str) -> bool {
     header_value(head, "x-noctbeat-bridge") == Some("1") || extension_origin
 }
 
+fn read_chunk(
+    stream: &mut std::net::TcpStream,
+    chunk: &mut [u8],
+    deadline: Instant,
+) -> Option<usize> {
+    loop {
+        let now = Instant::now();
+        if now >= deadline {
+            return None;
+        }
+        let _ = stream.set_read_timeout(Some(deadline.saturating_duration_since(now)));
+        match stream.read(chunk) {
+            Ok(0) => return None,
+            Ok(n) => return Some(n),
+            // A read timeout can fire marginally before `Instant` observes the
+            // deadline; loop once more so the absolute deadline is authoritative.
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) => {}
+            Err(_) => return None,
+        }
+    }
+}
+
 fn handle(mut stream: std::net::TcpStream, shared: &Arc<Mutex<Shared>>) {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
     let mut buf = Vec::with_capacity(4096);
     let mut chunk = [0u8; 8192];
+    let header_deadline = Instant::now() + HEADER_TIMEOUT;
     let header_end = loop {
-        match stream.read(&mut chunk) {
-            Ok(0) | Err(_) => return,
-            Ok(n) => {
-                buf.extend_from_slice(&chunk[..n]);
-                if let Some(pos) = find(&buf, b"\r\n\r\n") {
-                    break pos + 4;
-                }
-                if buf.len() > MAX_BODY {
-                    return;
-                }
-            }
+        let Some(n) = read_chunk(&mut stream, &mut chunk, header_deadline) else {
+            return;
+        };
+        buf.extend_from_slice(&chunk[..n]);
+        if let Some(pos) = find(&buf, b"\r\n\r\n") {
+            break pos + 4;
+        }
+        if buf.len() > MAX_HEAD {
+            return;
         }
     };
     let head = String::from_utf8_lossy(&buf[..header_end]);
@@ -435,14 +497,18 @@ fn handle(mut stream: std::net::TcpStream, shared: &Arc<Mutex<Shared>>) {
                 .parse::<usize>()
                 .ok()
         })
-        .unwrap_or(0)
-        .min(MAX_BODY);
+        .unwrap_or(0);
+    if content_len > MAX_BODY {
+        write_response(&mut stream, 400, "{\"commands\":[]}");
+        return;
+    }
     let mut body = buf[header_end..].to_vec();
+    let body_deadline = Instant::now() + BODY_TIMEOUT;
     while body.len() < content_len {
-        match stream.read(&mut chunk) {
-            Ok(0) | Err(_) => break,
-            Ok(n) => body.extend_from_slice(&chunk[..n]),
-        }
+        let Some(n) = read_chunk(&mut stream, &mut chunk, body_deadline) else {
+            return;
+        };
+        body.extend_from_slice(&chunk[..n]);
     }
     let resp = match serde_json::from_slice::<Update>(&body) {
         Ok(u) => {
@@ -497,12 +563,13 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
 }
 
 fn write_response(stream: &mut std::net::TcpStream, code: u16, body: &str) {
-    let reason = if code == 200 {
-        "OK"
-    } else if code == 403 {
-        "Forbidden"
-    } else {
-        "No Content"
+    let reason = match code {
+        200 => "OK",
+        204 => "No Content",
+        400 => "Bad Request",
+        403 => "Forbidden",
+        429 => "Too Many Requests",
+        _ => "Error",
     };
     let _ = stream.write_all(
         format!(
@@ -824,6 +891,120 @@ mod tests {
         s.commands.push(Control::Next);
         let cmds: Vec<Control> = std::mem::take(&mut s.commands);
         assert_eq!(cmds, vec![Control::Next]);
+    }
+
+    fn connect_ready(port: u16) -> std::net::TcpStream {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            if let Ok(stream) = std::net::TcpStream::connect(("127.0.0.1", port)) {
+                return stream;
+            }
+            assert!(Instant::now() < deadline, "bridge did not start listening");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn post_empty(port: u16) -> String {
+        let mut stream = connect_ready(port);
+        stream
+            .set_read_timeout(Some(Duration::from_secs(1)))
+            .unwrap();
+        let body = "{}";
+        write!(
+            stream,
+            "POST /now-playing HTTP/1.1\r\nHost: 127.0.0.1:17893\r\nX-Noctbeat-Bridge: 1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        let mut out = String::new();
+        let _ = stream.read_to_string(&mut out);
+        out
+    }
+
+    #[test]
+    fn bridge_connection_cap_rejects_overflow_and_recovers() {
+        let blocker = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = blocker.local_addr().unwrap().port();
+        drop(blocker);
+        let shared = Arc::new(Mutex::new(Shared::default()));
+        let active = spawn_server(shared, port);
+        let mut idle = Vec::new();
+        for _ in 0..MAX_CONNECTIONS {
+            idle.push(connect_ready(port));
+        }
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while active.load(Ordering::Relaxed) < MAX_CONNECTIONS {
+            assert!(
+                Instant::now() < deadline,
+                "bridge did not accept idle connections"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        assert!(
+            post_empty(port).starts_with("HTTP/1.1 429 Too Many Requests"),
+            "overflow connection must be rejected"
+        );
+
+        drop(idle.pop());
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while active.load(Ordering::Relaxed) >= MAX_CONNECTIONS {
+            assert!(
+                Instant::now() < deadline,
+                "closed connection did not free its slot"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let recovered = post_empty(port);
+        assert!(
+            recovered.starts_with("HTTP/1.1 200 OK"),
+            "bridge must recover once a slot frees, got {recovered:?}"
+        );
+    }
+
+    #[test]
+    fn bridge_slow_header_drip_uses_absolute_deadline() {
+        let blocker = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = blocker.local_addr().unwrap().port();
+        drop(blocker);
+        let shared = Arc::new(Mutex::new(Shared::default()));
+        spawn_server(shared, port);
+        let mut stream = connect_ready(port);
+        stream
+            .set_read_timeout(Some(Duration::from_millis(150)))
+            .unwrap();
+        stream.write_all(b"POST /slow").unwrap();
+        let started = Instant::now();
+        let mut writer = stream.try_clone().unwrap();
+        std::thread::spawn(move || {
+            for _ in 0..5 {
+                std::thread::sleep(Duration::from_millis(400));
+                if writer.write_all(b"x").is_err() {
+                    break;
+                }
+            }
+        });
+        loop {
+            let mut byte = [0u8; 1];
+            match stream.read(&mut byte) {
+                Ok(0) => break,
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) => {}
+                Ok(_) | Err(_) => break,
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(4),
+                "slow drip connection was not closed"
+            );
+        }
+        assert!(
+            started.elapsed() < Duration::from_millis(3_500),
+            "per-read timeouts must not keep resetting forever: {:?}",
+            started.elapsed()
+        );
     }
 
     #[test]
