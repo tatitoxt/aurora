@@ -43,7 +43,7 @@ pub struct BeatDetector {
     band_state: [f32; BANDS],
     onset_times_ms: Vec<u64>,
     cursor_ms: u64,
-    last_beat_ms: u64,
+    last_beat_ms: Option<u64>,
     refractory_ms: u64,
 }
 
@@ -59,7 +59,7 @@ impl BeatDetector {
             band_state: [0.0; BANDS],
             onset_times_ms: Vec::with_capacity(MAX_BPM_SAMPLES),
             cursor_ms: 0,
-            last_beat_ms: 0,
+            last_beat_ms: None,
             refractory_ms: 160,
         }
     }
@@ -130,12 +130,13 @@ impl BeatDetector {
 
         let threshold = mean * 1.7 + 0.01;
         let mut beat = false;
-        if flux > threshold
-            && energy > 0.02
-            && self.cursor_ms.saturating_sub(self.last_beat_ms) > self.refractory_ms
-        {
+        let since_last_beat = self
+            .last_beat_ms
+            .map(|last| self.cursor_ms.saturating_sub(last))
+            .unwrap_or(u64::MAX);
+        if flux > threshold && energy > 0.02 && since_last_beat > self.refractory_ms {
             beat = true;
-            self.last_beat_ms = self.cursor_ms;
+            self.last_beat_ms = Some(self.cursor_ms);
             self.onset_times_ms.push(self.cursor_ms);
             if self.onset_times_ms.len() > MAX_BPM_SAMPLES {
                 self.onset_times_ms.remove(0);
@@ -219,6 +220,15 @@ mod tests {
         let u = d.push(&vec![0.0f32; 48_000]);
         assert!(u.level < 0.01);
         assert!(!u.beat);
+    }
+
+    #[test]
+    fn first_onset_is_not_blocked_by_a_phantom_startup_beat() {
+        let mut d = BeatDetector::new(48_000);
+        d.push(&[0.0f32; 1024]);
+        let mut onset = [0.0f32; 1024];
+        onset[0] = 1.0;
+        assert!(d.push(&onset).beat);
     }
 
     #[test]

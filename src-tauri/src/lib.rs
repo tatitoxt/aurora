@@ -2862,6 +2862,13 @@ fn now_playing_emit_key(np: &NowPlaying) -> NowPlayingEmitKey {
     }
 }
 
+fn energy_settled(energy: &EnergyUpdate) -> bool {
+    const REST_EPSILON: f32 = 0.001;
+    !energy.beat
+        && energy.level <= REST_EPSILON
+        && energy.bands.iter().all(|band| *band <= REST_EPSILON)
+}
+
 fn energy_equivalent(a: &EnergyUpdate, b: &EnergyUpdate) -> bool {
     const EPSILON: f32 = 0.002;
     let bpm_close = match (a.bpm, b.bpm) {
@@ -3057,9 +3064,17 @@ fn spawn_poller(app: &tauri::AppHandle) {
                         *det = BeatDetector::new(rate);
                     }
                     if samples.is_empty() {
-                        // Nothing playing (or paused): feed silence so the
-                        // spectrum decays to rest instead of freezing.
-                        det.push(&[0.0f32; 1024])
+                        if energy_settled(&prev) {
+                            // Once the release tail is visually zero there is
+                            // nothing left to measure: feeding another silent
+                            // window would only repeat 16 Goertzel analyses
+                            // five times a second for the lifetime of pause.
+                            prev
+                        } else {
+                            // Let the spectrum decay to rest instead of
+                            // freezing while there is still visible energy.
+                            det.push(&[0.0f32; 1024])
+                        }
                     } else {
                         det.push(&samples)
                     }
@@ -3803,6 +3818,25 @@ mod tests {
         let first = now_playing_emit_key(&np);
         np.track.as_mut().unwrap().artwork_url = "file:///art.jpg".into();
         assert_ne!(first, now_playing_emit_key(&np));
+    }
+
+    #[test]
+    fn energy_settled_only_accepts_invisible_silence_tails() {
+        let mut energy = EnergyUpdate {
+            level: 0.001,
+            beat: false,
+            bpm: None,
+            bands: [0.001; noctbeat_core::energy::BANDS],
+        };
+        assert!(energy_settled(&energy));
+        energy.level = 0.0011;
+        assert!(!energy_settled(&energy));
+        energy.level = 0.001;
+        energy.bands[7] = 0.0011;
+        assert!(!energy_settled(&energy));
+        energy.bands[7] = 0.001;
+        energy.beat = true;
+        assert!(!energy_settled(&energy));
     }
 
     #[test]
