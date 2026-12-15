@@ -537,26 +537,43 @@ function queueSettingsPatch(patch: SettingsPatch): Promise<null> {
  * event). Paths are real filesystem paths. */
 export function onFileDrop(cb: (paths: string[]) => void): () => void {
   if (isTauri()) {
-    let off: (() => void) | undefined;
-    import("@tauri-apps/api/webview").then(({ getCurrentWebview }) => {
-      getCurrentWebview()
-        .onDragDropEvent((e) => {
+    return asyncSubscription(() =>
+      import("@tauri-apps/api/webview").then(({ getCurrentWebview }) =>
+        getCurrentWebview().onDragDropEvent((e) => {
           if (e.payload.type === "drop") cb(e.payload.paths);
-        })
-        .then((u) => (off = u));
-    });
-    return () => off?.();
+        }),
+      ),
+    );
   }
   return () => {};
 }
 
+/** Register an async event subscription with correct cleanup ordering.
+ * Tauri listener registration resolves asynchronously; without this, a
+ * component unmounted during registration would leak the listener forever. */
+export function asyncSubscription(start: () => Promise<() => void>): () => void {
+  let off: (() => void) | undefined;
+  let disposed = false;
+  void start()
+    .then((u) => {
+      if (disposed) u();
+      else off = u;
+    })
+    .catch(() => {});
+  return () => {
+    if (disposed) return;
+    disposed = true;
+    off?.();
+  };
+}
+
 export function subscribe<T>(event: "now-playing" | "energy" | "settings" | "queue" | "listen" | "fullscreen" | "license" | "ext-status" | "volume" | "history", cb: (p: T) => void): () => void {
   if (isTauri()) {
-    let off: (() => void) | undefined;
-    import("@tauri-apps/api/event").then(({ listen }) => {
-      listen<T>(event, (e) => cb(e.payload)).then((u) => (off = u));
-    });
-    return () => off?.();
+    return asyncSubscription(() =>
+      import("@tauri-apps/api/event").then(({ listen }) =>
+        listen<T>(event, (e) => cb(e.payload)),
+      ),
+    );
   }
   let set = listeners.get(event);
   if (!set) listeners.set(event, (set = new Set()));
