@@ -136,9 +136,19 @@ pub fn extract_palette(pixels: &[u8], width: u32, height: u32) -> Palette {
     Palette { dominant, accents }
 }
 
+const PALETTE_ANALYSIS_MAX_DIMENSION: u32 = 128;
+
 /// Decode image bytes (png/jpeg) and extract a palette.
 pub fn extract_palette_bytes(bytes: &[u8]) -> Result<Palette, image::ImageError> {
-    let img = image::load_from_memory(bytes)?.to_rgb8();
+    // K-means cost scales with pixel count, while accent extraction does not
+    // need album-art detail. Analyze at most a 128px thumbnail so multi-megapixel
+    // covers do not turn every first-time track change into a CPU spike.
+    let img = image::load_from_memory(bytes)?
+        .thumbnail(
+            PALETTE_ANALYSIS_MAX_DIMENSION,
+            PALETTE_ANALYSIS_MAX_DIMENSION,
+        )
+        .to_rgb8();
     let (w, h) = img.dimensions();
     Ok(extract_palette(img.as_raw(), w, h))
 }
@@ -249,6 +259,17 @@ mod tests {
             extract_palette(&px, 16, 16).dominant
         );
     }
+
+    #[test]
+    fn large_encoded_artwork_still_extracts_expected_color() {
+        let img = image::RgbImage::from_pixel(512, 384, image::Rgb([180, 20, 90]));
+        let mut encoded = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut encoded, image::ImageFormat::Png).unwrap();
+
+        let palette = extract_palette_bytes(encoded.get_ref()).unwrap();
+        assert_eq!(palette.dominant, Rgb(180, 20, 90));
+    }
+
     #[test]
     fn palette_cache_reuses_entries_and_stays_bounded() {
         let mut cache = PaletteCache::default();
