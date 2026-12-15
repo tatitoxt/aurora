@@ -52,6 +52,10 @@ pub struct BeatDetector {
     band_coeffs: [(f32, f32); BANDS],
     onset_times_ms: Vec<u64>,
     cursor_ms: u64,
+    /// Fractional millisecond remainder: sample-rate clock arithmetic must
+    /// not truncate every 1024-frame window independently (at 44.1 kHz that
+    /// loses ~1% of elapsed time and skews BPM/refractory timing).
+    cursor_rem_ms: u64,
     last_beat_ms: Option<u64>,
     refractory_ms: u64,
 }
@@ -69,6 +73,7 @@ impl BeatDetector {
             band_coeffs: band_coeffs(sample_rate),
             onset_times_ms: Vec::with_capacity(MAX_BPM_SAMPLES),
             cursor_ms: 0,
+            cursor_rem_ms: 0,
             last_beat_ms: None,
             refractory_ms: 160,
         }
@@ -130,7 +135,9 @@ impl BeatDetector {
 
     fn process_window(&mut self) -> EnergyUpdate {
         let (energy, band_amps) = self.analyze_window();
-        self.cursor_ms += (WINDOW as u64 * 1000) / self.sample_rate as u64;
+        let elapsed = WINDOW as u64 * 1000 + self.cursor_rem_ms;
+        self.cursor_ms += elapsed / self.sample_rate as u64;
+        self.cursor_rem_ms = elapsed % self.sample_rate as u64;
 
         // Smoothed level: fast attack, slow release.
         let k = if energy > self.level {
@@ -211,6 +218,18 @@ impl BeatDetector {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn window_clock_preserves_fractional_milliseconds() {
+        let mut d = BeatDetector::new(44_100);
+        for _ in 0..441 {
+            d.buf = vec![0.0; WINDOW];
+            d.process_window();
+        }
+        // 441 * 1024 frames at 44.1 kHz is exactly 10.24 s. Per-window
+        // integer division would instead lose 97 ms over the same span.
+        assert_eq!(d.cursor_ms, 10_240);
+    }
 
     fn sine(freq: f32, sr: u32, secs: f32) -> Vec<f32> {
         (0..(sr as f32 * secs) as usize)
