@@ -3,6 +3,7 @@ import { useLocation } from "react-router-dom";
 import { ArrowUpRight, Browser, DownloadSimple, FolderOpen, X } from "@phosphor-icons/react";
 import { bridge } from "./bridge";
 import { useT } from "./i18n";
+import { useExtStatus } from "./useExtStatus";
 
 const KEY = "noctbeat.onboarded.v1";
 
@@ -20,7 +21,7 @@ export default function OnboardingGate() {
       return false;
     }
   });
-  const [ext, setExt] = useState<Awaited<ReturnType<typeof bridge.getExtStatus>>>(null);
+  const ext = useExtStatus(open);
   const hiddenRoute = loc.pathname === "/hud" || loc.pathname === "/desklyrics";
   const close = () => {
     try {
@@ -37,26 +38,6 @@ export default function OnboardingGate() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open]);
-  useEffect(() => {
-    if (!open) return;
-    let live = true;
-    const poll = () => {
-      void bridge
-        .getExtStatus()
-        .then((status) => {
-          if (live) setExt(status);
-        })
-        .catch(() => {
-          if (live) setExt(null);
-        });
-    };
-    poll();
-    const id = window.setInterval(poll, 2000);
-    return () => {
-      live = false;
-      window.clearInterval(id);
-    };
   }, [open]);
   if (!open || hiddenRoute) return null;
   return (
