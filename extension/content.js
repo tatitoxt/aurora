@@ -42,8 +42,36 @@ const BUTTONS = {
   },
 };
 
+let lastMediaEl = null;
+let lastMediaEventAt = 0;
+
+function mediaScore(el, now) {
+  if (!el.isConnected) return -1;
+  let score = 0;
+  // What is audible right now always outranks preload/preview nodes. Event
+  // recency breaks ties during crossfades or when providers swap elements.
+  if (!el.paused && !el.ended) score += 1000;
+  if (el === lastMediaEl && now - lastMediaEventAt < 10_000) score += 150;
+  if (el.readyState >= 2) score += 50;
+  if (el.currentTime > 0) score += 25;
+  if (Number.isFinite(el.duration) && el.duration > 0) score += 10;
+  // YouTube pages often keep hidden preview players around; when otherwise
+  // tied, the visible main video is a better default than an offscreen node.
+  // Music providers instead keep the real audio element offscreen, so size is
+  // only a useful hint for YouTube.
+  if (host.endsWith("youtube.com")) {
+    const rect = el.getBoundingClientRect?.();
+    if (rect && rect.width > 0 && rect.height > 0) score += 5;
+    if (el.tagName === "VIDEO") score += 5;
+  }
+  return score;
+}
+
 function mediaEl() {
-  return document.querySelector("audio, video");
+  const els = [...document.querySelectorAll("audio, video")];
+  if (els.length < 2) return els[0] || null;
+  const now = Date.now();
+  return els.reduce((best, el) => (mediaScore(el, now) > mediaScore(best, now) ? el : best), els[0]);
 }
 
 // Media Session artwork is usually offered in several sizes; also rewrite
@@ -222,10 +250,12 @@ async function playQuery(q) {
   location.assign(path);
 }
 
-const pendingQ = sessionStorage.getItem(PENDING);
-if (pendingQ && searchCfg) {
-  sessionStorage.removeItem(PENDING);
-  void clickFirst(searchCfg);
+if (!globalThis.__NOCTBEAT_TEST__) {
+  const pendingQ = sessionStorage.getItem(PENDING);
+  if (pendingQ && searchCfg) {
+    sessionStorage.removeItem(PENDING);
+    void clickFirst(searchCfg);
+  }
 }
 
 function sendNowPlaying(payload, done) {
@@ -254,25 +284,32 @@ function tick() {
 let eventReportTimer = 0;
 function reportPlaybackEvent(ev) {
   if (!(ev.target instanceof HTMLMediaElement)) return;
+  if (ev.type !== "canplay") {
+    lastMediaEl = ev.target;
+    lastMediaEventAt = Date.now();
+  }
   clearTimeout(eventReportTimer);
   eventReportTimer = setTimeout(() => {
     eventReportTimer = 0;
-    tick();
+    if (!globalThis.__NOCTBEAT_TEST__) tick();
   }, 30);
 }
-for (const type of [
-  "play",
-  "playing",
-  "pause",
-  "seeking",
-  "seeked",
-  "ratechange",
-  "waiting",
-  "canplay",
-  "ended",
-]) {
-  document.addEventListener(type, reportPlaybackEvent, true);
-}
 
-setInterval(tick, SEND_MS);
-tick();
+if (!globalThis.__NOCTBEAT_TEST__) {
+  for (const type of [
+    "play",
+    "playing",
+    "pause",
+    "seeking",
+    "seeked",
+    "ratechange",
+    "waiting",
+    "canplay",
+    "ended",
+  ]) {
+    document.addEventListener(type, reportPlaybackEvent, true);
+  }
+
+  setInterval(tick, SEND_MS);
+  tick();
+}
