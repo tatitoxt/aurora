@@ -14,10 +14,9 @@ export default function LyricsPanel({ close }: { close: () => void }) {
   const np = useNowPlayingLive();
   const listRef = useRef<HTMLDivElement>(null);
 
-  /* Track changes re-pull the lyrics; plain position ticks only move
-     the highlight. */
-  const sig = np ? `${np.track?.id}|${np.status}` : null;
-  const lines = useTrackLyrics(sig);
+  /* Track changes re-pull the lyrics; play/pause and plain position ticks
+     only move the highlight. */
+  const lines = useTrackLyrics(np?.track?.id ?? null);
 
   const lyricPos = (np?.positionMs ?? 0) + lyricOffsetFor(np);
   const active = lines ? activeLyricIndex(lines, lyricPos) : -1;

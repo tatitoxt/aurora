@@ -36,9 +36,9 @@ function startNowPlayingStore() {
       })
       .catch(() => {
         /* Cold native startup can route the first command before Tauri's IPC
-         * handler is ready. Playing snapshots emit only on meaningful metadata
-         * changes now, so dropping that one snapshot can leave the UI idle
-         * forever; retry briefly while this webview still needs the stream. */
+         * handler is ready. Event registration has the same race, so a failed
+         * initial snapshot is not guaranteed to be healed by a later tick;
+         * retry briefly while this webview still needs the stream. */
         if (generation !== liveGeneration || attempt + 1 >= INITIAL_RETRY_ATTEMPTS) {
           return;
         }
