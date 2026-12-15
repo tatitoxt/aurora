@@ -159,19 +159,26 @@ export function useRadioAutoplay(active = true) {
  * would build. Unlike the passive autoplay listener, this is a direct
  * user action — it ignores the autoplay toggle. */
 export async function startRadio(seed: QueueItem): Promise<void> {
+  /* The library scan is the only source of full tags: playlist rows can
+     be path-only entries with blank title/artist. It can also simply not
+     exist (files added by dropping them in, no music folder) — the seed
+     is still playable on its own, so radio degrades to a one-track queue
+     instead of failing the whole action. */
   const [items, recent, stats] = await Promise.all([
-    bridge.libraryTracks(),
+    bridge.libraryTracks().catch((): QueueItem[] => []),
     bridge.recentPlays(30).catch((): PlayRecord[] => []),
     bridge.getStats().catch(() => null),
   ]);
+  const tagged = items.find((it) => it.path === seed.path);
+  const seedItem = tagged ?? seed;
   const radio = buildRadioQueue(
     items,
-    seed.track,
+    seedItem.track,
     recent,
     Math.random,
     stats?.topArtists.map((artist) => artist.name) ?? [],
   );
-  await bridge.playItems([seed, ...radio], 0);
+  await bridge.playItems([seedItem, ...radio], 0);
   window.dispatchEvent(new Event(EVENT));
 }
 
