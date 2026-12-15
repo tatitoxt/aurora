@@ -175,7 +175,13 @@ export default function Artist() {
               {albums.map((a) => (
                 <button key={a.name} className="art__album" onClick={() => play(a.items, 0)}>
                   {a.art && arts[a.art] ? (
-                    <img className="art__albumCover" src={arts[a.art]} alt="" />
+                    <img
+                      className="art__albumCover"
+                      src={arts[a.art]}
+                      alt=""
+                      loading="lazy"
+                      decoding="async"
+                    />
                   ) : (
                     <span className="art__albumCover art__albumCover--ph" />
                   )}

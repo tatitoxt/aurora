@@ -882,7 +882,12 @@ export default function Stage() {
                 }}
               >
                 {artMap[it.track.artworkUrl] ? (
-                  <img src={artMap[it.track.artworkUrl]} alt="" />
+                  <img
+                    src={artMap[it.track.artworkUrl]}
+                    alt=""
+                    loading="lazy"
+                    decoding="async"
+                  />
                 ) : (
                   <span className="fs__qimg" />
                 )}

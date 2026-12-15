@@ -95,7 +95,13 @@ export default function Albums() {
               className="art__album"
             >
               {g.art && arts[g.art] ? (
-                <img className="art__albumCover" src={arts[g.art]} alt="" />
+                <img
+                  className="art__albumCover"
+                  src={arts[g.art]}
+                  alt=""
+                  loading="lazy"
+                  decoding="async"
+                />
               ) : (
                 <span className="art__albumCover art__albumCover--ph" />
               )}

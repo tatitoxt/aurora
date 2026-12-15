@@ -225,7 +225,13 @@ function HudSurface() {
                   onClick={() => void bridge.playQueueIndex(i)}
                 >
                   {it.track.artworkUrl && artMap[it.track.artworkUrl] ? (
-                    <img className="hud__qthumb" src={artMap[it.track.artworkUrl]} alt="" />
+                    <img
+                      className="hud__qthumb"
+                      src={artMap[it.track.artworkUrl]}
+                      alt=""
+                      loading="lazy"
+                      decoding="async"
+                    />
                   ) : (
                     <span className="hud__qthumb hud__qthumb--empty" />
                   )}

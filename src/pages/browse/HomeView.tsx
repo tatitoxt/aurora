@@ -263,9 +263,21 @@ export default function HomeView({
             onClick={() => openPlaylist(p)}
           >
             {covers[p.path] ? (
-              <img className="brw__art" src={covers[p.path]} alt="" />
+              <img
+                className="brw__art"
+                src={covers[p.path]}
+                alt=""
+                loading="lazy"
+                decoding="async"
+              />
             ) : plArts[p.path] ? (
-              <img className="brw__art" src={plArts[p.path]} alt="" />
+              <img
+                className="brw__art"
+                src={plArts[p.path]}
+                alt=""
+                loading="lazy"
+                decoding="async"
+              />
             ) : (
               <GenCover name={p.name} />
             )}
