@@ -13,7 +13,6 @@ pub struct Palette {
 
 const K: usize = 6;
 const ITERS: usize = 12;
-const SAMPLE_STRIDE: usize = 4;
 
 fn srgb_to_lin(v: u8) -> f32 {
     let c = v as f32 / 255.0;
@@ -49,8 +48,8 @@ fn vibrancy(c: Rgb) -> f32 {
 /// Deterministic for identical inputs.
 pub fn extract_palette(pixels: &[u8], width: u32, height: u32) -> Palette {
     let count = (width as usize) * (height as usize);
-    let mut pts: Vec<[f32; 3]> = Vec::with_capacity(count / SAMPLE_STRIDE + 1);
-    for i in (0..count).step_by(SAMPLE_STRIDE) {
+    let mut pts: Vec<[f32; 3]> = Vec::with_capacity(count);
+    for i in 0..count {
         let b = i * 3;
         if b + 2 < pixels.len() {
             pts.push([pixels[b] as f32, pixels[b + 1] as f32, pixels[b + 2] as f32]);
@@ -136,9 +135,25 @@ pub fn extract_palette(pixels: &[u8], width: u32, height: u32) -> Palette {
     Palette { dominant, accents }
 }
 
+const PALETTE_ANALYSIS_MAX_DIMENSION: u32 = 128;
+
 /// Decode image bytes (png/jpeg) and extract a palette.
 pub fn extract_palette_bytes(bytes: &[u8]) -> Result<Palette, image::ImageError> {
-    let img = image::load_from_memory(bytes)?.to_rgb8();
+    // K-means cost scales with pixel count, while accent extraction does not
+    // need album-art detail. Analyze at most a 128px thumbnail so multi-megapixel
+    // covers do not turn every first-time track change into a CPU spike.
+    let decoded = image::load_from_memory(bytes)?;
+    let img = if decoded.width() > PALETTE_ANALYSIS_MAX_DIMENSION
+        || decoded.height() > PALETTE_ANALYSIS_MAX_DIMENSION
+    {
+        decoded.thumbnail(
+            PALETTE_ANALYSIS_MAX_DIMENSION,
+            PALETTE_ANALYSIS_MAX_DIMENSION,
+        )
+    } else {
+        decoded
+    }
+    .to_rgb8();
     let (w, h) = img.dimensions();
     Ok(extract_palette(img.as_raw(), w, h))
 }
@@ -231,6 +246,34 @@ mod tests {
     }
 
     #[test]
+    fn narrow_stripes_are_all_sampled() {
+        let (w, h) = (32u32, 8u32);
+        let mut px = vec![0u8; (w * h * 3) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let i = ((y * w + x) * 3) as usize;
+                let color = if x % 4 < 2 {
+                    [230, 30, 30]
+                } else {
+                    [30, 30, 230]
+                };
+                px[i..i + 3].copy_from_slice(&color);
+            }
+        }
+
+        let p = extract_palette(&px, w, h);
+        let colors: Vec<Rgb> = std::iter::once(p.dominant).chain(p.accents).collect();
+        assert!(
+            colors.iter().any(|c| c.0 > 180 && c.2 < 100),
+            "red stripe missing: {colors:?}"
+        );
+        assert!(
+            colors.iter().any(|c| c.0 < 100 && c.2 > 180),
+            "blue stripe missing: {colors:?}"
+        );
+    }
+
+    #[test]
     fn degenerate_inputs_dont_panic() {
         extract_palette(&[], 0, 0);
         extract_palette(&[255], 1, 1);
@@ -249,6 +292,17 @@ mod tests {
             extract_palette(&px, 16, 16).dominant
         );
     }
+
+    #[test]
+    fn large_encoded_artwork_still_extracts_expected_color() {
+        let img = image::RgbImage::from_pixel(512, 384, image::Rgb([180, 20, 90]));
+        let mut encoded = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut encoded, image::ImageFormat::Png).unwrap();
+
+        let palette = extract_palette_bytes(encoded.get_ref()).unwrap();
+        assert_eq!(palette.dominant, Rgb(180, 20, 90));
+    }
+
     #[test]
     fn palette_cache_reuses_entries_and_stays_bounded() {
         let mut cache = PaletteCache::default();
