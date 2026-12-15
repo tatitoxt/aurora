@@ -9,31 +9,34 @@ use noctbeat_core::player::AudioOut;
 use rodio::cpal::traits::{DeviceTrait, HostTrait};
 use rodio::{Decoder, Sample, Source};
 use std::fs::File;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-/// Last rodio output-time position mapped to a source-time position. Rodio's
-/// output-time clock is continuous across dynamic speed changes; integrating
-/// its deltas by the speed active for each interval keeps source positions
-/// correct when the rate changes mid-track.
-#[derive(Clone, Copy, Default)]
-struct PositionAnchor {
-    source: Duration,
-    player: Duration,
+/// Source-time clock for one wrapped decoder. Rodio applies playback speed
+/// outside this source, so counting consumed source frames stays exact across
+/// dynamic rate changes and avoids rodio's span-dependent position bookkeeping.
+#[derive(Default)]
+struct SourcePosition {
+    nanos: AtomicU64,
 }
 
-impl PositionAnchor {
-    fn sync(&mut self, player_pos: Duration, speed: f32) -> Duration {
-        let elapsed = player_pos.saturating_sub(self.player);
-        self.source += elapsed.mul_f32(speed.max(0.0));
-        self.player = player_pos;
-        self.source
+impl SourcePosition {
+    fn add_nanos(&self, nanos: u64) {
+        if nanos != 0 {
+            self.nanos.fetch_add(nanos, Ordering::Relaxed);
+        }
     }
 
-    fn reset(&mut self, source: Duration, player: Duration) {
-        self.source = source;
-        self.player = player;
+    fn reset(&self, pos: Duration) {
+        self.nanos.store(
+            pos.as_nanos().min(u64::MAX as u128) as u64,
+            Ordering::Relaxed,
+        );
+    }
+
+    fn position_ms(&self) -> u64 {
+        self.nanos.load(Ordering::Relaxed) / 1_000_000
     }
 }
 
@@ -41,10 +44,10 @@ struct Inner {
     _sink: rodio::MixerDeviceSink,
     mixer: rodio::mixer::Mixer,
     player: rodio::Player,
-    pos: PositionAnchor,
+    position: Arc<SourcePosition>,
     /// Second channel fading the next track in during a crossfade.
     b_player: Option<rodio::Player>,
-    b_pos: Option<PositionAnchor>,
+    b_position: Option<Arc<SourcePosition>>,
 }
 
 /// Cancellation token for an in-flight crossfade; the ramp thread
@@ -227,38 +230,49 @@ pub struct Tap {
 struct TapSource<I> {
     inner: I,
     tap: Arc<Tap>,
+    position: Arc<SourcePosition>,
+    sample_rate: u32,
     /// Running sum for the frame being downmixed.
     acc: f32,
     ch: usize,
     /// Mono frames waiting for one shared-lock batch append.
     pending: Vec<f32>,
+    /// Complete source frames not yet added to the shared clock.
+    unflushed_frames: u32,
+    /// Fractional frame duration carried between batches, in the numerator
+    /// units of `frames * 1e9 / sample_rate`.
+    position_remainder: u64,
 }
 
 const TAP_BATCH_FRAMES: usize = 512;
+const POSITION_BATCH_FRAMES: u32 = 64;
 const TAP_BACKLOG_MONO_SAMPLES: usize = 96_000;
 
 impl<I> TapSource<I>
 where
     I: Source<Item = Sample>,
 {
-    fn wrap(inner: I, tap: Arc<Tap>) -> Self {
+    fn wrap(inner: I, tap: Arc<Tap>, position: Arc<SourcePosition>) -> Self {
         tap.active_sources.fetch_add(1, Ordering::Relaxed);
-        tap.rate.store(
-            inner.sample_rate().get(),
-            std::sync::atomic::Ordering::Relaxed,
-        );
+        let sample_rate = inner.sample_rate().get();
+        tap.rate
+            .store(sample_rate, std::sync::atomic::Ordering::Relaxed);
         Self {
             inner,
             tap,
+            position,
+            sample_rate,
             acc: 0.0,
             ch: 0,
             pending: Vec::with_capacity(TAP_BATCH_FRAMES),
+            unflushed_frames: 0,
+            position_remainder: 0,
         }
     }
 }
 
 impl<I> TapSource<I> {
-    fn flush_pending(&mut self) {
+    fn flush_analysis(&mut self) {
         if self.pending.is_empty() {
             return;
         }
@@ -274,6 +288,34 @@ impl<I> TapSource<I> {
         self.pending.clear();
     }
 
+    fn flush_position(&mut self) {
+        if self.unflushed_frames == 0 || self.sample_rate == 0 {
+            return;
+        }
+        let rate = self.sample_rate as u128;
+        let total = self.unflushed_frames as u128 * 1_000_000_000 + self.position_remainder as u128;
+        self.position.add_nanos((total / rate) as u64);
+        self.position_remainder = (total % rate) as u64;
+        self.unflushed_frames = 0;
+    }
+
+    fn flush_all(&mut self) {
+        self.flush_position();
+        self.flush_analysis();
+    }
+
+    fn note_frame(&mut self, sample_rate: u32) {
+        if sample_rate != self.sample_rate {
+            self.flush_position();
+            self.position_remainder = 0;
+            self.sample_rate = sample_rate;
+        }
+        self.unflushed_frames += 1;
+        if self.unflushed_frames >= POSITION_BATCH_FRAMES {
+            self.flush_position();
+        }
+    }
+
     fn push_shared(&mut self, mono: f32) {
         if let Ok(mut shared) = self.tap.mono.lock() {
             if shared.len() >= TAP_BACKLOG_MONO_SAMPLES {
@@ -286,7 +328,7 @@ impl<I> TapSource<I> {
 
 impl<I> Drop for TapSource<I> {
     fn drop(&mut self) {
-        self.flush_pending();
+        self.flush_all();
         self.tap.active_sources.fetch_sub(1, Ordering::Relaxed);
     }
 }
@@ -300,7 +342,7 @@ where
     #[inline]
     fn next(&mut self) -> Option<Sample> {
         let Some(x) = self.inner.next() else {
-            self.flush_pending();
+            self.flush_all();
             return None;
         };
         self.acc += x;
@@ -309,17 +351,18 @@ where
             let mono = self.acc / self.ch as f32;
             self.acc = 0.0;
             self.ch = 0;
+            self.note_frame(self.inner.sample_rate().get());
             if self.tap.active_sources.load(Ordering::Relaxed) == 1 {
                 self.pending.push(mono);
                 if self.pending.len() >= TAP_BATCH_FRAMES {
-                    self.flush_pending();
+                    self.flush_analysis();
                 }
             } else {
                 // A crossfade means another source is concurrently feeding
                 // this tap. Keep the old per-frame behavior here: alternating
                 // 512-frame blocks would invent strong boundary frequencies
                 // that the beat detector cannot distinguish from audio.
-                self.flush_pending();
+                self.flush_analysis();
                 self.push_shared(mono);
             }
         }
@@ -348,9 +391,15 @@ where
         self.inner.total_duration()
     }
     fn try_seek(&mut self, pos: Duration) -> Result<(), rodio::source::SeekError> {
-        // Samples already consumed belong before the seek in analysis order.
-        self.flush_pending();
-        self.inner.try_seek(pos)
+        // Samples already consumed belong before the seek in analysis order,
+        // and a failed seek must not lose their position contribution.
+        self.flush_all();
+        let result = self.inner.try_seek(pos);
+        if result.is_ok() {
+            self.position.reset(pos);
+            self.position_remainder = 0;
+        }
+        result
     }
 }
 
@@ -366,8 +415,8 @@ pub struct RodioOut {
     /// change mid-fade still lands on the latest value.
     base_volume: Arc<AtomicU32>,
     /// Playback speed (f32 bits) — restored onto every replacement channel
-    /// (crossfade B, post-`set_device` player) and used to convert between
-    /// rodio's speed-adjusted time base and source positions.
+    /// (crossfade B, post-`set_device` player) and used to scale the analysis
+    /// tap's cadence.
     speed: Arc<AtomicU32>,
     /// Live crossfade job, if any.
     fade: Mutex<Option<Fade>>,
@@ -422,9 +471,9 @@ impl RodioOut {
                 mixer: sink.mixer().clone(),
                 _sink: sink,
                 player,
-                pos: PositionAnchor::default(),
+                position: Arc::new(SourcePosition::default()),
                 b_player: None,
-                b_pos: None,
+                b_position: None,
             }))),
             eq: Arc::new(EqState::new()),
             tap: Arc::new(Tap {
@@ -454,7 +503,7 @@ impl RodioOut {
         if let Ok(mut g) = self.inner.lock() {
             if let Some(inner) = g.as_mut() {
                 inner.b_player = None;
-                inner.b_pos = None;
+                inner.b_position = None;
                 inner
                     .player
                     .set_volume(f32::from_bits(self.base_volume.load(Ordering::Relaxed)));
@@ -501,9 +550,9 @@ impl RodioOut {
             mixer: sink.mixer().clone(),
             _sink: sink,
             player,
-            pos: PositionAnchor::default(),
+            position: Arc::new(SourcePosition::default()),
             b_player: None,
-            b_pos: None,
+            b_position: None,
         });
         Ok(())
     }
@@ -522,11 +571,13 @@ impl AudioOut for RodioOut {
         inner
             .player
             .set_volume(f32::from_bits(self.base_volume.load(Ordering::Relaxed)));
+        let position = Arc::new(SourcePosition::default());
         inner.player.append(TapSource::wrap(
             EqSource::wrap(FxSource::wrap(decoder, self.fx.clone()), self.eq.clone()),
             self.tap.clone(),
+            position.clone(),
         ));
-        inner.pos.reset(Duration::ZERO, Duration::ZERO);
+        inner.position = position;
         Ok(dur)
     }
     fn play(&self) {
@@ -550,9 +601,9 @@ impl AudioOut for RodioOut {
         }
     }
     fn position_ms(&self) -> u64 {
-        if let Ok(mut g) = self.inner.lock() {
-            if let Some(i) = g.as_mut() {
-                return i.pos.sync(i.player.get_pos(), i.player.speed()).as_millis() as u64;
+        if let Ok(g) = self.inner.lock() {
+            if let Some(i) = g.as_ref() {
+                return i.position.position_ms();
             }
         }
         0
@@ -560,21 +611,13 @@ impl AudioOut for RodioOut {
     fn seek(&self, position_ms: u64) -> Result<(), String> {
         // Seeking back kills a pending fade — the track is staying.
         self.disarm();
-        let mut guard = self.inner.lock().map_err(|e| e.to_string())?;
-        let inner = guard.as_mut().ok_or("no audio device")?;
+        let guard = self.inner.lock().map_err(|e| e.to_string())?;
+        let inner = guard.as_ref().ok_or("no audio device")?;
         // rodio's speed filter multiplies the seek target by the factor,
         // so pass source position ÷ speed to land on `position_ms`.
         let speed = inner.player.speed() as f64;
         let player_pos = Duration::from_secs_f64(position_ms as f64 / 1000.0 / speed);
-        inner
-            .player
-            .try_seek(player_pos)
-            .map_err(|e| e.to_string())?;
-        inner.pos.reset(
-            Duration::from_secs_f64(position_ms as f64 / 1000.0),
-            player_pos,
-        );
-        Ok(())
+        inner.player.try_seek(player_pos).map_err(|e| e.to_string())
     }
     fn set_volume(&self, volume: f32) {
         self.base_volume.store(volume.to_bits(), Ordering::Relaxed);
@@ -586,15 +629,8 @@ impl AudioOut for RodioOut {
     }
     fn set_speed(&self, speed: f32) {
         self.speed.store(speed.to_bits(), Ordering::Relaxed);
-        if let Ok(mut g) = self.inner.lock() {
-            if let Some(i) = g.as_mut() {
-                let old_speed = i.player.speed();
-                i.pos.sync(i.player.get_pos(), old_speed);
-                if let Some(b_pos) = i.b_pos.as_mut() {
-                    if let Some(b) = i.b_player.as_ref() {
-                        b_pos.sync(b.get_pos(), b.speed());
-                    }
-                }
+        if let Ok(g) = self.inner.lock() {
+            if let Some(i) = g.as_ref() {
                 i.player.set_speed(speed);
                 if let Some(b) = i.b_player.as_ref() {
                     b.set_speed(speed);
@@ -634,17 +670,19 @@ impl AudioOut for RodioOut {
             }
         }
         inner.b_player = None;
-        inner.b_pos = None;
+        inner.b_position = None;
         let b = rodio::Player::connect_new(&inner.mixer);
         b.set_speed(f32::from_bits(self.speed.load(Ordering::Relaxed)));
+        let b_position = Arc::new(SourcePosition::default());
         b.append(TapSource::wrap(
             EqSource::wrap(FxSource::wrap(decoder, self.fx.clone()), self.eq.clone()),
             self.tap.clone(),
+            b_position.clone(),
         ));
         b.set_volume(0.0);
         b.play();
         inner.b_player = Some(b);
-        inner.b_pos = Some(PositionAnchor::default());
+        inner.b_position = Some(b_position);
         let cancel = Arc::new(AtomicBool::new(false));
         *self.fade.lock().map_err(|e| e.to_string())? = Some(Fade {
             cancel: cancel.clone(),
@@ -667,7 +705,7 @@ impl AudioOut for RodioOut {
                         // full volume and the extra channel is dropped.
                         inner.player.set_volume(base);
                         inner.b_player = None;
-                        inner.b_pos = None;
+                        inner.b_position = None;
                         return;
                     }
                     if !inner.player.is_paused() {
@@ -720,12 +758,12 @@ impl AudioOut for RodioOut {
                         // under the fade (shorter than the window) — let
                         // the caller open it fresh instead of swapping
                         // in an exhausted channel.
-                        inner.b_pos = None;
+                        inner.b_position = None;
                         return None;
                     }
-                    let pos = inner.b_pos.take().unwrap_or_default();
+                    let position = inner.b_position.take().unwrap_or_default();
                     let _old = std::mem::replace(&mut inner.player, b);
-                    inner.pos = pos;
+                    inner.position = position;
                 }
             }
         }
@@ -785,6 +823,10 @@ mod tests {
         fn total_duration(&self) -> Option<Duration> {
             None
         }
+
+        fn try_seek(&mut self, _pos: Duration) -> Result<(), rodio::source::SeekError> {
+            Ok(())
+        }
     }
 
     fn test_tap() -> Arc<Tap> {
@@ -796,39 +838,49 @@ mod tests {
     }
 
     #[test]
-    fn position_anchor_integrates_speed_changes_without_jumping() {
-        let mut pos = PositionAnchor::default();
-        assert_eq!(
-            pos.sync(Duration::from_secs(10), 1.0),
-            Duration::from_secs(10)
-        );
-        // The next five output-time seconds happen after switching to 2×:
-        // they consume ten source seconds, not fifteen or thirty.
-        assert_eq!(
-            pos.sync(Duration::from_secs(15), 2.0),
-            Duration::from_secs(20)
-        );
+    fn source_position_counts_complete_frames_in_source_time() {
+        let tap = test_tap();
+        let position = Arc::new(SourcePosition::default());
+        let source = TapSource::wrap(FiniteSource::stereo(1_536), tap, position.clone());
+        let mut sped = source.speed(1.0);
+        for _ in 0..768 {
+            assert!(sped.next().is_some());
+        }
+
+        // 768 interleaved stereo samples are 384 frames = 8 ms at 48 kHz.
+        assert_eq!(position.position_ms(), 8);
+
+        // A dynamic rate change outside the source must not rescale frames
+        // that pass after it: another 384 source frames are still 8 ms.
+        sped.set_factor(2.0);
+        for _ in 0..768 {
+            assert!(sped.next().is_some());
+        }
+        assert_eq!(position.position_ms(), 16);
     }
 
     #[test]
-    fn position_anchor_seek_rebases_both_timebases() {
-        let mut pos = PositionAnchor::default();
-        pos.reset(Duration::from_secs(60), Duration::from_secs(30));
-        assert_eq!(
-            pos.sync(Duration::from_secs(35), 2.0),
-            Duration::from_secs(70)
-        );
-        assert_eq!(
-            pos.sync(Duration::from_secs(35), 2.0),
-            Duration::from_secs(70)
-        );
+    fn source_position_seek_receives_unscaled_source_time() {
+        let tap = test_tap();
+        let position = Arc::new(SourcePosition::default());
+        let source = TapSource::wrap(FiniteSource::stereo(768), tap, position.clone());
+        let mut sped = source.speed(2.0);
+        sped.try_seek(Duration::from_secs(30)).unwrap();
+
+        // The speed wrapper multiplies seek positions before forwarding, so
+        // the inner clock must keep the resulting source-time target.
+        assert_eq!(position.position_ms(), 60_000);
     }
 
     #[test]
     fn tap_batches_without_losing_mono_frames() {
         let tap = test_tap();
         {
-            let mut source = TapSource::wrap(FiniteSource::stereo(1_200), tap.clone());
+            let mut source = TapSource::wrap(
+                FiniteSource::stereo(1_200),
+                tap.clone(),
+                Arc::new(SourcePosition::default()),
+            );
             for _ in 0..1_200 {
                 assert_eq!(source.next(), Some(1.0));
             }
@@ -844,7 +896,11 @@ mod tests {
     fn tap_flushes_partial_batch_on_drop() {
         let tap = test_tap();
         {
-            let mut source = TapSource::wrap(FiniteSource::stereo(20), tap.clone());
+            let mut source = TapSource::wrap(
+                FiniteSource::stereo(20),
+                tap.clone(),
+                Arc::new(SourcePosition::default()),
+            );
             for _ in 0..20 {
                 assert!(source.next().is_some());
             }
@@ -856,13 +912,21 @@ mod tests {
     #[test]
     fn overlapping_sources_keep_unbatched_crossfade_behavior() {
         let tap = test_tap();
-        let mut first = TapSource::wrap(FiniteSource::stereo(1_024), tap.clone());
+        let mut first = TapSource::wrap(
+            FiniteSource::stereo(1_024),
+            tap.clone(),
+            Arc::new(SourcePosition::default()),
+        );
         for _ in 0..10 {
             assert!(first.next().is_some());
         }
         assert_eq!(tap.mono.lock().unwrap().len(), 0);
 
-        let second = TapSource::wrap(FiniteSource::stereo(1_024), tap.clone());
+        let second = TapSource::wrap(
+            FiniteSource::stereo(1_024),
+            tap.clone(),
+            Arc::new(SourcePosition::default()),
+        );
         assert_eq!(tap.active_sources.load(Ordering::Relaxed), 2);
         assert!(first.next().is_some());
         assert!(first.next().is_some());
