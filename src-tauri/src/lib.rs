@@ -732,12 +732,18 @@ struct SessionFileFingerprint {
     modified: Option<std::time::SystemTime>,
 }
 
-fn session_file_fingerprint(path: &Path) -> Option<SessionFileFingerprint> {
-    let metadata = std::fs::metadata(path).ok()?;
-    metadata.is_file().then(|| SessionFileFingerprint {
+fn session_file_fingerprint_for(metadata: &std::fs::Metadata) -> SessionFileFingerprint {
+    SessionFileFingerprint {
         len: metadata.len(),
         modified: metadata.modified().ok(),
-    })
+    }
+}
+
+fn session_file_fingerprint(path: &Path) -> Option<SessionFileFingerprint> {
+    let metadata = std::fs::metadata(path).ok()?;
+    metadata
+        .is_file()
+        .then(|| session_file_fingerprint_for(&metadata))
 }
 
 struct WrittenSession {
@@ -794,12 +800,12 @@ impl SessionWriter {
                 let Ok(json) = serde_json::to_string(&session) else {
                     return SessionWriteOutcome::Failed;
                 };
-                if atomic_write_text(path, &json).is_err() {
+                let Ok(fingerprint) = atomic_write_text(path, &json) else {
                     return SessionWriteOutcome::Failed;
-                }
+                };
                 self.reflected = Some(SessionWriteCache::Written(WrittenSession {
                     session,
-                    fingerprint: session_file_fingerprint(path),
+                    fingerprint: Some(fingerprint),
                 }));
                 SessionWriteOutcome::Written
             }
@@ -809,7 +815,7 @@ impl SessionWriter {
 
 static SESSION_WRITE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-fn atomic_write_text(path: &Path, text: &str) -> std::io::Result<()> {
+fn atomic_write_text(path: &Path, text: &str) -> std::io::Result<SessionFileFingerprint> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -827,7 +833,12 @@ fn atomic_write_text(path: &Path, text: &str) -> std::io::Result<()> {
         use std::io::Write as _;
         file.write_all(text.as_bytes())?;
         drop(file);
-        std::fs::rename(&tmp, path)
+        // The replacement keeps the temp file's length/mtime, so capture the
+        // fingerprint before rename: a same-instant write by another instance
+        // cannot make us cache metadata for content we did not write.
+        let fingerprint = session_file_fingerprint_for(&std::fs::metadata(&tmp)?);
+        std::fs::rename(&tmp, path)?;
+        Ok(fingerprint)
     })();
     if write.is_err() {
         let _ = std::fs::remove_file(&tmp);
