@@ -3646,6 +3646,9 @@ fn spawn_poller(app: &tauri::AppHandle) {
         let mut last_np_emitted: Option<NowPlayingEmitKey> = None;
         let mut last_ext_emitted: Option<Option<ExtStatus>> = None;
         let mut last_volume_emitted: Option<u32> = None;
+        // Extension 'ended' latch value captured when the end-of-track
+        // timer was armed: only ends newer than this baseline count.
+        let mut eot_end_baseline: Option<u64> = None;
         loop {
             let state = app.state::<AppState>();
             wake_generation = state
@@ -3811,6 +3814,42 @@ fn spawn_poller(app: &tauri::AppHandle) {
                     .unwrap_or(false);
                 if let Ok(mut p) = state.player.lock() {
                     p.set_pause_at_end(armed);
+                }
+                // Browser/provider playback has no in-player finish path,
+                // but the extension latches 'ended' events — the only
+                // signal that proves a track finished by itself (a manual
+                // skip is indistinguishable from a pause otherwise). Fire
+                // on the first end newer than the arm-time baseline.
+                if armed {
+                    let end_now = state.source.lock().ok().and_then(|s| s.natural_end_at_ms());
+                    let baseline = eot_end_baseline
+                        .get_or_insert(end_now.unwrap_or(0))
+                        .to_owned();
+                    if !np_local && end_now.is_some_and(|end| end > baseline) {
+                        if np.status == PlaybackStatus::Playing {
+                            if let Ok(mut src) = state.source.lock() {
+                                // np is a stale sample: re-poll so a manual
+                                // pause in between isn't toggled back on.
+                                let still_playing = src
+                                    .poll_uncached()
+                                    .map(|fresh| fresh.status)
+                                    .unwrap_or(PlaybackStatus::Stopped);
+                                if still_playing == PlaybackStatus::Playing {
+                                    let _ = src.control(Control::PlayPause);
+                                }
+                            }
+                        }
+                        if let Ok(mut s) = state.settings.lock() {
+                            if s.sleep_end_of_track {
+                                s.sleep_end_of_track = false;
+                                let _ = s.save(&state.settings_path);
+                                let _ = app.emit("settings", s.clone());
+                            }
+                        }
+                        eot_end_baseline = None;
+                    }
+                } else {
+                    eot_end_baseline = None;
                 }
             }
             // Listen Along: hosts publish the snapshot; followers converge

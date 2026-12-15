@@ -123,6 +123,13 @@ pub trait NowPlayingSource: Send {
     fn play_in_tab(&mut self, _provider: &str, _query: &str) -> bool {
         false
     }
+    /// Epoch ms of the freshest natural media end reported through the
+    /// extension layer ('ended' event latch). None for sources without a
+    /// natural-end signal — pause/skip transitions are deliberately not
+    /// treated as ends.
+    fn natural_end_at_ms(&self) -> Option<u64> {
+        None
+    }
 }
 
 /// Source used when nothing real is available: reports Stopped.
