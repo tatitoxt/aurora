@@ -78,19 +78,6 @@ export default function QueueView({
             </div>
           )}
           <div
-          role="button"
-          tabIndex={0}
-          onKeyDown={(e) => {
-            if (e.key === "ArrowDown") return navRow(e, 1);
-            if (e.key === "ArrowUp") return navRow(e, -1);
-            if (
-              (e.key === "Enter" || e.key === " ") &&
-              e.target === e.currentTarget
-            ) {
-              e.preventDefault();
-              void bridge.playQueueIndex(i);
-            }
-          }}
           className={[
             "lib__row",
             "lib__row--num",
@@ -100,13 +87,6 @@ export default function QueueView({
           ]
             .filter(Boolean)
             .join(" ")}
-          draggable
-          onDragStart={(e) => {
-            /* Also published for rail-playlist drops. */
-            e.dataTransfer.setData("application/x-noctbeat-track", item.path);
-            e.dataTransfer.effectAllowed = "copyMove";
-            setDragIdx(i);
-          }}
           onDragOver={(e) => {
             e.preventDefault();
             setDropIdx(i);
@@ -120,16 +100,40 @@ export default function QueueView({
             setDragIdx(null);
             setDropIdx(null);
           }}
-          onDragEnd={() => {
-            setDragIdx(null);
-            setDropIdx(null);
-          }}
-          onClick={() => void bridge.playQueueIndex(i)}
-          onContextMenu={(e) => {
-            e.preventDefault();
-            setCtx({ x: e.clientX, y: e.clientY, kind: "queue", index: i });
-          }}
         >
+          <button
+            type="button"
+            className="lib__rowhit"
+            title={`${item.track.title} — ${item.track.artist}`}
+            aria-label={`${item.track.title} — ${item.track.artist}`}
+            draggable
+            onDragStart={(e) => {
+              /* Also published for rail-playlist drops. */
+              e.dataTransfer.setData("application/x-noctbeat-track", item.path);
+              e.dataTransfer.effectAllowed = "copyMove";
+              if (e.currentTarget.parentElement) {
+                e.dataTransfer.setDragImage(e.currentTarget.parentElement, 24, 24);
+              }
+              setDragIdx(i);
+            }}
+            onDragEnd={() => {
+              setDragIdx(null);
+              setDropIdx(null);
+            }}
+            onClick={() => void bridge.playQueueIndex(i)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              setCtx({ x: e.clientX, y: e.clientY, kind: "queue", index: i });
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowDown") return navRow(e, 1);
+              if (e.key === "ArrowUp") return navRow(e, -1);
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                void bridge.playQueueIndex(i);
+              }
+            }}
+          />
           <span className="lib__idx">
             {current && playing ? (
               <span className="lib__eq" aria-hidden>

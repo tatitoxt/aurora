@@ -586,17 +586,14 @@ export default function Library({ embedded = false }: { embedded?: boolean }) {
             <div className="lib">
               {playlists.map((p) => (
                 <div key={p.path}>
-                  <div
-                    className="lib__row"
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => importPlaylistFile(p.path)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && e.target === e.currentTarget) {
-                        importPlaylistFile(p.path);
-                      }
-                    }}
-                  >
+                  <div className="lib__row">
+                    <button
+                      type="button"
+                      className="lib__rowhit"
+                      title={p.name}
+                      aria-label={p.name}
+                      onClick={() => importPlaylistFile(p.path)}
+                    />
                     <LibThumb icon={<Playlist />} />
                     {renaming === p.path ? (
                       <input
@@ -615,7 +612,7 @@ export default function Library({ embedded = false }: { embedded?: boolean }) {
                       <span className="lib__title">{p.name}</span>
                     )}
                     <span className="lib__sub">{t("lib.playlistLower")}</span>
-                    <span className="lib__dur" onClick={(e) => e.stopPropagation()}>
+                    <span className="lib__dur">
                       <button
                         className="lib__act"
                         title={t("lib.editTracks")}

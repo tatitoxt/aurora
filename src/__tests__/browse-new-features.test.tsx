@@ -1,8 +1,15 @@
-import { render, screen, cleanup, fireEvent } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import AlbumView from "../pages/browse/AlbumView";
 import ArtistView from "../pages/browse/ArtistView";
-import type { CatalogSong } from "../bridge";
+import PlaylistView from "../pages/browse/PlaylistView";
+import QueueView from "../pages/browse/QueueView";
+import LikedView from "../pages/browse/LikedView";
+import Library from "../pages/Library";
+import SearchPanel from "../SearchPanel";
+import { bridge, type CatalogSong, type PlaylistTrack } from "../bridge";
+import type { FavEntry } from "../favs";
 
 afterEach(cleanup);
 
@@ -90,5 +97,204 @@ describe("ArtistView new features", () => {
     expect(chip).not.toBeNull();
     fireEvent.click(chip!);
     expect(visited).toContain("Collab One");
+  });
+});
+
+describe("playlist row actions", () => {
+  const tracks: PlaylistTrack[] = [
+    { title: "One", artist: "Artist", durationMs: 1000, path: "/music/one.mp3", remote: false },
+    { title: "Two", artist: "Artist", durationMs: 2000, path: "/music/two.mp3", remote: false },
+  ];
+
+  function renderPlaylistView(playPlTrack: (i: number) => void, removePlTrack: (i: number) => void) {
+    return render(
+      <PlaylistView
+        view="pl:/p/mix.m3u"
+        plArt={undefined}
+        plName="Mix"
+        plTracks={tracks}
+        setPlTracks={() => {}}
+        plLoading={false}
+        playlists={[{ path: "/p/mix.m3u", name: "Mix" }]}
+        plQuery=""
+        setPlQuery={() => {}}
+        plSort={{ key: null, dir: 1 }}
+        toggleSort={() => {}}
+        plShown={tracks.map((t, i) => ({ t, i }))}
+        isNow={() => false}
+        playing={false}
+        sel={new Set()}
+        setSel={() => {}}
+        selAnchor={{ current: null }}
+        dragIdx={null}
+        setDragIdx={() => {}}
+        dropIdx={null}
+        setDropIdx={() => {}}
+        navRow={() => {}}
+        removeSelected={() => {}}
+        playPlTrack={playPlTrack}
+        removePlTrack={removePlTrack}
+        listLimit={50}
+        listEndRef={{ current: null }}
+        setCtx={() => {}}
+        setDlg={() => {}}
+        deletePlaylistNow={() => {}}
+        setDlgName={() => {}}
+        setShuffle={() => {}}
+        playPlaylist={() => {}}
+        fail={() => {}}
+      />,
+    );
+  }
+
+  it("keeps playlist track open/remove actions as sibling buttons", () => {
+    const play = vi.fn();
+    const remove = vi.fn();
+    renderPlaylistView(play, remove);
+    const open = screen.getByRole("button", { name: "One" });
+    const removeBtn = screen.getAllByRole("button", { name: /remove from playlist/i })[0];
+    expect(open.contains(removeBtn)).toBe(false);
+    fireEvent.click(removeBtn);
+    expect(remove).toHaveBeenCalledWith(0);
+    expect(play).not.toHaveBeenCalled();
+    fireEvent.doubleClick(open);
+    expect(play).toHaveBeenCalledWith(0);
+  });
+
+
+  it("keeps browse queue play/remove actions as sibling buttons", () => {
+    const playSpy = vi.spyOn(bridge, "playQueueIndex").mockResolvedValue(null);
+    const removeSpy = vi.spyOn(bridge, "queueRemove").mockResolvedValue(null);
+    try {
+      render(
+        <QueueView
+          queue={{
+            items: [
+              {
+                path: "/music/one.mp3",
+                track: {
+                  id: "1",
+                  title: "One",
+                  artist: "Artist",
+                  album: "",
+                  artworkUrl: "",
+                  durationMs: 1000,
+                },
+              },
+            ],
+            currentIndex: null,
+          }}
+          playing={false}
+          queueLeftMs={1000}
+          navRow={() => {}}
+          dragIdx={null}
+          setDragIdx={() => {}}
+          dropIdx={null}
+          setDropIdx={() => {}}
+          setCtx={() => {}}
+          setDlgName={() => {}}
+          setDlg={() => {}}
+          fail={() => {}}
+        />,
+      );
+      const open = screen.getByRole("button", { name: "One — Artist" });
+      const remove = screen.getByRole("button", { name: /remove from queue/i });
+      expect(open.contains(remove)).toBe(false);
+      fireEvent.click(remove);
+      expect(removeSpy).toHaveBeenCalledWith(0);
+      expect(playSpy).not.toHaveBeenCalled();
+      fireEvent.click(open);
+      expect(playSpy).toHaveBeenCalledWith(0);
+    } finally {
+      playSpy.mockRestore();
+      removeSpy.mockRestore();
+    }
+  });
+
+  it("keeps liked play/add actions as sibling buttons", () => {
+    const fav: FavEntry = {
+      key: "local:/music/one.mp3",
+      trackId: "/music/one.mp3",
+      playerSource: "local",
+      title: "One",
+      artist: "Artist",
+      artworkUrl: "",
+      durationMs: 1000,
+    };
+    const play = vi.fn();
+    render(
+      <LikedView
+        liked={[fav]}
+        playLiked={play}
+        shuffleLiked={() => {}}
+        plQuery=""
+        setPlQuery={() => {}}
+        likedShown={[fav]}
+        listLimit={50}
+        navRow={() => {}}
+        playlists={[{ path: "/p/mix.m3u", name: "Mix" }]}
+        addTo={null}
+        setAddTo={() => {}}
+        flash={() => {}}
+        fail={() => {}}
+        listEndRef={{ current: null }}
+      />,
+    );
+    const open = screen.getByRole("button", { name: "One — Artist" });
+    const add = screen.getByRole("button", { name: /add to playlist/i });
+    expect(open.contains(add)).toBe(false);
+    fireEvent.click(add);
+    expect(play).not.toHaveBeenCalled();
+    fireEvent.click(open);
+    expect(play).toHaveBeenCalledWith(fav);
+  });
+
+
+  it("keeps catalog search open/preview actions as sibling buttons", async () => {
+    const searchSpy = vi.spyOn(bridge, "catalogSearch").mockResolvedValue([song("Artist")]);
+    const playSpy = vi.spyOn(bridge, "extPlay").mockResolvedValue(true);
+    try {
+      render(
+        <SearchPanel
+          src="youtube"
+          label={(id) => id}
+          connected={new Set(["youtube"])}
+          onPlayed={() => {}}
+          query="song"
+          onQuery={() => {}}
+        />,
+      );
+      const open = await screen.findByRole("button", { name: "Song — Artist" });
+      const preview = screen.getByRole("button", { name: /preview/i });
+      expect(open.contains(preview)).toBe(false);
+      fireEvent.click(open);
+      await waitFor(() => expect(playSpy).toHaveBeenCalledWith("youtube", "Song Artist"));
+    } finally {
+      searchSpy.mockRestore();
+      playSpy.mockRestore();
+    }
+  });
+
+  it("keeps library playlist import/edit actions as sibling buttons", async () => {
+    const importSpy = vi
+      .spyOn(bridge, "importPlaylist")
+      .mockResolvedValue({ imported: 0, remote: 0, missing: 0 });
+    try {
+      render(
+        <MemoryRouter>
+          <Library embedded />
+        </MemoryRouter>,
+      );
+      fireEvent.click(await screen.findByRole("tab", { name: /playlists/i }));
+      const open = await screen.findByRole("button", { name: "Favorites" });
+      const edit = screen.getByRole("button", { name: /edit tracks/i });
+      expect(open.contains(edit)).toBe(false);
+      fireEvent.click(edit);
+      expect(importSpy).not.toHaveBeenCalled();
+      fireEvent.click(open);
+      await waitFor(() => expect(importSpy).toHaveBeenCalledWith("/demo/favorites.m3u8"));
+    } finally {
+      importSpy.mockRestore();
+    }
   });
 });

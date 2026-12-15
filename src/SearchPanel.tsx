@@ -294,19 +294,17 @@ export default function SearchPanel({
           </span>
           <div className="srch__songs">
             {listed.map((s, i) => (
-              <div
-                key={`${s.title}:${s.artist}:${i}`}
-                className="srch__row"
-                role="button"
-                tabIndex={0}
-                title={`${s.title} — ${s.artist}`}
-                onClick={() => play(s)}
-                onKeyDown={(e) => e.key === "Enter" && play(s)}
-              >
+              <div key={`${s.title}:${s.artist}:${i}`} className="srch__row">
+                <button
+                  type="button"
+                  className="lib__rowhit"
+                  title={`${s.title} — ${s.artist}`}
+                  aria-label={`${s.title} — ${s.artist}`}
+                  onClick={() => play(s)}
+                />
                 {s.previewUrl ? (
-                  <span
-                    role="button"
-                    tabIndex={0}
+                  <button
+                    type="button"
                     className={`srch__prevwrap ${previewing === s.previewUrl ? "on" : ""}`}
                     aria-label={t("brw.preview")}
                     title={t("brw.preview")}
@@ -314,19 +312,12 @@ export default function SearchPanel({
                       e.stopPropagation();
                       togglePreview(s.previewUrl!);
                     }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        togglePreview(s.previewUrl!);
-                      }
-                    }}
                   >
                     <img src={s.artworkUrl} alt="" />
                     <span className="srch__previcon" aria-hidden>
                       {previewing === s.previewUrl ? "❚❚" : "▶"}
                     </span>
-                  </span>
+                  </button>
                 ) : (
                   <img src={s.artworkUrl} alt="" />
                 )}

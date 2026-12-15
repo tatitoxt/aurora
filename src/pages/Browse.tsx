@@ -1115,16 +1115,16 @@ export default function Browse() {
   /* Arrow keys walk focus across .lib__row siblings, skipping the
      section kickers and headers between them. */
   const navRow = (e: React.KeyboardEvent, dir: 1 | -1) => {
+    const row = (e.currentTarget as HTMLElement).closest(".lib__row");
     let sib: Element | null =
-      dir > 0
-        ? e.currentTarget.nextElementSibling
-        : e.currentTarget.previousElementSibling;
+      (dir > 0 ? row?.nextElementSibling : row?.previousElementSibling) ?? null;
     while (sib && !sib.classList.contains("lib__row"))
       sib =
         dir > 0 ? sib.nextElementSibling : sib.previousElementSibling;
     if (sib) {
       e.preventDefault();
-      (sib as HTMLElement).focus();
+      const focusable = sib.querySelector<HTMLElement>(".lib__rowhit");
+      (focusable ?? (sib as HTMLElement)).focus();
     }
   };
 
