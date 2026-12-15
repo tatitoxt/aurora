@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { bridge, type Stats } from "../bridge";
+import { bridge, subscribe, type Stats } from "../bridge";
 import { useI18n } from "../i18n";
 import ArtBackdrop from "../ArtBackdrop";
 import { formatDuration } from "../lib";
@@ -14,7 +14,11 @@ export default function Stats() {
   const fmtDur = (ms: number) => formatDuration(ms, lang);
 
   useEffect(() => {
-    void bridge.getStats().then(setStats);
+    const refresh = () => {
+      void bridge.getStats().then(setStats).catch(() => {});
+    };
+    refresh();
+    return subscribe<boolean>("history", refresh);
   }, []);
 
   const clear = () => {
