@@ -1,5 +1,10 @@
 import type { LrcLine } from "./bridge";
 
+/** Unicode-aware normalized key for comparing user metadata spellings. */
+export function metadataKey(value: string): string {
+  return value.trim().toLowerCase();
+}
+
 export function formatTime(ms: number): string {
   const s = Math.floor(Math.max(0, ms) / 1000);
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;

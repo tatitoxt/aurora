@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { artSrc, bridge, type ArtistStats, type QueueItem } from "../bridge";
 import { useNowPlayingMeta } from "../useNowPlayingMeta";
-import { formatDuration, formatTime } from "../lib";
+import { formatDuration, formatTime, metadataKey } from "../lib";
 import { useI18n } from "../i18n";
 import ArtBackdrop from "../ArtBackdrop";
 
@@ -34,8 +34,7 @@ export default function Artist() {
       .then((all) => {
         const mine = all.filter(
           (i) =>
-            (i.track.artist || "Unknown Artist").trim().toLowerCase() ===
-            artist.trim().toLowerCase(),
+            metadataKey(i.track.artist || "Unknown Artist") === metadataKey(artist),
         );
         setItems(mine);
         // Convert file artwork paths once, keyed by raw artworkUrl.
@@ -54,7 +53,7 @@ export default function Artist() {
   const playMap = useMemo(() => {
     const m = new Map<string, { plays: number; ms: number }>();
     for (const t of stats?.tracks ?? []) {
-      m.set(t.name, { plays: t.plays, ms: t.ms });
+      m.set(metadataKey(t.name), { plays: t.plays, ms: t.ms });
     }
     return m;
   }, [stats]);
@@ -62,8 +61,8 @@ export default function Artist() {
   // Popular first (history-ranked), then the rest alphabetically.
   const popular = useMemo(() => {
     return [...items].sort((a, b) => {
-      const pa = playMap.get(a.track.title)?.plays ?? 0;
-      const pb = playMap.get(b.track.title)?.plays ?? 0;
+      const pa = playMap.get(metadataKey(a.track.title))?.plays ?? 0;
+      const pb = playMap.get(metadataKey(b.track.title))?.plays ?? 0;
       return pb - pa || a.track.title.localeCompare(b.track.title);
     });
   }, [items, playMap]);
@@ -152,8 +151,8 @@ export default function Artist() {
                     <span className="lib__title">{item.track.title}</span>
                     <span className="lib__sub">
                       {item.track.album === "Singles" ? t("lib.singles") : item.track.album}
-                      {playMap.get(item.track.title)
-                        ? ` · ${playMap.get(item.track.title)!.plays}×`
+                      {playMap.get(metadataKey(item.track.title))
+                        ? ` · ${playMap.get(metadataKey(item.track.title))!.plays}×`
                         : ""}
                     </span>
                     <span className="lib__dur">
