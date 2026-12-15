@@ -72,7 +72,7 @@ try {
   let text = "";
   const script = "return document.querySelector('.fs__mtitle, .hud__focustitle')?.textContent ?? null";
   for (let i = 0; i < 45 && !/Aurora Reversal|Slow Meridian|Glass Tide/.test(text); i++) {
-    const handles = await wd("GET", `/session/${session}/window`);
+    const handles = await wd("GET", `/session/${session}/window/handles`);
     for (const h of handles.body.value ?? []) {
       await wd("POST", `/session/${session}/window`, { handle: h });
       const r = await wd("POST", `/session/${session}/execute/sync`, { script, args: [] });
