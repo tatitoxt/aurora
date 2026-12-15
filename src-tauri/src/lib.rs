@@ -24,6 +24,70 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::{Emitter, Manager, State};
 
+const POLL_ACTIVE_MS: u64 = 200;
+const POLL_IDLE_MS: u64 = 1_000;
+
+/// Generation-based wakeup for the playback poller. A plain condvar signal can
+/// be missed when a command finishes just before the poller starts waiting;
+/// the generation makes that wake persistent until the poller observes it.
+#[derive(Default)]
+pub(crate) struct PollerWake {
+    state: Mutex<PollerWakeState>,
+    cond: std::sync::Condvar,
+}
+
+#[derive(Default)]
+struct PollerWakeState {
+    generation: u64,
+}
+
+impl PollerWake {
+    fn wake(&self) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.generation = state.generation.wrapping_add(1);
+        self.cond.notify_one();
+    }
+
+    fn wait_since(&self, generation: u64, timeout: std::time::Duration) -> u64 {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.generation == generation {
+            let (next, _) = match self.cond.wait_timeout(state, timeout) {
+                Ok(v) => v,
+                Err(e) => e.into_inner(),
+            };
+            state = next;
+        }
+        state.generation
+    }
+}
+
+fn poller_wait_ms(np: &NowPlaying, energy: &EnergyUpdate, debounced_work_pending: bool) -> u64 {
+    if np.status == PlaybackStatus::Playing || !energy_settled(energy) || debounced_work_pending {
+        POLL_ACTIVE_MS
+    } else {
+        POLL_IDLE_MS
+    }
+}
+
+fn poller_debounced_work_pending(state: &AppState) -> bool {
+    let settings_pending = state
+        .settings_save_pending
+        .lock()
+        .map(|p| p.is_some())
+        .unwrap_or(false);
+    let window_position_pending = state
+        .hud_pos_pending
+        .lock()
+        .map(|p| p.is_some())
+        .unwrap_or(false)
+        || state
+            .desk_lyrics_pos_pending
+            .lock()
+            .map(|p| p.is_some())
+            .unwrap_or(false);
+    settings_pending || window_position_pending
+}
+
 pub(crate) struct AppState {
     pub(crate) source: Mutex<Box<dyn NowPlayingSource>>,
     /// In-app player for local files; wins over `source` while active.
@@ -118,6 +182,9 @@ pub(crate) struct AppState {
     pub(crate) tray_default: Mutex<Option<tauri::image::Image<'static>>>,
     /// Arc-shared so the artwork fetch thread can store into it.
     pub(crate) tray_dyn: std::sync::Arc<Mutex<TrayDyn>>,
+    /// Wakes the playback poller after user/backend commands so idle polling
+    /// can be slow without making transport or queue feedback feel delayed.
+    pub(crate) poller_wake: PollerWake,
     pub(crate) demo: bool,
 }
 
@@ -131,7 +198,13 @@ where
     let task_app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let state = task_app.state::<AppState>();
-        f(state.inner())
+        let out = f(state.inner());
+        // Slow idle polling is only safe if user actions can force an
+        // immediate refresh. Commands are rare compared with poll ticks,
+        // so waking after every blocking command is cheaper than keeping
+        // a precise command-type matrix.
+        state.poller_wake.wake();
+        out
     })
     .await
     .map_err(|e| e.to_string())?
@@ -155,6 +228,12 @@ pub(crate) fn tag_track_cached(state: &AppState, path: &std::path::Path) -> Trac
 
 /// Accumulates wall-clock listening per track; on change/stop the stretch
 /// becomes a PlayRecord once it passes `play_threshold_ms`.
+/// One normal poll interval can straddle a pause/track end, so listening
+/// credit is approximate. It is still capped at the scheduler's longest
+/// normal interval: without that, a suspended machine could turn hours of
+/// sleep into listening time on its first post-wake sample.
+const MAX_LISTEN_TICK_MS: u64 = 1_000;
+
 #[derive(Default)]
 struct ListenTracker {
     track: Option<Track>,
@@ -162,6 +241,7 @@ struct ListenTracker {
     ms: u64,
     since_ms: u64,
     last_reported_pos_ms: Option<u64>,
+    was_playing: bool,
 }
 
 impl ListenTracker {
@@ -173,6 +253,13 @@ impl ListenTracker {
         hist: &Mutex<History>,
         path: &std::path::Path,
     ) -> bool {
+        // The elapsed interval belongs to the state observed at its start.
+        // Crediting it before boundary/stop handling both avoids counting an
+        // idle lead-in (the previous state was not playing) and preserves the
+        // final interval when a short track reaches its end between polls.
+        if self.was_playing {
+            self.ms += tick_ms.min(MAX_LISTEN_TICK_MS);
+        }
         // Stopped (even with track metadata still attached) ends the
         // listen: flush it and stay idle instead of buffering forever.
         if np.status == PlaybackStatus::Stopped {
@@ -191,24 +278,41 @@ impl ListenTracker {
             && self
                 .last_reported_pos_ms
                 .is_some_and(|last| reported_pos + 2_000 < last);
+        let boundary = !same_track || rewound;
         let mut flushed = false;
-        if !same_track || rewound {
+        if boundary {
             flushed = self.flush(hist, path);
             self.track = np.track.clone();
             self.source = np.source.clone();
             self.ms = 0;
             self.since_ms = np.updated_at_ms;
             self.last_reported_pos_ms = None;
+            self.was_playing = false;
         }
-        if np.status == PlaybackStatus::Playing && np.track.is_some() {
-            self.ms += tick_ms;
+        let playing = np.status == PlaybackStatus::Playing && np.track.is_some();
+        // A newly discovered track may have started partway through the idle
+        // poll. Near-zero positions recover that genuinely audible head start;
+        // rewound repeats/scrubs are excluded so their seek destination does
+        // not count as listening, and mid-track joins stay conservative.
+        if playing && !self.was_playing && !same_track {
+            let rate = if np.playback_rate.is_finite() && np.playback_rate > 0.0 {
+                np.playback_rate as f64
+            } else {
+                1.0
+            };
+            let audible_ms = reported_pos as f64 / rate;
+            if audible_ms <= 2_000.0 {
+                self.ms += audible_ms as u64;
+            }
         }
+        self.was_playing = playing;
         self.last_reported_pos_ms = Some(reported_pos);
         flushed
     }
 
     fn flush(&mut self, hist: &Mutex<History>, path: &std::path::Path) -> bool {
         self.last_reported_pos_ms = None;
+        self.was_playing = false;
         let Some(t) = self.track.take() else {
             return false;
         };
@@ -677,20 +781,23 @@ fn recent_plays(state: State<AppState>, limit: usize) -> Result<Vec<PlayRecord>,
 /// global hotkeys: the local player when it holds the queue, the
 /// external source otherwise.
 fn media_control_inner(state: &AppState, cmd: Control) -> Result<(), String> {
-    if local_active(state) {
-        return state
+    let out = if local_active(state) {
+        state
             .player
             .lock()
             .map_err(|e| e.to_string())?
             .control(cmd)
-            .map_err(|e| e.to_string());
-    }
-    state
-        .source
-        .lock()
-        .map_err(|e| e.to_string())?
-        .control(cmd)
-        .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())
+    } else {
+        state
+            .source
+            .lock()
+            .map_err(|e| e.to_string())?
+            .control(cmd)
+            .map_err(|e| e.to_string())
+    };
+    state.poller_wake.wake();
+    out
 }
 
 /// Opening/decoding the next file must not run on the main or async-runtime
@@ -2560,6 +2667,7 @@ fn flush_position(
     pending: &Mutex<Option<((i32, i32), std::time::Instant)>>,
     read: impl Fn(&Settings) -> Option<(i32, i32)>,
     write: impl Fn(&mut Settings, (i32, i32)),
+    force: bool,
 ) {
     let state = app.state::<AppState>();
     let pos = {
@@ -2567,7 +2675,7 @@ fn flush_position(
             return;
         };
         match *p {
-            Some((pos, at)) if at.elapsed() > std::time::Duration::from_millis(300) => pos,
+            Some((pos, at)) if force || at.elapsed() > std::time::Duration::from_millis(300) => pos,
             _ => return,
         }
     };
@@ -2593,6 +2701,7 @@ fn flush_hud_position(app: &tauri::AppHandle) {
         &state.hud_pos_pending,
         |s| s.hud_position,
         |s, p| s.hud_position = Some(p),
+        false,
     );
 }
 
@@ -2603,6 +2712,7 @@ fn flush_desk_lyrics_position(app: &tauri::AppHandle) {
         &state.desk_lyrics_pos_pending,
         |s| s.desk_lyrics_position,
         |s, p| s.desk_lyrics_position = Some(p),
+        false,
     );
 }
 
@@ -3188,7 +3298,7 @@ fn apply_listen_sync(
                 .unwrap_or_default();
             // The queue lookup is cheap and stays synchronous. A library scan
             // is neither cheap nor lock-free, so it must not run while holding
-            // the player mutex nor on the 200ms poller thread.
+            // the player mutex nor on the playback poller thread.
             let idx = state.player.lock().ok().and_then(|player| {
                 player.queue().iter().position(|it| {
                     listen::norm(&it.track.title) == want.0
@@ -3384,7 +3494,13 @@ fn energy_equivalent(a: &EnergyUpdate, b: &EnergyUpdate) -> bool {
 fn spawn_poller(app: &tauri::AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
-        let mut ticks = 0u64;
+        let mut since_rediscovery_ms = 0u64;
+        let mut since_ext_ms = 0u64;
+        let mut since_session_ms = 0u64;
+        let mut since_listen_sync_ms = 0u64;
+        let mut since_listen_status_ms = 0u64;
+        let mut wake_generation = 0u64;
+        let mut wait_ms = POLL_ACTIVE_MS;
         let mut last_tick = std::time::Instant::now();
         let mut last_fs = false;
         let mut last_qidx: Option<usize> = None;
@@ -3394,18 +3510,28 @@ fn spawn_poller(app: &tauri::AppHandle) {
         let mut last_ext_emitted: Option<Option<ExtStatus>> = None;
         let mut last_volume_emitted: Option<u32> = None;
         loop {
-            std::thread::sleep(std::time::Duration::from_millis(200));
-            ticks += 1;
+            let state = app.state::<AppState>();
+            wake_generation = state
+                .poller_wake
+                .wait_since(wake_generation, std::time::Duration::from_millis(wait_ms));
             // Real elapsed time: polling work (e.g. subprocess calls in
-            // external sources) adds to the interval beyond the sleep.
+            // external sources) adds to the interval beyond the wait.
             let tick_ms = last_tick.elapsed().as_millis() as u64;
             last_tick = std::time::Instant::now();
-            let state = app.state::<AppState>();
+            since_rediscovery_ms = since_rediscovery_ms.saturating_add(tick_ms);
+            since_ext_ms = since_ext_ms.saturating_add(tick_ms);
+            since_session_ms = since_session_ms.saturating_add(tick_ms);
+            since_listen_sync_ms = since_listen_sync_ms.saturating_add(tick_ms);
+            since_listen_status_ms = since_listen_status_ms.saturating_add(tick_ms);
+            let rediscovery_due = since_rediscovery_ms >= 5_000;
+            if rediscovery_due {
+                since_rediscovery_ms = 0;
+            }
             let (np, np_local) = {
                 // Rediscovery is periodic, so arbitration only has to be
                 // evaluated once every 5s here rather than on every tick.
                 if !state.demo
-                    && ticks.is_multiple_of(25)
+                    && rediscovery_due
                     && !local_active(&state)
                     && state
                         .source
@@ -3423,7 +3549,8 @@ fn spawn_poller(app: &tauri::AppHandle) {
             // webviews until they poll. Emit only actual changes once a
             // second so newly opened provider tabs appear without a fixed
             // frontend refresh loop.
-            if ticks.is_multiple_of(5) {
+            if since_ext_ms >= 1_000 {
+                since_ext_ms = 0;
                 let ext = state.source.lock().ok().and_then(|s| {
                     let providers = s.ext_providers();
                     s.ext_status().map(|(tabs, provider)| ExtStatus {
@@ -3476,7 +3603,8 @@ fn spawn_poller(app: &tauri::AppHandle) {
             }
             // Persist the local queue + position ~every 5s so the next
             // launch can offer Continue Playing (final flush on Exit).
-            if ticks.is_multiple_of(25) {
+            if since_session_ms >= 5_000 {
+                since_session_ms = 0;
                 write_session(&state);
             }
             // Sleep timer: pause whatever is playing when the deadline hits.
@@ -3526,10 +3654,12 @@ fn spawn_poller(app: &tauri::AppHandle) {
                         h.publish(&np);
                     }
                 }
-                if ticks.is_multiple_of(5) {
+                if since_listen_sync_ms >= 1_000 {
+                    since_listen_sync_ms = 0;
                     apply_listen_sync(&app, &state, &np, np_local);
                 }
-                if ticks.is_multiple_of(10) {
+                if since_listen_status_ms >= 2_000 {
+                    since_listen_status_ms = 0;
                     let st = listen_status_of(&state);
                     let fp = serde_json::to_string(&st).unwrap_or_default();
                     let mut e = state.listen_emitted.lock().unwrap();
@@ -3564,7 +3694,7 @@ fn spawn_poller(app: &tauri::AppHandle) {
                             // Once the release tail is visually zero there is
                             // nothing left to measure: feeding another silent
                             // window would only repeat 16 Goertzel analyses
-                            // five times a second for the lifetime of pause.
+                            // on every poll for the lifetime of pause.
                             prev
                         } else {
                             // Let the spectrum decay to rest instead of
@@ -3635,6 +3765,7 @@ fn spawn_poller(app: &tauri::AppHandle) {
             flush_hud_position(&app);
             flush_desk_lyrics_position(&app);
             flush_deferred_settings_save(&app);
+            wait_ms = poller_wait_ms(&np, &energy, poller_debounced_work_pending(&state));
         }
     });
 }
@@ -3753,6 +3884,7 @@ pub fn run() {
             tray: Mutex::new(None),
             tray_default: Mutex::new(None),
             tray_dyn: std::sync::Arc::new(Mutex::new(TrayDyn::default())),
+            poller_wake: PollerWake::default(),
             #[cfg(target_os = "linux")]
             mpris: std::sync::OnceLock::new(),
             demo,
@@ -3926,8 +4058,22 @@ pub fn run() {
                 if let Ok(mut t) = state.listen.lock() {
                     t.flush(&state.history, &state.history_path);
                 };
-                // Final position/settings flush — periodic saves can lag a
-                // few hundred milliseconds behind an abrupt quit.
+                // Final position/settings flush — debounced periodic saves can
+                // lag behind an abrupt quit even after their debounce expired.
+                flush_position(
+                    app,
+                    &state.hud_pos_pending,
+                    |s| s.hud_position,
+                    |s, p| s.hud_position = Some(p),
+                    true,
+                );
+                flush_position(
+                    app,
+                    &state.desk_lyrics_pos_pending,
+                    |s| s.desk_lyrics_position,
+                    |s, p| s.desk_lyrics_position = Some(p),
+                    true,
+                );
                 write_deferred_settings(&state, true);
                 write_session(&state);
             }
@@ -4063,6 +4209,37 @@ fn build_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn poller_wake_preserves_wakeups_that_happen_before_waiting() {
+        let wake = PollerWake::default();
+        wake.wake();
+        let started = std::time::Instant::now();
+        let generation = wake.wait_since(0, std::time::Duration::from_secs(5));
+        assert_eq!(generation, 1);
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    }
+
+    #[test]
+    fn poller_wait_stays_fast_for_playback_and_visible_energy() {
+        let settled = EnergyUpdate {
+            level: 0.0,
+            beat: false,
+            bpm: None,
+            bands: [0.0; noctbeat_core::energy::BANDS],
+        };
+        let mut np = sample_now_playing(42_000, 100);
+        np.status = PlaybackStatus::Playing;
+        assert_eq!(poller_wait_ms(&np, &settled, false), POLL_ACTIVE_MS);
+
+        np.status = PlaybackStatus::Paused;
+        assert_eq!(poller_wait_ms(&np, &settled, false), POLL_IDLE_MS);
+        assert_eq!(poller_wait_ms(&np, &settled, true), POLL_ACTIVE_MS);
+
+        let mut visible = settled;
+        visible.level = 0.2;
+        assert_eq!(poller_wait_ms(&np, &visible, false), POLL_ACTIVE_MS);
+    }
 
     #[test]
     fn continuous_settings_patch_excludes_mixed_batches() {
@@ -4466,6 +4643,67 @@ mod tests {
         let repeat = tracker_now_playing(1_000, PlaybackStatus::Playing, None);
         assert!(tracker.update(&repeat, 200, &hist, &path));
         assert_eq!(hist.lock().unwrap().records.len(), 1);
+    }
+
+    #[test]
+    fn listen_tracker_excludes_idle_time_before_a_resume() {
+        let dir = std::env::temp_dir().join(format!("noctbeat-listen-resume-{}", now_ms()));
+        let hist = Mutex::new(History::default());
+        let path = dir.join("history.json");
+        let mut tracker = ListenTracker::default();
+
+        let started = tracker_now_playing(0, PlaybackStatus::Playing, None);
+        assert!(!tracker.update(&started, 1_000, &hist, &path));
+        assert_eq!(tracker.ms, 0);
+        let playing = tracker_now_playing(200, PlaybackStatus::Playing, None);
+        assert!(!tracker.update(&playing, 200, &hist, &path));
+        assert_eq!(tracker.ms, 200);
+
+        let paused = tracker_now_playing(200, PlaybackStatus::Paused, None);
+        assert!(!tracker.update(&paused, 200, &hist, &path));
+        assert_eq!(tracker.ms, 400);
+        let resumed = tracker_now_playing(200, PlaybackStatus::Playing, None);
+        assert!(!tracker.update(&resumed, 1_000, &hist, &path));
+        assert_eq!(tracker.ms, 400);
+        let progressed = tracker_now_playing(400, PlaybackStatus::Playing, None);
+        assert!(!tracker.update(&progressed, 200, &hist, &path));
+        assert_eq!(tracker.ms, 600);
+    }
+
+    #[test]
+    fn listen_tracker_counts_the_final_interval_of_a_completed_short_track() {
+        let dir = std::env::temp_dir().join(format!("noctbeat-listen-short-{}", now_ms()));
+        let hist = Mutex::new(History::default());
+        let path = dir.join("history.json");
+        let mut tracker = ListenTracker::default();
+        let mut started = tracker_now_playing(0, PlaybackStatus::Playing, None);
+        if let Some(track) = started.track.as_mut() {
+            track.duration_ms = 1_000;
+        }
+        assert!(!tracker.update(&started, 500, &hist, &path));
+        let middle = tracker_now_playing(500, PlaybackStatus::Playing, None);
+        assert!(!tracker.update(&middle, 500, &hist, &path));
+        let stopped = tracker_now_playing(1_000, PlaybackStatus::Stopped, None);
+        assert!(tracker.update(&stopped, 500, &hist, &path));
+        assert_eq!(hist.lock().unwrap().records.len(), 1);
+    }
+
+    #[test]
+    fn listen_tracker_does_not_credit_a_backward_seek_destination() {
+        let dir = std::env::temp_dir().join(format!("noctbeat-listen-scrub-{}", now_ms()));
+        let hist = Mutex::new(History::default());
+        let path = dir.join("history.json");
+        let mut tracker = ListenTracker::default();
+        let started = tracker_now_playing(5_000, PlaybackStatus::Playing, None);
+        assert!(!tracker.update(&started, 200, &hist, &path));
+        let playing = tracker_now_playing(5_200, PlaybackStatus::Playing, None);
+        assert!(!tracker.update(&playing, 200, &hist, &path));
+        let scrubbed = tracker_now_playing(1_000, PlaybackStatus::Playing, None);
+        assert!(!tracker.update(&scrubbed, 200, &hist, &path));
+        assert_eq!(tracker.ms, 0);
+        let replayed = tracker_now_playing(1_200, PlaybackStatus::Playing, None);
+        assert!(!tracker.update(&replayed, 200, &hist, &path));
+        assert_eq!(tracker.ms, 200);
     }
 
     #[test]
