@@ -1653,6 +1653,8 @@ fn preserve_machine_settings(incoming: &mut Settings, current: &Settings) {
     incoming.hud_position = current.hud_position;
     incoming.desk_lyrics_position = current.desk_lyrics_position;
     incoming.sleep_timer_ends_ms = current.sleep_timer_ends_ms;
+    // Transient armed timer state is machine-local like the minute deadline.
+    incoming.sleep_end_of_track = current.sleep_end_of_track;
 }
 
 /// Whole settings objects can be rendered stale by one webview, while these
@@ -1665,7 +1667,6 @@ fn preserve_command_owned_settings(incoming: &mut Settings, current: &Settings) 
     incoming.eq_preset = current.eq_preset.clone();
     incoming.eq_bands = current.eq_bands.clone();
     incoming.sound_fx = current.sound_fx.clone();
-    incoming.sleep_end_of_track = current.sleep_end_of_track;
 }
 
 const COMMAND_OWNED_SETTINGS_KEYS: &[&str] = &[
@@ -4622,6 +4623,7 @@ mod tests {
             hud_position: Some((10, 20)),
             desk_lyrics_position: Some((30, 40)),
             sleep_timer_ends_ms: Some(123),
+            sleep_end_of_track: true,
             ..Default::default()
         };
         let mut incoming = Settings::default();
@@ -4631,6 +4633,7 @@ mod tests {
         assert_eq!(incoming.hud_position, Some((10, 20)));
         assert_eq!(incoming.desk_lyrics_position, Some((30, 40)));
         assert_eq!(incoming.sleep_timer_ends_ms, Some(123));
+        assert!(incoming.sleep_end_of_track);
     }
 
     #[test]
