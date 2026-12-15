@@ -18,6 +18,8 @@ function media(
     currentTime?: number;
     duration?: number;
     readyState?: number;
+    muted?: boolean;
+    volume?: number;
     width?: number;
     height?: number;
   } = {},
@@ -29,6 +31,8 @@ function media(
     currentTime: { configurable: true, value: state.currentTime ?? 0 },
     duration: { configurable: true, value: state.duration ?? 180 },
     readyState: { configurable: true, value: state.readyState ?? 4 },
+    muted: { configurable: true, value: state.muted ?? false },
+    volume: { configurable: true, value: state.volume ?? 1 },
   });
   el.getBoundingClientRect = () =>
     ({
@@ -63,6 +67,14 @@ describe("Noctbeat Bridge media selection", () => {
     const audible = media("audio", { paused: false, currentTime: 12 });
     const api = loadContent();
     expect(api.mediaEl()).toBe(audible);
+  });
+
+  it("does not let a muted preview steal the timeline from audible playback", () => {
+    const main = media("video", { paused: false, currentTime: 30, width: 640, height: 360 });
+    const preview = media("video", { paused: false, muted: true, volume: 0, currentTime: 2 });
+    const api = loadContent();
+    api.reportPlaybackEvent({ target: preview, type: "playing" });
+    expect(api.mediaEl()).toBe(main);
   });
 
   it("uses recent playback events to break ties while nothing is audible", () => {

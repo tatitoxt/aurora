@@ -48,9 +48,12 @@ let lastMediaEventAt = 0;
 function mediaScore(el, now) {
   if (!el.isConnected) return -1;
   let score = 0;
-  // What is audible right now always outranks preload/preview nodes. Event
-  // recency breaks ties during crossfades or when providers swap elements.
-  if (!el.paused && !el.ended) score += 1000;
+  // What is audible right now always outranks preload/preview nodes. Muted
+  // autoplay previews are still playback-like, but must not be able to steal
+  // the timeline from an unmuted player merely because their events are newer.
+  const playing = !el.paused && !el.ended;
+  if (playing && !el.muted && el.volume > 0) score += 1000;
+  else if (playing) score += 700;
   if (el === lastMediaEl && now - lastMediaEventAt < 10_000) score += 150;
   if (el.readyState >= 2) score += 50;
   if (el.currentTime > 0) score += 25;
