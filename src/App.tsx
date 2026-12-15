@@ -249,13 +249,28 @@ function PaletteGate() {
   const loc = useLocation();
   const excluded = ["/hud", "/desklyrics"].includes(loc.pathname);
   const [requested, setRequested] = useState(false);
+  const [paletteReady, setPaletteReady] = useState(false);
   /* The activation remains pending until the lazy chunk has really mounted;
    * otherwise an unrelated rerender during the download could swallow the
    * first Ctrl+K. Later overlay-route remounts must stay closed. */
   const firstActivation = useRef(true);
   const paletteMounted = useCallback(() => {
     firstActivation.current = false;
+    setPaletteReady(true);
   }, []);
+
+  useEffect(() => {
+    if (!requested || paletteReady) return;
+    // Until the lazy palette can focus its input, the opening shortcut leaves
+    // focus on the page. Treat that brief load as modal: printable keys must
+    // not fire player shortcuts behind the palette.
+    const blockKeys = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    window.addEventListener("keydown", blockKeys, true);
+    return () => window.removeEventListener("keydown", blockKeys, true);
+  }, [requested, paletteReady]);
 
   useEffect(() => {
     if (excluded || requested) return;
