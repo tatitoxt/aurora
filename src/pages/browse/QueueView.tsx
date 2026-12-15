@@ -37,7 +37,7 @@ export default function QueueView({
   setDlg: (d: { kind: "save" } | null) => void;
   fail: (e: unknown) => void;
   listLimit: number;
-  listEndRef: React.RefObject<HTMLDivElement>;
+  listEndRef: React.Ref<HTMLDivElement>;
 }) {
   const t = useT();
   // Include one row after the cursor so the “next in queue” marker never
