@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useT } from "./i18n";
+import { type MsgKey, useT } from "./i18n";
 import {
   AirplaneTilt,
   Butterfly,
@@ -108,6 +108,7 @@ export function StickerLayer() {
 
 /** Picker popover: click a glyph to stamp it onto the card. */
 export function StickerPicker({ onDone }: { onDone: () => void }) {
+  const t = useT();
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const onDown = (e: PointerEvent) => {
@@ -122,7 +123,7 @@ export function StickerPicker({ onDone }: { onDone: () => void }) {
         <button
           key={g}
           className="stickpick__btn"
-          aria-label={`Add ${g} sticker`}
+          aria-label={t("stk.add", { glyph: t(`stk.glyph.${g}` as MsgKey) })}
           onClick={() => {
             addSticker(g);
             onDone();

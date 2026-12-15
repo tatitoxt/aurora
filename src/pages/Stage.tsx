@@ -258,6 +258,7 @@ function LyricCenter({
 /** Seek/time row. This is deliberately the only transport chrome leaf that
  * follows the continuous playback clock. */
 function TimeRow() {
+  const t = useT();
   const np = useNowPlayingLive();
   const pos = np?.positionMs ?? 0;
   const dur = np?.track?.durationMs ?? 0;
@@ -275,7 +276,7 @@ function TimeRow() {
       <div
         className={`fs__hair ${canSeek && dur ? "" : "fs__hair--off"}`}
         role="slider"
-        aria-label="Seek"
+        aria-label={t("brw.seek")}
         style={{ cursor: canSeek ? "pointer" : "default" }}
         onPointerDown={(e) => {
           if (!canSeek || e.button !== 0) return;
@@ -339,6 +340,8 @@ export default function Stage() {
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const clearBg = settings.transparentBg && bridge.isTauri() && !isLinux();
   const [repeat, setRepeat] = useState<"off" | "all" | "one">("off");
+  const repeatKey =
+    repeat === "off" ? "fs.repeatOff" : repeat === "all" ? "fs.repeatAll" : "fs.repeatOne";
   const [vol, setVol] = useState(1);
   const [volOpen, setVolOpen] = useState(false);
   const [share, setShare] = useState(false);
@@ -1405,8 +1408,8 @@ export default function Stage() {
               </button>
               <button
                 className={`fs__icon fs__pillopt ${repeat !== "off" ? "fs__icon--on" : ""}`}
-                aria-label={`Repeat: ${repeat}`}
-                title={t("fs.repeat", { mode: repeat })}
+                aria-label={t(repeatKey)}
+                title={t(repeatKey)}
                 onClick={() => {
                   const next =
                     repeat === "off" ? "all" : repeat === "all" ? "one" : "off";
@@ -1494,8 +1497,8 @@ export default function Stage() {
                       </button>
                       <button
                         className={`fs__icon ${repeat !== "off" ? "fs__icon--on" : ""}`}
-                        aria-label={`Repeat: ${repeat}`}
-                        title={t("fs.repeat", { mode: repeat })}
+                        aria-label={t(repeatKey)}
+                        title={t(repeatKey)}
                         onClick={() => {
                           const next =
                             repeat === "off"

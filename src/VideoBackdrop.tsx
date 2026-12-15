@@ -1,5 +1,6 @@
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { onPreviewVolume, previewVolumeNow } from "./bridge";
+import { useT } from "./i18n";
 
 /** Music-video backdrop for karaoke mode: plays the resolved stream muted and
  * blurred behind the lyrics, kept in sync with the track position. When the
@@ -119,6 +120,7 @@ function EmbedBackdrop({
   readyCls: string;
   audible: boolean;
 }) {
+  const t = useT();
   const ref = useRef<HTMLIFrameElement>(null);
   // Track where the embed should be: posMs ticks with the track, and we only
   // re-seek when it jumps (a real scrub), not on every poll.
@@ -291,7 +293,7 @@ function EmbedBackdrop({
        * as it loads; we unMute via the API once the player is up. */
       src={`${url}&autoplay=1&mute=1`}
       onLoad={() => setLoaded(true)}
-      title="Videoclip"
+      title={t("vid.videoclip")}
       allow="autoplay; encrypted-media; picture-in-picture"
       allowFullScreen={false}
       /* The iframe must not eat the stage's clicks (seek, covers, pill). */
