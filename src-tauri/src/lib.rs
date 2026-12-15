@@ -2768,7 +2768,10 @@ fn apply_listen_sync(
     }
     match listen::sync_decision(&bcast, Some(local), listen::DRIFT_MS) {
         SyncAction::Nothing => {}
-        SyncAction::Seek(pos) => {
+        SyncAction::Seek {
+            position_ms,
+            playing,
+        } => {
             if let Ok(mut p) = state.player.lock() {
                 // Stopped (queue ended on this track): reload it, then land
                 // on the host position — a seek alone can't restart audio.
@@ -2776,7 +2779,10 @@ fn apply_listen_sync(
                     let i = p.current_index().unwrap_or(0);
                     let _ = p.play_index(i);
                 }
-                let _ = p.seek(pos);
+                let _ = p.seek(position_ms);
+                if playing && p.status() != PlaybackStatus::Playing {
+                    let _ = p.control(Control::PlayPause);
+                }
             }
         }
         SyncAction::Pause => {

@@ -1018,8 +1018,12 @@ pub enum SyncAction {
         position_ms: u64,
         playing: bool,
     },
-    /// Same track, position drifted: hard seek.
-    Seek(u64),
+    /// Same track, position drifted: hard seek, then mirror whether the
+    /// host is audible (a buffering pause must not leave the follower paused).
+    Seek {
+        position_ms: u64,
+        playing: bool,
+    },
     Pause,
     Resume,
 }
@@ -1056,13 +1060,19 @@ pub fn sync_decision(host: &Broadcast, local: Option<&NowPlaying>, drift_ms: u64
         return match local.status {
             PlaybackStatus::Playing => SyncAction::Pause,
             // Host scrubbed a paused track: converge position too.
-            _ if local.position_ms.abs_diff(host_pos) > drift_ms => SyncAction::Seek(host_pos),
+            _ if local.position_ms.abs_diff(host_pos) > drift_ms => SyncAction::Seek {
+                position_ms: host_pos,
+                playing: false,
+            },
             _ => SyncAction::Nothing,
         };
     }
     let drift = local.position_ms.abs_diff(host_pos);
     if drift > drift_ms {
-        return SyncAction::Seek(host_pos);
+        return SyncAction::Seek {
+            position_ms: host_pos,
+            playing: true,
+        };
     }
     match local.status {
         PlaybackStatus::Playing => SyncAction::Nothing,
@@ -1305,7 +1315,13 @@ mod tests {
             Some(&np("A", "X", 5_000, PlaybackStatus::Playing)),
             DRIFT_MS,
         );
-        assert_eq!(d, SyncAction::Seek(20_000));
+        assert_eq!(
+            d,
+            SyncAction::Seek {
+                position_ms: 20_000,
+                playing: true
+            }
+        );
     }
 
     #[test]
@@ -1331,6 +1347,24 @@ mod tests {
     }
 
     #[test]
+    fn audible_host_seek_resumes_follower() {
+        let mut host = b(np("A", "X", 10_000, PlaybackStatus::Playing));
+        host.np.playback_rate = 2.0;
+        let d = sync_decision(
+            &host,
+            Some(&np("A", "X", 7_000, PlaybackStatus::Paused)),
+            DRIFT_MS,
+        );
+        assert_eq!(
+            d,
+            SyncAction::Seek {
+                position_ms: 10_000,
+                playing: true
+            }
+        );
+    }
+
+    #[test]
     fn paused_host_drift_seeks() {
         // Both paused at different positions: still converge.
         let d = sync_decision(
@@ -1338,7 +1372,13 @@ mod tests {
             Some(&np("A", "X", 15_000, PlaybackStatus::Paused)),
             DRIFT_MS,
         );
-        assert_eq!(d, SyncAction::Seek(65_000));
+        assert_eq!(
+            d,
+            SyncAction::Seek {
+                position_ms: 65_000,
+                playing: false
+            }
+        );
     }
 
     #[test]
