@@ -40,6 +40,7 @@ const ja: Record<keyof typeof en, string> = {
   "set.notifyTrack": "\u66f2\u304c\u5909\u308f\u3063\u305f\u3089\u901a\u77e5",
   "set.privateSession": "\u30d7\u30e9\u30a4\u30d9\u30fc\u30c8\u30bb\u30c3\u30b7\u30e7\u30f3",
   "set.privateSessionHint": "\u518d\u751f\u306f\u518d\u751f\u5c65\u6b74\u3001Stats\u3001Wrapped\u306b\u4fdd\u5b58\u3055\u308c\u305a\u3001Discord\u306b\u3082\u5171\u6709\u3055\u308c\u307e\u305b\u3093",
+  "set.privateSessionActive": "プライベートセッションが有効です — 再生は保存されません。クリックでオフにします",
   "set.liveTrayIcon": "\u30e9\u30a4\u30d6\u30c8\u30ec\u30a4\u30a2\u30a4\u30b3\u30f3",
   "set.floatingHud": "\u6d6e\u52d5HUD",
   "set.desktopLyrics": "\u30c7\u30b9\u30af\u30c8\u30c3\u30d7\u6b4c\u8a5e\u30aa\u30fc\u30d0\u30fc\u30ec\u30a4",

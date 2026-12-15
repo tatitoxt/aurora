@@ -41,6 +41,7 @@ const en = {
   "set.notifyTrack": "Notify when the track changes",
   "set.privateSession": "Private session",
   "set.privateSessionHint": "Playback is not saved to listening history, Stats or Wrapped, or shared on Discord",
+  "set.privateSessionActive": "Private session is on — playback is not being saved. Click to turn it off",
   "set.liveTrayIcon": "Live tray icon",
   "set.floatingHud": "Floating HUD",
   "set.desktopLyrics": "Desktop lyrics overlay",

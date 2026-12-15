@@ -11,6 +11,7 @@ import {
   type PlayRecord,
   type QueueItem,
   type QueueState,
+  type Settings,
   type Stats,
 } from "../bridge";
 import {
@@ -126,6 +127,7 @@ export default function Browse() {
     }
   });
   const [autoplay, setAutoplayEnabled] = useAutoplay();
+  const [privateSession, setPrivateSession] = useState(false);
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [dropIdx, setDropIdx] = useState<number | null>(null);
   /* "+" add-to-playlist popover: anchored to the button's viewport
@@ -316,6 +318,13 @@ export default function Browse() {
       if (v > 0) preMuteVolRef.current = v;
     };
     void bridge.getVolume().then(applyVolume).catch(() => {});
+    void bridge
+      .getSettings()
+      .then((s) => setPrivateSession(s.privateSession))
+      .catch(() => {});
+    const offSettings = subscribe<Settings>("settings", (s) =>
+      setPrivateSession(s.privateSession),
+    );
     // These backend events replace a fixed 4s polling loop: provider
     // tabs, volume and listening history now invalidate only when they
     // actually change.
@@ -334,6 +343,7 @@ export default function Browse() {
       offExt();
       offVolume();
       offHistory();
+      offSettings();
     };
   }, []);
 
@@ -1600,6 +1610,8 @@ export default function Browse() {
         toggleLyrics={() => setShowLyrics((v) => !v)}
         autoplay={autoplay}
         toggleAutoplay={() => setAutoplayEnabled(!autoplay)}
+        privateSession={privateSession}
+        disablePrivateSession={() => void bridge.patchSettings({ privateSession: false })}
       />
     </div>
   );

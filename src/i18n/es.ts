@@ -41,6 +41,7 @@ const es: Record<keyof typeof en, string> = {
   "set.notifyTrack": "Avisar cuando cambia el tema",
   "set.privateSession": "Sesión privada",
   "set.privateSessionHint": "La reproducción no se guarda en el historial, Stats ni Wrapped, ni se comparte en Discord",
+  "set.privateSessionActive": "La sesión privada está activa: no se guarda la reproducción. Tocá para desactivarla",
   "set.liveTrayIcon": "Ícono animado en la bandeja",
   "set.floatingHud": "HUD flotante",
   "set.desktopLyrics": "Letras en el escritorio",

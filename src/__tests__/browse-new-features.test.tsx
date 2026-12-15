@@ -6,6 +6,7 @@ import ArtistView from "../pages/browse/ArtistView";
 import PlaylistView from "../pages/browse/PlaylistView";
 import QueueView from "../pages/browse/QueueView";
 import LikedView from "../pages/browse/LikedView";
+import Playbar from "../pages/browse/Playbar";
 import Library from "../pages/Library";
 import SearchPanel from "../SearchPanel";
 import { bridge, type CatalogSong, type PlaylistTrack, type QueueItem } from "../bridge";
@@ -32,6 +33,50 @@ const queueItem = (n: number): QueueItem => ({
     artworkUrl: "",
     durationMs: 1000,
   },
+});
+
+
+describe("Playbar private session indicator", () => {
+  const base = {
+    track: null,
+    np: null,
+    playing: false,
+    isFav: false,
+    setFavs: () => {},
+    shuffle: false,
+    setShuffle: () => {},
+    repeat: "off" as const,
+    setRepeat: () => {},
+    vol: 0.8,
+    setVol: () => {},
+    volLocal: true,
+    view: "home" as const,
+    go: () => {},
+    preMuteVolRef: { current: 0.8 },
+    showLyrics: false,
+    toggleLyrics: () => {},
+    autoplay: false,
+    toggleAutoplay: () => {},
+  };
+
+  it("shows only while private and offers a direct way out", () => {
+    const disable = vi.fn();
+    const { rerender } = render(
+      <MemoryRouter>
+        <Playbar {...base} privateSession disablePrivateSession={disable} />
+      </MemoryRouter>,
+    );
+    const button = screen.getByRole("button", { name: /private session is on/i });
+    fireEvent.click(button);
+    expect(disable).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <MemoryRouter>
+        <Playbar {...base} privateSession={false} disablePrivateSession={disable} />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByRole("button", { name: /private session is on/i })).toBeNull();
+  });
 });
 
 describe("ArtistView new features", () => {
