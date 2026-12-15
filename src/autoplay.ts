@@ -154,24 +154,54 @@ export function useRadioAutoplay(active = true) {
   }, [on, active]);
 }
 
-/** Explicit "artist radio": starts with the seed track itself, then
+/** Affinity identity of a radio seed: the file's tags win, but a
+ * playlist row's own metadata is better than a missing-tag sentinel —
+ * a file without an artist tag must not erase the artist the playlist
+ * declared. This identity feeds ranking only; what gets *played* is the
+ * library scan item unchanged, so listening history stays consistent
+ * with whatever a rescan sees (and the file is never misread as fresh
+ * in a later radio). */
+export function enrichRadioSeed(items: QueueItem[], seed: QueueItem): QueueItem {
+  const tagged = items.find((it) => it.path === seed.path);
+  if (!tagged) return seed;
+  return {
+    path: seed.path,
+    track: {
+      ...tagged.track,
+      artist:
+        tagged.track.artist.trim() &&
+        tagged.track.artist.trim().toLowerCase() !== "unknown artist"
+          ? tagged.track.artist
+          : seed.track.artist,
+    },
+  };
+}
+
+/** Explicit track radio: starts with the seed track itself, then
  * continues with the same affinity-ordered queue the end-of-queue radio
  * would build. Unlike the passive autoplay listener, this is a direct
  * user action — it ignores the autoplay toggle. */
-export async function startArtistRadio(seed: QueueItem): Promise<void> {
+export async function startRadio(seed: QueueItem): Promise<void> {
+  /* The library scan is the only source of full tags: playlist rows can
+     be path-only entries with blank title/artist. It can also simply not
+     exist (files added by dropping them in, no music folder) — the seed
+     is still playable on its own, so radio degrades to a one-track queue
+     instead of failing the whole action. */
   const [items, recent, stats] = await Promise.all([
-    bridge.libraryTracks(),
+    bridge.libraryTracks().catch((): QueueItem[] => []),
     bridge.recentPlays(30).catch((): PlayRecord[] => []),
     bridge.getStats().catch(() => null),
   ]);
+  const tagged = items.find((it) => it.path === seed.path);
+  const affinity = enrichRadioSeed(items, seed);
   const radio = buildRadioQueue(
     items,
-    seed.track,
+    affinity.track,
     recent,
     Math.random,
     stats?.topArtists.map((artist) => artist.name) ?? [],
   );
-  await bridge.playItems([seed, ...radio], 0);
+  await bridge.playItems([tagged ?? seed, ...radio], 0);
   window.dispatchEvent(new Event(EVENT));
 }
 

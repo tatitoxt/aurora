@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildRadioQueue } from "../autoplay";
+import { buildRadioQueue, enrichRadioSeed } from "../autoplay";
 import type { QueueItem, Track } from "../bridge";
 
 function track(title: string, artist: string): Track {
@@ -156,5 +156,37 @@ describe("buildRadioQueue", () => {
     expect(
       buildRadioQueue([item("Ended", "Artist A")], track("Ended", "Artist A"), [], rand),
     ).toEqual([]);
+  });
+});
+
+describe("enrichRadioSeed", () => {
+  const lib = (path: string, artist: string) => ({
+    path,
+    track: { id: path, title: "Tagged", artist, album: "", artworkUrl: "", durationMs: 1000 },
+  });
+  const seed = (path: string, artist: string) => ({
+    path,
+    track: { id: path, title: "Playlist title", artist, album: "", artworkUrl: "", durationMs: 1000 },
+  });
+
+  it("keeps the library tags when they are real", () => {
+    const out = enrichRadioSeed([lib("/a.mp3", "Gamma")], seed("/a.mp3", "Playlist Artist"));
+    expect(out.track.artist).toBe("Gamma");
+    expect(out.track.title).toBe("Tagged");
+  });
+
+  it("keeps the playlist artist when the file lacks one", () => {
+    const out = enrichRadioSeed([lib("/a.mp3", "Unknown artist")], seed("/a.mp3", "Playlist Artist"));
+    expect(out.track.artist).toBe("Playlist Artist");
+  });
+
+  it("keeps the playlist artist when the file tag is blank", () => {
+    const out = enrichRadioSeed([lib("/a.mp3", "  ")], seed("/a.mp3", "Playlist Artist"));
+    expect(out.track.artist).toBe("Playlist Artist");
+  });
+
+  it("returns the seed untouched when the library does not scan it", () => {
+    const s = seed("/drop.mp3", "Dropped");
+    expect(enrichRadioSeed([], s)).toBe(s);
   });
 });

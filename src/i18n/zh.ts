@@ -387,6 +387,7 @@ const zh: Record<keyof typeof en, string> = {
   "pal.sleepEot": "睡眠定时器 曲目结束",
   "mix.madeForYou": "为你打造",
   "art.radio": "电台",
+  "brw.startRadio": "开始电台",
   "art.radioHint": "播放此艺人及类似推荐",
   "set.storage": "存储与隐私",
   "set.storageNote": "所有数据都保存在此设备上；清除缓存不会丢失您的音乐库。",

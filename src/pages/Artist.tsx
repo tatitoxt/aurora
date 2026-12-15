@@ -5,7 +5,7 @@ import { useNowPlayingMeta } from "../useNowPlayingMeta";
 import { formatDuration, formatTime, metadataKey } from "../lib";
 import { useI18n } from "../i18n";
 import ArtBackdrop from "../ArtBackdrop";
-import { startArtistRadio } from "../autoplay";
+import { startRadio } from "../autoplay";
 
 
 interface AlbumGroup {
@@ -128,7 +128,7 @@ export default function Artist() {
                 setError("");
                 const seed = popular[0];
                 if (!seed) return;
-                startArtistRadio(seed).catch((e) => setError(String(e)));
+                startRadio(seed).catch((e) => setError(String(e)));
               }}
             >
               {t("art.radio")}

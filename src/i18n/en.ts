@@ -416,6 +416,7 @@ const en = {
   "pal.sleepEot": "Sleep timer end of track",
   "mix.madeForYou": "Made for you",
   "art.radio": "Radio",
+  "brw.startRadio": "Start radio",
   "art.radioHint": "Play this artist and similar picks",
   "set.storage": "Storage & privacy",
   "set.storageNote": "Everything stays on this device; clearing a cache never loses your library.",

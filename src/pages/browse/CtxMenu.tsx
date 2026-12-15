@@ -8,6 +8,7 @@ import {
 import type { CtxState, DlgState, View } from "./types";
 import type { Dispatch, SetStateAction } from "react";
 import { pickImageFile, fileToCoverDataUrl, setPlaylistCover, playlistCover } from "./covers";
+import { startRadio } from "../../autoplay";
 
 /** Right-click context menu for playlist rows, queue rows, rail
     playlists and the add-to-playlist picker. */
@@ -161,6 +162,32 @@ export default function CtxMenu({
           {t("brw.goToArtist")}
         </button>
       )}
+    {ctx.kind === "pl" &&
+      plTracks[ctx.index] &&
+      !plTracks[ctx.index].remote && (
+        <button
+          onClick={() => {
+            const row = plTracks[ctx.index];
+            setCtx(null);
+            if (!row) return;
+            /* Playlist rows carry no album/art, but radio only needs
+               identity + the playable path. */
+            startRadio({
+              path: row.path,
+              track: {
+                id: row.path,
+                title: row.title,
+                artist: row.artist,
+                album: "",
+                durationMs: row.durationMs,
+                artworkUrl: "",
+              },
+            }).catch(fail);
+          }}
+        >
+          {t("brw.startRadio")}
+        </button>
+      )}
     {ctx.kind === "pl" && (
       <button
         onClick={() => {
@@ -213,6 +240,18 @@ export default function CtxMenu({
           }}
         >
           {t("brw.goToArtist")}
+        </button>
+      )}
+    {ctx.kind === "queue" &&
+      !/^(remote:|https?:)/i.test(queue.items[ctx.index]?.path ?? "") && (
+        <button
+          onClick={() => {
+            const it = queue.items[ctx.index];
+            setCtx(null);
+            if (it) startRadio(it).catch(fail);
+          }}
+        >
+          {t("brw.startRadio")}
         </button>
       )}
     {ctx.kind === "queue" && queue.currentIndex !== ctx.index && (
