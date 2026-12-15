@@ -105,16 +105,40 @@ export function buildDailyMixes(
   return seeds.map((seed, i) => {
     const rand = rng(hash(`${key}:${seed}`));
     const own = shuffled(byArtist.get(seed) ?? [], rand);
-    const rest = shuffled(
+    /* Round-robin across filler artists: a plain shuffle of the library
+       lets one large artist dominate the mix, which stops feeling like
+       the seed artist's mix at all. */
+    const fillerPools = new Map<string, QueueItem[]>();
+    for (const it of shuffled(
       items.filter((it) => {
         const a = artistOf(it);
         return a !== seed && usable(a);
       }),
       rand,
-    );
-    /* Filler capped near the seed's own size: a huge library must not
-       drown the artist the mix is named after. */
-    const filler = rest.slice(0, Math.max(own.length * 2, 12));
+    )) {
+      const arr = fillerPools.get(artistOf(it)) ?? [];
+      arr.push(it);
+      fillerPools.set(artistOf(it), arr);
+    }
+    const rest: QueueItem[] = [];
+    {
+      const pools = shuffled([...fillerPools.values()], rand);
+      let added = true;
+      while (added) {
+        added = false;
+        for (const pool of pools) {
+          const next = pool.shift();
+          if (next) {
+            rest.push(next);
+            added = true;
+          }
+        }
+      }
+    }
+    /* Filler never outnumbers the seed's own tracks: the mix is named
+       after that artist, so they must not become a minority in it — and
+       a huge library can't drown them out either. */
+    const filler = rest.slice(0, own.length);
     const tracks = weave(own, filler, rand).slice(0, 40);
 
     const freq = new Map<string, number>();

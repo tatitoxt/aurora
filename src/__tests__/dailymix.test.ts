@@ -62,6 +62,24 @@ describe("buildDailyMixes", () => {
     expect(alpha.tracks.length).toBeLessThanOrEqual(40);
   });
 
+  it("never lets filler outnumber the seed artist", () => {
+    const items: QueueItem[] = [];
+    for (let i = 0; i < 4; i++) items.push(item(`s${i}`, "Seed"));
+    for (let i = 0; i < 12; i++) items.push(item(`o${i}`, "Other"));
+    for (let i = 0; i < 6; i++) items.push(item(`t${i}`, "Third"));
+    const st = {
+      ...stats,
+      topArtists: [{ name: "Seed", sub: "", plays: 9, ms: 0 }],
+    } as Stats;
+    const [mix] = buildDailyMixes(items, st, "2026-12-15");
+    const own = mix.tracks.filter((tr) => tr.track.artist === "Seed").length;
+    expect(own).toBe(4);
+    expect(mix.tracks.length - own).toBeLessThanOrEqual(own);
+    // Diverse filler: no single other artist forms a majority bloc either.
+    const other = mix.tracks.filter((tr) => tr.track.artist === "Other").length;
+    expect(other).toBeLessThanOrEqual(own);
+  });
+
   it("never seeds or fills mixes with untagged files", () => {
     const mixes = buildDailyMixes(library(), stats, "2026-12-15");
     for (const m of mixes) {
