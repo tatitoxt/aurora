@@ -53,7 +53,10 @@ function LibThumb({ url, icon }: { url?: string; icon?: React.ReactNode }) {
       live = false;
     };
   }, [url]);
-  if (src) return <img className="lib__thumb" src={src} alt="" />;
+  if (src)
+    return (
+      <img className="lib__thumb" src={src} alt="" loading="lazy" decoding="async" />
+    );
   return (
     <span className="lib__thumb lib__thumb--ph" aria-hidden>
       {icon ?? <MusicNote />}
