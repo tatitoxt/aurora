@@ -9,7 +9,12 @@ runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.type !== "now-playing") return false;
   fetch(ENDPOINT, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      // Custom headers require a CORS preflight that random websites cannot
+      // pass on this endpoint; the app requires this marker as CSRF defense.
+      "X-Noctbeat-Bridge": "1",
+    },
     body: JSON.stringify(msg.payload),
   })
     .then((r) => r.json())

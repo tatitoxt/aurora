@@ -42,7 +42,7 @@ Firefox:
 2. Open `about:debugging` → **This Firefox** → **Load Temporary Add-on**.
 3. Choose the unpacked folder's `manifest.json`.
 
-The extension talks only to the app on `127.0.0.1:17893`. Browser stores require explicit user confirmation; fully silent extension installation is not possible.
+The extension talks only to the app on `127.0.0.1:17893`; playback-control POSTs require an extension origin or the bridge's custom header so ordinary websites cannot drive the local endpoint. Browser stores require explicit user confirmation; fully silent extension installation is not possible.
 
 ## Run
 

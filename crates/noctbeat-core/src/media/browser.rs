@@ -364,6 +364,22 @@ fn spawn_server(shared: Arc<Mutex<Shared>>, port: u16) {
     });
 }
 
+fn header_value<'a>(head: &'a str, name: &str) -> Option<&'a str> {
+    head.lines().find_map(|line| {
+        let (key, value) = line.split_once(':')?;
+        key.trim().eq_ignore_ascii_case(name).then(|| value.trim())
+    })
+}
+
+fn bridge_request_authorized(head: &str) -> bool {
+    let extension_origin = header_value(head, "origin").is_some_and(|origin| {
+        origin.starts_with("chrome-extension://")
+            || origin.starts_with("moz-extension://")
+            || origin.starts_with("safari-web-extension://")
+    });
+    header_value(head, "x-noctbeat-bridge") == Some("1") || extension_origin
+}
+
 fn handle(mut stream: std::net::TcpStream, shared: &Arc<Mutex<Shared>>) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let mut buf = Vec::with_capacity(4096);
@@ -383,25 +399,20 @@ fn handle(mut stream: std::net::TcpStream, shared: &Arc<Mutex<Shared>>) {
         }
     };
     let head = String::from_utf8_lossy(&buf[..header_end]);
-    // Only browser-extension origins may post state or drain commands:
-    // websites can reach 127.0.0.1 with text/plain POSTs, so we reject any
-    // Origin that is not an extension scheme (no Origin = non-browser
-    // client, allowed for curl/debugging).
-    if let Some(origin) = head.lines().find_map(|l| {
-        l.to_ascii_lowercase()
-            .strip_prefix("origin:")
-            .map(|v| v.trim().to_string())
-    }) {
-        let ok = origin.starts_with("chrome-extension://")
-            || origin.starts_with("moz-extension://")
-            || origin.starts_with("safari-web-extension://");
-        if !ok {
-            write_response(&mut stream, 403, "{\"commands\":[]}");
-            return;
-        }
-    }
     if head.starts_with("OPTIONS") {
         write_response(&mut stream, 204, "{}");
+        return;
+    }
+    // CSRF defense-in-depth: a website can simple-POST arbitrary JSON as
+    // text/plain, and relying on every browser always sending Origin is not
+    // enough. Accept either an unforgeable extension Origin (compatible with
+    // already-installed bridges) or the newer custom header emitted by the
+    // background worker. Websites cannot add that custom header without a
+    // preflight, and this endpoint deliberately does not allow it below;
+    // requests with no trustworthy marker — including no-Origin simple POSTs
+    // from websites — are rejected.
+    if !bridge_request_authorized(&head) {
+        write_response(&mut stream, 403, "{\"commands\":[]}");
         return;
     }
     let content_len = head
@@ -494,6 +505,34 @@ fn write_response(stream: &mut std::net::TcpStream, code: u16, body: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn header_values_are_case_insensitive_and_trimmed() {
+        let head = "POST /now-playing HTTP/1.1\r\nX-Noctbeat-Bridge: 1\r\nOrigin: chrome-extension://abc\r\n\r\n";
+        assert_eq!(header_value(head, "x-noctbeat-bridge"), Some("1"));
+        assert_eq!(header_value(head, "ORIGIN"), Some("chrome-extension://abc"));
+        assert_eq!(header_value(head, "missing"), None);
+    }
+
+    #[test]
+    fn bridge_requests_require_a_trusted_marker() {
+        let post = |headers: &str| format!("POST /now-playing HTTP/1.1\r\n{headers}\r\n");
+        assert!(bridge_request_authorized(&post("X-Noctbeat-Bridge: 1")));
+        assert!(bridge_request_authorized(&post(
+            "Origin: chrome-extension://abc"
+        )));
+        assert!(bridge_request_authorized(&post(
+            "Origin: moz-extension://abc"
+        )));
+        assert!(bridge_request_authorized(&post(
+            "Origin: safari-web-extension://abc"
+        )));
+        assert!(!bridge_request_authorized(&post(
+            "Origin: https://evil.example"
+        )));
+        assert!(!bridge_request_authorized(&post("X-Noctbeat-Bridge: yes")));
+        assert!(!bridge_request_authorized(&post("")));
+    }
 
     fn os_now_playing(position_ms: u64, status: PlaybackStatus) -> NowPlaying {
         NowPlaying {
