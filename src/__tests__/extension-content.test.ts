@@ -1,14 +1,15 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import source from "../../extension/content.js?raw";
 
 type ContentApi = {
   collect: () => { playing: boolean; progressing: boolean };
+  run: (cmd: string) => void;
   mediaEl: () => HTMLMediaElement | null;
   reportPlaybackEvent: (ev: { target: EventTarget; type: string }) => void;
 };
 
 function loadContent(): ContentApi {
-  return new Function(`${source}; return { collect, mediaEl, reportPlaybackEvent };`)() as ContentApi;
+  return new Function(`${source}; return { collect, mediaEl, reportPlaybackEvent, run };`)() as ContentApi;
 }
 
 function media(
@@ -84,6 +85,21 @@ describe("Noctbeat Bridge media selection", () => {
     const api = loadContent();
     api.reportPlaybackEvent({ target: preview, type: "playing" });
     expect(api.mediaEl()).toBe(main);
+  });
+
+
+  it("replays an ended element instead of pausing it again", () => {
+    const ended = media("audio", { paused: false, ended: true, currentTime: 180, duration: 180 });
+    const play = vi.fn(() => Promise.resolve());
+    const pause = vi.fn();
+    Object.defineProperties(ended, {
+      play: { configurable: true, value: play },
+      pause: { configurable: true, value: pause },
+    });
+    const api = loadContent();
+    api.run("play-pause");
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(pause).not.toHaveBeenCalled();
   });
 
   it("uses recent playback events to break ties while nothing is audible", () => {
