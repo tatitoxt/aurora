@@ -286,15 +286,27 @@ fn apply_update(s: &mut Shared, u: Update) {
 
 fn spawn_server(shared: Arc<Mutex<Shared>>, port: u16) {
     std::thread::spawn(move || {
-        let listener = match TcpListener::bind(("127.0.0.1", port)) {
-            Ok(l) => l,
-            Err(_) => return, // another instance already serving
-        };
-        for stream in listener.incoming().flatten() {
-            // One thread per connection: a slow or stalled tab must not
-            // starve the others' reports and command polling.
-            let shared = Arc::clone(&shared);
-            std::thread::spawn(move || handle(stream, &shared));
+        let mut backoff = Duration::from_millis(250);
+        loop {
+            let listener = match TcpListener::bind(("127.0.0.1", port)) {
+                Ok(l) => l,
+                Err(_) => {
+                    // Another process may be holding the bridge port only
+                    // transiently (for example during overlapping launches).
+                    // Keep retrying instead of leaving browser playback offline
+                    // until the whole app is restarted.
+                    std::thread::sleep(backoff);
+                    backoff = (backoff * 2).min(Duration::from_secs(5));
+                    continue;
+                }
+            };
+            backoff = Duration::from_millis(250);
+            for stream in listener.incoming().flatten() {
+                // One thread per connection: a slow or stalled tab must not
+                // starve the others' reports and command polling.
+                let shared = Arc::clone(&shared);
+                std::thread::spawn(move || handle(stream, &shared));
+            }
         }
     });
 }
@@ -508,6 +520,28 @@ mod tests {
         s.commands.push(Control::Next);
         let cmds: Vec<Control> = std::mem::take(&mut s.commands);
         assert_eq!(cmds, vec![Control::Next]);
+    }
+
+    #[test]
+    fn bridge_server_recovers_when_port_becomes_available() {
+        let blocker = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = blocker.local_addr().unwrap().port();
+        let shared = Arc::new(Mutex::new(Shared::default()));
+        spawn_server(shared, port);
+        std::thread::sleep(Duration::from_millis(300));
+        drop(blocker);
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let connected = loop {
+            if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+                break true;
+            }
+            if Instant::now() >= deadline {
+                break false;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        };
+        assert!(connected);
     }
 
     #[test]
