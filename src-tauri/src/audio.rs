@@ -9,7 +9,7 @@ use noctbeat_core::player::AudioOut;
 use rodio::cpal::traits::{DeviceTrait, HostTrait};
 use rodio::{Decoder, Sample, Source};
 use std::fs::File;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -190,6 +190,10 @@ pub struct Tap {
     pub mono: Mutex<Vec<f32>>,
     /// Sample rate of the last wrapped source (0 before any open).
     pub rate: std::sync::atomic::AtomicU32,
+    /// Live sources feeding this tap. Crossfades briefly have two sources;
+    /// batching is disabled then so overlapping tracks keep the pre-batch
+    /// per-frame behavior instead of becoming artificial consecutive blocks.
+    pub active_sources: AtomicUsize,
 }
 
 /// `Source` wrapper that copies a mono downmix of passing samples into
@@ -212,6 +216,7 @@ where
     I: Source<Item = Sample>,
 {
     fn wrap(inner: I, tap: Arc<Tap>) -> Self {
+        tap.active_sources.fetch_add(1, Ordering::Relaxed);
         tap.rate.store(
             inner.sample_rate().get(),
             std::sync::atomic::Ordering::Relaxed,
@@ -242,11 +247,21 @@ impl<I> TapSource<I> {
         }
         self.pending.clear();
     }
+
+    fn push_shared(&mut self, mono: f32) {
+        if let Ok(mut shared) = self.tap.mono.lock() {
+            if shared.len() >= TAP_BACKLOG_MONO_SAMPLES {
+                shared.clear();
+            }
+            shared.push(mono);
+        }
+    }
 }
 
 impl<I> Drop for TapSource<I> {
     fn drop(&mut self) {
         self.flush_pending();
+        self.tap.active_sources.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
@@ -268,9 +283,18 @@ where
             let mono = self.acc / self.ch as f32;
             self.acc = 0.0;
             self.ch = 0;
-            self.pending.push(mono);
-            if self.pending.len() >= TAP_BATCH_FRAMES {
+            if self.tap.active_sources.load(Ordering::Relaxed) == 1 {
+                self.pending.push(mono);
+                if self.pending.len() >= TAP_BATCH_FRAMES {
+                    self.flush_pending();
+                }
+            } else {
+                // A crossfade means another source is concurrently feeding
+                // this tap. Keep the old per-frame behavior here: alternating
+                // 512-frame blocks would invent strong boundary frequencies
+                // that the beat detector cannot distinguish from audio.
                 self.flush_pending();
+                self.push_shared(mono);
             }
         }
         Some(x)
@@ -382,6 +406,7 @@ impl RodioOut {
             tap: Arc::new(Tap {
                 mono: Mutex::new(Vec::new()),
                 rate: std::sync::atomic::AtomicU32::new(0),
+                active_sources: AtomicUsize::new(0),
             }),
             fx: Arc::new(FxState::new()),
             base_volume: Arc::new(AtomicU32::new(1.0f32.to_bits())),
@@ -723,6 +748,7 @@ mod tests {
         Arc::new(Tap {
             mono: Mutex::new(Vec::new()),
             rate: std::sync::atomic::AtomicU32::new(0),
+            active_sources: AtomicUsize::new(0),
         })
     }
 
@@ -753,5 +779,25 @@ mod tests {
         }
 
         assert_eq!(tap.mono.lock().unwrap().len(), 10);
+    }
+
+    #[test]
+    fn overlapping_sources_keep_unbatched_crossfade_behavior() {
+        let tap = test_tap();
+        let mut first = TapSource::wrap(FiniteSource::stereo(1_024), tap.clone());
+        for _ in 0..10 {
+            assert!(first.next().is_some());
+        }
+        assert_eq!(tap.mono.lock().unwrap().len(), 0);
+
+        let second = TapSource::wrap(FiniteSource::stereo(1_024), tap.clone());
+        assert_eq!(tap.active_sources.load(Ordering::Relaxed), 2);
+        assert!(first.next().is_some());
+        assert!(first.next().is_some());
+        assert_eq!(tap.mono.lock().unwrap().len(), 6);
+
+        drop(first);
+        drop(second);
+        assert_eq!(tap.active_sources.load(Ordering::Relaxed), 0);
     }
 }
