@@ -1650,7 +1650,7 @@ fn cacheable_palette_url(url: &str) -> bool {
 async fn extract_palette_for_url(url: String) -> Result<Palette, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let bytes = fetch_artwork(&url)?;
-        extract_palette_bytes(&bytes).map_err(|e| e.to_string())
+        extract_palette_bytes(bytes.as_slice()).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1733,18 +1733,138 @@ async fn get_palette(
         .map(|palette| palette_out(&palette))
 }
 
-fn fetch_artwork(url: &str) -> Result<Vec<u8>, String> {
+type ArtworkBytes = std::sync::Arc<Vec<u8>>;
+type ArtworkFetchResult = Result<ArtworkBytes, String>;
+
+const ARTWORK_CACHE_MAX_BYTES: usize = 8 * 1024 * 1024;
+
+struct ArtworkCacheEntry {
+    bytes: ArtworkBytes,
+    touched: u64,
+}
+
+struct ArtworkBytesCache {
+    entries: std::collections::HashMap<String, ArtworkCacheEntry>,
+    jobs: std::collections::HashMap<String, std::sync::Arc<ArtworkJob>>,
+    total_bytes: usize,
+    next_touch: u64,
+}
+
+impl ArtworkBytesCache {
+    fn new() -> Self {
+        Self {
+            entries: std::collections::HashMap::new(),
+            jobs: std::collections::HashMap::new(),
+            total_bytes: 0,
+            next_touch: 0,
+        }
+    }
+
+    fn get(&mut self, url: &str) -> Option<ArtworkBytes> {
+        self.next_touch += 1;
+        let touched = self.next_touch;
+        let entry = self.entries.get_mut(url)?;
+        entry.touched = touched;
+        Some(entry.bytes.clone())
+    }
+
+    fn insert(&mut self, url: String, bytes: ArtworkBytes) {
+        let size = bytes.len();
+        if size > ARTWORK_CACHE_MAX_BYTES {
+            return;
+        }
+        if let Some(old) = self.entries.remove(&url) {
+            self.total_bytes = self.total_bytes.saturating_sub(old.bytes.len());
+        }
+        while self.total_bytes + size > ARTWORK_CACHE_MAX_BYTES {
+            let Some(oldest) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.touched)
+                .map(|(key, _)| key.clone())
+            else {
+                break;
+            };
+            if let Some(old) = self.entries.remove(&oldest) {
+                self.total_bytes = self.total_bytes.saturating_sub(old.bytes.len());
+            }
+        }
+        self.next_touch += 1;
+        let touched = self.next_touch;
+        self.total_bytes += size;
+        self.entries
+            .insert(url, ArtworkCacheEntry { bytes, touched });
+    }
+}
+
+/// Blocking fan-in for one artwork URL. Palette extraction and the tray icon
+/// worker are both blocking threads, so a mutex+condvar is simpler and safer
+/// than trying to share an async channel across runtimes.
+struct ArtworkJob {
+    result: Mutex<Option<ArtworkFetchResult>>,
+    ready: std::sync::Condvar,
+}
+
+impl ArtworkJob {
+    fn new() -> Self {
+        Self {
+            result: Mutex::new(None),
+            ready: std::sync::Condvar::new(),
+        }
+    }
+}
+
+static ARTWORK_CACHE: std::sync::LazyLock<Mutex<ArtworkBytesCache>> =
+    std::sync::LazyLock::new(|| Mutex::new(ArtworkBytesCache::new()));
+
+/// Publishes an error if the leader panics or otherwise exits before
+/// completing; without this, followers would sleep on the condvar forever.
+struct ArtworkJobCleanup {
+    key: String,
+    job: std::sync::Arc<ArtworkJob>,
+}
+
+impl Drop for ArtworkJobCleanup {
+    fn drop(&mut self) {
+        ARTWORK_CACHE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .jobs
+            .remove(&self.key);
+        let mut result = self
+            .job
+            .result
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if result.is_none() {
+            *result = Some(Err("artwork fetch did not complete".into()));
+        }
+        self.job.ready.notify_all();
+    }
+}
+
+fn cacheable_artwork_url(url: &str) -> bool {
+    // Same rule as palettes: external players may replace file:// art in
+    // place, while Noctbeat's bare cache paths are content-derived.
+    !url.starts_with("file://")
+}
+
+fn fetch_artwork_uncached(url: &str) -> ArtworkFetchResult {
     if url.is_empty() {
         return Err("no artwork".into());
     }
     if let Some(path) = url.strip_prefix("file://") {
-        return std::fs::read(path).map_err(|e| e.to_string());
+        return std::fs::read(path)
+            .map(std::sync::Arc::new)
+            .map_err(|e| e.to_string());
     }
     {
         // Bare absolute path (embedded artwork cache) — not a URL.
         let p = std::path::Path::new(url);
         if p.is_absolute() && p.exists() {
-            return std::fs::read(p).map_err(|e| e.to_string());
+            return std::fs::read(p)
+                .map(std::sync::Arc::new)
+                .map_err(|e| e.to_string());
         }
     }
     let resp = ureq::get(url)
@@ -1757,7 +1877,62 @@ fn fetch_artwork(url: &str) -> Result<Vec<u8>, String> {
     resp.take(4 * 1024 * 1024)
         .read_to_end(&mut body)
         .map_err(|e| e.to_string())?;
-    Ok(body)
+    Ok(std::sync::Arc::new(body))
+}
+
+fn wait_for_artwork_job(job: &ArtworkJob) -> ArtworkFetchResult {
+    let mut result = job
+        .result
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    loop {
+        if let Some(result) = result.clone() {
+            return result;
+        }
+        result = job
+            .ready
+            .wait(result)
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+    }
+}
+
+fn fetch_artwork(url: &str) -> ArtworkFetchResult {
+    if !cacheable_artwork_url(url) {
+        return fetch_artwork_uncached(url);
+    }
+    let (job, leader) = {
+        let mut cache = ARTWORK_CACHE.lock().map_err(|e| e.to_string())?;
+        if let Some(bytes) = cache.get(url) {
+            return Ok(bytes);
+        }
+        if let Some(existing) = cache.jobs.get(url) {
+            (existing.clone(), false)
+        } else {
+            let job = std::sync::Arc::new(ArtworkJob::new());
+            cache.jobs.insert(url.to_string(), job.clone());
+            (job, true)
+        }
+    };
+
+    if !leader {
+        return wait_for_artwork_job(&job);
+    }
+
+    let _cleanup = ArtworkJobCleanup {
+        key: url.to_string(),
+        job: job.clone(),
+    };
+    let result = fetch_artwork_uncached(url);
+    if let Ok(bytes) = result.as_ref() {
+        if let Ok(mut cache) = ARTWORK_CACHE.lock() {
+            cache.insert(url.to_string(), bytes.clone());
+        }
+    }
+    *job.result
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(result.clone());
+    job.ready.notify_all();
+    result
 }
 
 type LyricsResult = Result<Option<Vec<LrcLine>>, String>;
@@ -2469,7 +2644,7 @@ fn update_tray(state: &AppState, np: &NowPlaying, energy: &EnergyUpdate) {
             let url = art_url.clone();
             std::thread::spawn(move || {
                 let art = fetch_artwork(&url).ok().and_then(|bytes| {
-                    let img = image::load_from_memory(&bytes).ok()?;
+                    let img = image::load_from_memory(bytes.as_slice()).ok()?;
                     let accent = noctbeat_core::palette::extract_palette_image(&img).dominant;
                     let side = img.width().min(img.height());
                     let cropped = image::imageops::crop_imm(
@@ -3877,6 +4052,53 @@ mod tests {
         assert_eq!(catalog_video_score("Get Lucky", "Get Lucky"), 3);
         assert!(catalog_video_score("Get Lucky (Radio Edit)", "Get Lucky") >= 2);
         assert_eq!(catalog_video_score("One More Time", "Get Lucky"), 0);
+    }
+
+    #[test]
+    fn artwork_byte_cache_evicts_lru_to_stay_bounded() {
+        let mut cache = ArtworkBytesCache::new();
+        let chunk = std::sync::Arc::new(vec![1u8; 3 * 1024 * 1024]);
+        cache.insert("a".into(), chunk.clone());
+        cache.insert("b".into(), chunk.clone());
+        assert!(cache.get("a").is_some());
+        cache.insert("c".into(), chunk);
+
+        assert!(cache.entries.contains_key("a"));
+        assert!(!cache.entries.contains_key("b"));
+        assert!(cache.entries.contains_key("c"));
+        assert!(cache.total_bytes <= ARTWORK_CACHE_MAX_BYTES);
+    }
+
+    #[test]
+    fn artwork_byte_cache_replacement_does_not_double_count() {
+        let mut cache = ArtworkBytesCache::new();
+        cache.insert("a".into(), std::sync::Arc::new(vec![1u8; 100]));
+        cache.insert("a".into(), std::sync::Arc::new(vec![1u8; 200]));
+        assert_eq!(cache.total_bytes, 200);
+    }
+
+    #[test]
+    fn oversized_artwork_is_shared_in_flight_but_not_retained() {
+        let mut cache = ArtworkBytesCache::new();
+        cache.insert(
+            "huge".into(),
+            std::sync::Arc::new(vec![1u8; ARTWORK_CACHE_MAX_BYTES + 1]),
+        );
+        assert!(cache.entries.is_empty());
+        assert_eq!(cache.total_bytes, 0);
+    }
+
+    #[test]
+    fn mutable_file_artwork_bypasses_the_byte_cache() {
+        let dir = std::env::temp_dir().join(format!("noctbeat-art-file-{}", now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("cover.bin");
+        std::fs::write(&path, b"one").unwrap();
+        let url = format!("file://{}", path.display());
+        assert_eq!(fetch_artwork(&url).unwrap().as_slice(), b"one");
+        std::fs::write(&path, b"two").unwrap();
+        assert_eq!(fetch_artwork(&url).unwrap().as_slice(), b"two");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
