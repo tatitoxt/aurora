@@ -560,10 +560,13 @@ impl RodioOut {
 
 impl AudioOut for RodioOut {
     fn open(&self, path: &str) -> Result<Option<u64>, String> {
-        self.disarm();
+        // Decode before disarming: a corrupt or missing file must leave
+        // an in-flight crossfade untouched, so atomic queue replacement
+        // (`play_new_queue`) genuinely disturbs nothing on failure.
         let file = File::open(path).map_err(|e| format!("open {path}: {e}"))?;
         let decoder = Decoder::try_from(file).map_err(|e| e.to_string())?;
         let dur = decoder.total_duration().map(|d| d.as_millis() as u64);
+        self.disarm();
         let mut guard = self.inner.lock().map_err(|e| e.to_string())?;
         let inner = guard.as_mut().ok_or("no audio device")?;
         inner.player.clear();
