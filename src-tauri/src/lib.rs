@@ -7,7 +7,8 @@ use noctbeat_core::licensing::{LicenseClient, LicenseState, UreqHttp};
 use noctbeat_core::listen::{self, SyncAction};
 use noctbeat_core::lyrics::{active_line, LrcLine, LrclibClient, LyricsCache};
 use noctbeat_core::media::{
-    now_ms, Control, DemoSource, NowPlaying, NowPlayingSource, PlaybackStatus, Track,
+    now_ms, sanitize_playback_rate, Control, DemoSource, NowPlaying, NowPlayingSource,
+    PlaybackStatus, Track,
 };
 use noctbeat_core::palette::{extract_palette_bytes, Palette, Rgb};
 use noctbeat_core::player::{LocalPlayer, QueueItem, RepeatMode};
@@ -2708,14 +2709,18 @@ fn converge_listen_index(
     current_track_id: &str,
     position_ms: u64,
     playing: bool,
+    playback_rate: f32,
 ) {
+    let previous_speed = player.speed();
+    player.set_speed(playback_rate);
     let should_play = player
         .queue()
         .get(index)
         .map(|it| it.track.id != current_track_id)
         .unwrap_or(false);
-    if should_play {
-        let _ = player.play_index(index);
+    if should_play && player.play_index(index).is_err() {
+        player.set_speed(previous_speed);
+        return;
     }
     let _ = player.seek(position_ms);
     if !playing && player.status() == PlaybackStatus::Playing {
@@ -2809,8 +2814,17 @@ fn apply_listen_sync(app: &tauri::AppHandle, state: &State<AppState>, local: &No
                 })
             });
             if let Some(i) = idx {
+                capture_listen_speed(state);
+                let playback_rate = sanitize_playback_rate(bcast.np.playback_rate);
                 if let Ok(mut player) = state.player.lock() {
-                    converge_listen_index(&mut player, i, &current_track_id, position_ms, playing);
+                    converge_listen_index(
+                        &mut player,
+                        i,
+                        &current_track_id,
+                        position_ms,
+                        playing,
+                        playback_rate,
+                    );
                 }
                 if let Ok(mut m) = state.listen_missing.lock() {
                     if m.as_deref() == Some(key.as_str()) {
@@ -2834,6 +2848,7 @@ fn apply_listen_sync(app: &tauri::AppHandle, state: &State<AppState>, local: &No
                     }
                     let scan_app = app.clone();
                     let scan_key = key.clone();
+                    let scan_playback_rate = sanitize_playback_rate(bcast.np.playback_rate);
                     tauri::async_runtime::spawn_blocking(move || {
                         let state = scan_app.state::<AppState>();
                         let st = state.inner();
@@ -2868,9 +2883,14 @@ fn apply_listen_sync(app: &tauri::AppHandle, state: &State<AppState>, local: &No
                             .as_ref()
                             .map(|b| b.np.status == PlaybackStatus::Playing)
                             .unwrap_or(playing);
+                        let live_playback_rate = latest
+                            .as_ref()
+                            .map(|b| sanitize_playback_rate(b.np.playback_rate))
+                            .unwrap_or(scan_playback_rate);
                         let mut added = false;
                         match item {
                             Some(it) if still_wanted => {
+                                capture_listen_speed(&state);
                                 if let Ok(mut player) = st.player.lock() {
                                     let existing = player.queue().iter().position(|q| {
                                         listen::norm(&q.track.title) == want.0
@@ -2898,6 +2918,7 @@ fn apply_listen_sync(app: &tauri::AppHandle, state: &State<AppState>, local: &No
                                         &current_id,
                                         live_position_ms,
                                         live_playing,
+                                        live_playback_rate,
                                     );
                                     if let Ok(mut m) = st.listen_missing.lock() {
                                         if m.as_deref() == Some(scan_key.as_str()) {
