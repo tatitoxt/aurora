@@ -141,6 +141,11 @@ impl AudioOut for NullAudio {
 /// play; the item stays queued for a retry.
 pub type PathResolver = Box<dyn Fn(&QueueItem) -> Result<String, String> + Send + Sync>;
 
+/// Slowest playback speed exposed to users and desktop integrations.
+pub const MIN_SPEED: f32 = 0.5;
+/// Fastest playback speed exposed to users and desktop integrations.
+pub const MAX_SPEED: f32 = 2.0;
+
 /// Player state machine: queue + transport, delegating I/O to `AudioOut`.
 pub struct LocalPlayer {
     audio: std::sync::Arc<dyn AudioOut>,
@@ -225,7 +230,11 @@ impl LocalPlayer {
     /// Playback speed multiplier, clamped to a sane musical range
     /// (0.5–2.0 covers slowed/nightcore territory).
     pub fn set_speed(&mut self, speed: f32) {
-        self.speed = speed.clamp(0.5, 2.0);
+        self.speed = if speed.is_finite() {
+            speed.clamp(MIN_SPEED, MAX_SPEED)
+        } else {
+            1.0
+        };
         self.audio.set_speed(self.speed);
     }
 
@@ -940,6 +949,9 @@ mod tests {
         assert_eq!(p.speed(), 2.0);
         p.set_speed(0.1);
         assert_eq!(p.speed(), 0.5);
+        p.set_speed(f32::NAN);
+        assert_eq!(p.speed(), 1.0);
+        assert_eq!(p.snapshot().playback_rate, 1.0);
     }
 
     #[test]
