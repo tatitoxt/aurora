@@ -5,6 +5,17 @@ import Palette, { fuzzy, openPalette } from "../Palette";
 
 afterEach(cleanup);
 
+describe("Palette lazy activation", () => {
+  it("can mount already open for the first lazy activation", () => {
+    render(
+      <MemoryRouter>
+        <Palette initialOpen />
+      </MemoryRouter>,
+    );
+    expect(screen.getByPlaceholderText("Type a command or search tracks…")).toBeInTheDocument();
+  });
+});
+
 describe("Palette keyboard input", () => {
   it("does not run commands while an IME composition is active", async () => {
     render(

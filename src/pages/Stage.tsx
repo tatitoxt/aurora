@@ -79,7 +79,7 @@ import {
 import { useLocation, useNavigate } from "react-router-dom";
 import ShareCard, { SHARE_EVENT } from "../ShareCard";
 import AmbientBg from "../AmbientBg";
-import { openPalette } from "../Palette";
+import { openPalette } from "../paletteBus";
 import { StickerLayer } from "../Stickers";
 import { useTrackLyrics } from "../useTrackLyrics";
 import { useNowPlayingLive, useNowPlayingMeta } from "../useNowPlayingMeta";
