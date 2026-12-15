@@ -5,6 +5,12 @@
 // sends back by clicking the site's own controls.
 
 const SEND_MS = 1500;
+// Near a track's end the heartbeat is too slow for time-critical commands:
+// the end-of-track sleep timer pauses preemptively inside the final 800ms,
+// and a queued toggle waiting for a 1.5s routine report would arrive after
+// the provider already advanced. Poll fast only in that window.
+const NEAR_END_MS = 3000;
+const FAST_POLL_MS = 250;
 const TAB_ID = crypto.randomUUID();
 const browserRuntime = globalThis.browser?.runtime ?? globalThis.chrome?.runtime;
 const host = location.hostname.replace(/^www\./, "");
@@ -280,6 +286,32 @@ function tick() {
   });
 }
 
+function tickDelay(el) {
+  if (
+    el &&
+    !el.paused &&
+    !el.ended &&
+    isFinite(el.duration) &&
+    el.duration > 0 &&
+    (el.duration - el.currentTime) * 1000 < NEAR_END_MS
+  ) {
+    return FAST_POLL_MS;
+  }
+  return SEND_MS;
+}
+
+function scheduleTick() {
+  setTimeout(() => {
+    try {
+      tick();
+    } finally {
+      // Self-scheduling (not setInterval) so the cadence adapts to the
+      // window; a throwing report must not kill the heartbeat chain.
+      scheduleTick();
+    }
+  }, tickDelay(mediaEl()));
+}
+
 // State changes matter before the next 1.5s heartbeat: pause/seek/rate
 // corrections keep the desktop timeline and lyrics aligned, while buffering
 // tells the app not to trust forward extrapolation for long. Media events do
@@ -313,6 +345,6 @@ if (!globalThis.__NOCTBEAT_TEST__) {
     document.addEventListener(type, reportPlaybackEvent, true);
   }
 
-  setInterval(tick, SEND_MS);
+  scheduleTick();
   tick();
 }

@@ -6,10 +6,11 @@ type ContentApi = {
   run: (cmd: string) => void;
   mediaEl: () => HTMLMediaElement | null;
   reportPlaybackEvent: (ev: { target: EventTarget; type: string }) => void;
+  tickDelay: (el: HTMLMediaElement | null) => number;
 };
 
 function loadContent(): ContentApi {
-  return new Function(`${source}; return { collect, mediaEl, reportPlaybackEvent, run };`)() as ContentApi;
+  return new Function(`${source}; return { collect, mediaEl, reportPlaybackEvent, run, tickDelay };`)() as ContentApi;
 }
 
 function media(
@@ -116,5 +117,15 @@ describe("Noctbeat Bridge media selection", () => {
     const api = loadContent();
     api.reportPlaybackEvent({ target: passive, type: "canplay" });
     expect(api.mediaEl()).toBe(progressed);
+  });
+
+  it("polls fast only while a playing track nears its end", () => {
+    const api = loadContent();
+    const nearEnd = media("audio", { paused: false, currentTime: 178, duration: 180 });
+    expect(api.tickDelay(nearEnd)).toBe(250);
+    const midTrack = media("audio", { paused: false, currentTime: 30, duration: 180 });
+    expect(api.tickDelay(midTrack)).toBe(1500);
+    const pausedNearEnd = media("audio", { paused: true, currentTime: 178, duration: 180 });
+    expect(api.tickDelay(pausedNearEnd)).toBe(1500);
   });
 });
