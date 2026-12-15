@@ -1279,6 +1279,10 @@ button.fs__extdl { padding: 0; border: 0; background: none; font: inherit; font-
 }
 .art__back:hover { color: var(--text); }
 .art__heroBody { position: relative; display: flex; flex-direction: column; gap: 2px; }
+/* The action pills are absolutely pinned to the hero's bottom-right, in
+   the same strip the flex-end hero text occupies. Lifting the text block
+   clear of the pills (16px offset + ~28px height) keeps long artist names from sliding under the buttons. */
+.art__hero:has(.art__actions) .art__heroBody { margin-bottom: 48px; }
 .art__kicker {
   font-size: 9px; letter-spacing: .3em; text-transform: uppercase;
   color: rgba(242,242,245,.55);
