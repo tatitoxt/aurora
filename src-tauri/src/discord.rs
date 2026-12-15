@@ -176,6 +176,7 @@ mod tests {
             status,
             position_ms: pos_ms,
             playback_rate: 1.0,
+            progressing: true,
             source_position_ms: None,
             source: "test".into(),
             updated_at_ms: 0,

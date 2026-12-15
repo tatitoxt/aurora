@@ -52,7 +52,7 @@ impl Broadcast {
     /// Host position extrapolated to "now" on the follower.
     pub fn position_ms(&self) -> u64 {
         let mut pos = self.np.position_ms;
-        if self.np.status == PlaybackStatus::Playing {
+        if self.np.status == PlaybackStatus::Playing && self.np.progressing {
             if let Some(t) = self.received_at {
                 let rate = sanitize_playback_rate(self.np.playback_rate);
                 pos += (t.elapsed().as_millis() as f32 * rate).round() as u64;
@@ -121,6 +121,8 @@ fn snapshot_dirty(old: &NowPlaying, new: &NowPlaying) -> bool {
         || old.track != new.track
         || old.status != new.status
         || old.position_ms != new.position_ms
+        || old.playback_rate != new.playback_rate
+        || old.progressing != new.progressing
 }
 
 fn publish_shared(shared: &Arc<Mutex<HostShared>>, np: &NowPlaying) {
@@ -1114,6 +1116,7 @@ mod tests {
             status,
             position_ms: pos,
             playback_rate: 1.0,
+            progressing: true,
             source_position_ms: None,
             source: "test".into(),
             updated_at_ms: 0,
@@ -1138,6 +1141,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(older.playback_rate, 1.0);
+        assert!(older.progressing);
     }
 
     #[test]
@@ -1159,6 +1163,25 @@ mod tests {
         invalid.np.playback_rate = f32::NAN;
         invalid.received_at = Some(Instant::now() - Duration::from_secs(2));
         assert!((11_900..=12_100).contains(&invalid.position_ms()));
+    }
+
+    #[test]
+    fn broadcast_position_holds_while_source_is_not_progressing() {
+        let mut buffering = b(np("A", "X", 10_000, PlaybackStatus::Playing));
+        buffering.np.progressing = false;
+        buffering.received_at = Some(Instant::now() - Duration::from_secs(2));
+        assert_eq!(buffering.position_ms(), 10_000);
+    }
+
+    #[test]
+    fn snapshot_dirty_includes_rate_and_progression() {
+        let base = np("A", "X", 10_000, PlaybackStatus::Playing);
+        let mut rate = base.clone();
+        rate.playback_rate = 0.5;
+        assert!(snapshot_dirty(&base, &rate));
+        let mut stalled = base.clone();
+        stalled.progressing = false;
+        assert!(snapshot_dirty(&base, &stalled));
     }
 
     #[test]
