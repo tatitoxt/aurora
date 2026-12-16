@@ -37,7 +37,10 @@ test("play next and add to queue reorder the queue without duplicating", async (
   await menu.getByRole("button", { name: "Add to queue" }).click();
   await expect(menu).toHaveCount(0);
   await expect
-    .poll(async () => (await titles()).at(-1) ?? "")
+    .poll(async () => {
+      const ts = await titles();
+      return ts[ts.length - 1] ?? "";
+    })
     .toContain("Starboy");
   expect((await titles()).filter((t) => t.includes("Starboy"))).toHaveLength(1);
 
