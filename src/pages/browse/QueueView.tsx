@@ -2,9 +2,9 @@ import { Fragment, type Dispatch, type SetStateAction } from "react";
 import { useT } from "../../i18n";
 import { bridge, type QueueState } from "../../bridge";
 import { formatTime } from "../../lib";
-import { Art } from "./bits";
-import { LIST_PAGE_SIZE } from "./types";
-import { X } from "@phosphor-icons/react";
+import { Art, EmptyState } from "./bits";
+import { LIST_PAGE_SIZE, type View } from "./types";
+import { Queue as QueueIcon, X } from "@phosphor-icons/react";
 
 /** Up-next queue: save/clear tools, rows with drag-reorder,
     right-click menu hooks, and the now-playing/next-in-queue section
@@ -24,6 +24,7 @@ export default function QueueView({
   fail,
   listLimit,
   listEndRef,
+  go,
 }: {
   queue: QueueState;
   playing: boolean;
@@ -39,6 +40,7 @@ export default function QueueView({
   fail: (e: unknown) => void;
   listLimit: number;
   listEndRef: React.Ref<HTMLDivElement>;
+  go: (v: View) => void;
 }) {
   const t = useT();
   // Include one row after the cursor so the “next in queue” marker never
@@ -181,7 +183,13 @@ export default function QueueView({
     })}
     {queue.items.length > visibleCount && <div ref={listEndRef} aria-hidden />}
     {queue.items.length === 0 && (
-      <span className="brw__empty">{t("lib.queueEmpty")}</span>
+      <EmptyState
+        icon={<QueueIcon size={22} />}
+        title={t("brw.emptyQueueTitle")}
+        hint={t("lib.queueEmpty")}
+        action={t("brw.emptyCta")}
+        onAction={() => go("search")}
+      />
     )}
   </div>
 </>

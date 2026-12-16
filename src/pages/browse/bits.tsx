@@ -35,6 +35,33 @@ export function Art({ url, icon }: { url?: string; icon?: React.ReactNode }) {
   );
 }
 
+/** Guided empty state: icon chip, title, hint and one action. An empty
+    screen is an invitation to act — never just a label. */
+export function EmptyState({
+  icon,
+  title,
+  hint,
+  action,
+  onAction,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  hint: string;
+  action?: string;
+  onAction?: () => void;
+}) {
+  return (
+    <div className="empty">
+      <span className="empty__icon" aria-hidden>{icon}</span>
+      <span className="empty__title">{title}</span>
+      <span className="empty__hint">{hint}</span>
+      {action && onAction && (
+        <button className="empty__cta" onClick={onAction}>{action}</button>
+      )}
+    </div>
+  );
+}
+
 export const hueOf = (s: string) => {
   let h = 0;
   for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360;

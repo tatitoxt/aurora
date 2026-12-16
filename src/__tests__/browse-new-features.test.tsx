@@ -201,6 +201,7 @@ describe("playlist row actions", () => {
         removePlTrack={removePlTrack}
         listLimit={50}
         listEndRef={{ current: null }}
+        go={() => {}}
         setCtx={() => {}}
         setDlg={() => {}}
         deletePlaylistNow={() => {}}
@@ -278,6 +279,7 @@ describe("playlist row actions", () => {
           fail={() => {}}
           listLimit={50}
           listEndRef={{ current: null }}
+        go={() => {}}
         />,
       );
       const open = screen.getByRole("button", { name: "One — Artist" });
@@ -315,6 +317,7 @@ describe("playlist row actions", () => {
           fail={() => {}}
           listLimit={200}
           listEndRef={{ current: null }}
+        go={() => {}}
         />,
       );
 
@@ -345,6 +348,7 @@ describe("playlist row actions", () => {
       setDlg: () => {},
       fail: () => {},
       listEndRef: { current: null },
+      go: () => {},
     } as const;
     const view = render(<QueueView {...props} listLimit={200} />);
     expect(document.querySelectorAll(".lib__rowhit")).toHaveLength(400);
@@ -383,6 +387,7 @@ describe("playlist row actions", () => {
         flash={() => {}}
         fail={() => {}}
         listEndRef={{ current: null }}
+        go={() => {}}
       />,
     );
     const open = screen.getByRole("button", { name: "One — Artist" });

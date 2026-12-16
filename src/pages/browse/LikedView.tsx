@@ -1,7 +1,8 @@
 import { useT } from "../../i18n";
 import { bridge, type PlaylistFile } from "../../bridge";
 import { formatTime } from "../../lib";
-import { Art } from "./bits";
+import { Art, EmptyState } from "./bits";
+import type { View } from "./types";
 import { Heart, MagnifyingGlass, Plus, Shuffle, X } from "@phosphor-icons/react";
 import type { FavEntry } from "../../favs";
 
@@ -22,6 +23,7 @@ export default function LikedView({
   flash,
   fail,
   listEndRef,
+  go,
 }: {
   liked: FavEntry[];
   playLiked: (e: FavEntry) => void;
@@ -37,6 +39,7 @@ export default function LikedView({
   flash: (msg: string) => void;
   fail: (e: unknown) => void;
   listEndRef: React.Ref<HTMLDivElement>;
+  go: (v: View) => void;
 }) {
   const t = useT();
   return (
@@ -84,7 +87,15 @@ export default function LikedView({
       </span>
     </div>
   )}
-  {liked.length === 0 && <span className="brw__empty">{t("lib.likedEmpty")}</span>}
+  {liked.length === 0 && (
+    <EmptyState
+      icon={<Heart size={22} />}
+      title={t("brw.emptyLikedTitle")}
+      hint={t("lib.likedEmpty")}
+      action={t("brw.emptyCta")}
+      onAction={() => go("search")}
+    />
+  )}
   <div className="lib">
     {likedShown.slice(0, listLimit).map((e) => (
       <div
