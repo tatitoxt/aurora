@@ -44,6 +44,7 @@ export default function LikedView({
   const t = useT();
   return (
 <>
+  {liked.length > 0 && (
   <button className="lib__hero" onClick={() => liked[0] && playLiked(liked[0])}>
     <span className="lib__heroicon">
       <Heart weight="fill" />
@@ -58,6 +59,7 @@ export default function LikedView({
       ▶
     </span>
   </button>
+  )}
   {liked.length > 0 && (
     <div className="brw__qtools">
       <span className="seg seg--ghost">

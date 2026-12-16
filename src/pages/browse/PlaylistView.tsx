@@ -134,6 +134,8 @@ export default function PlaylistView({
       </span>
     </span>
     <span className="seg seg--ghost">
+      {plTracks.length > 0 && (
+      <>
       <button
         title={t("fs.shuffle")}
         onClick={() => {
@@ -158,6 +160,8 @@ export default function PlaylistView({
       >
         <Play weight="fill" /> {t("brw.playAll")}
       </button>
+      </>
+      )}
       <button
         title={t("lib.rename")}
         onClick={() => {

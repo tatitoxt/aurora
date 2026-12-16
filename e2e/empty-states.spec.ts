@@ -14,6 +14,8 @@ test("empty liked view guides into search with one action", async ({ page }) => 
   await expect(empty.locator(".empty__title")).toContainText("Songs you like will live here");
   await expect(empty.locator(".empty__hint")).toContainText("Tap the heart");
   await expect(empty.locator(".empty__icon")).toBeVisible();
+  // No dead play affordance: the hero hides until there is something to play.
+  await expect(page.locator(".lib__hero")).toHaveCount(0);
   await empty.getByRole("button", { name: "Find music" }).click();
   await expect(page.locator(".srch, [class*=srch]").first()).toBeVisible();
   await expect(page.getByText("Browse all")).toBeVisible();
