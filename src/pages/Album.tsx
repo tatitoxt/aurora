@@ -56,6 +56,17 @@ export default function Album() {
     bridge.playItems(items, index).catch((e) => setError(String(e)));
   };
 
+  /* Album-level queue gestures: line the whole album up without giving
+     up whatever is playing — same as the per-track context menu, times N. */
+  const lineUp = (next: boolean) => {
+    setError("");
+    const paths = items
+      .map((i) => i.path)
+      .filter((p) => p && !/^(remote:|https?:)/i.test(p));
+    if (paths.length === 0) return;
+    bridge.queueLineUp(paths, next).catch((e) => setError(String(e)));
+  };
+
   return (
     <div className="glass art">
       <ArtBackdrop src={heroArt ? arts[heroArt] : undefined} />
@@ -79,9 +90,27 @@ export default function Album() {
           </span>
         </div>
         {items.length > 0 && (
-          <button className="art__playAll" onClick={() => play(0)}>
-            ▸ {t("brw.play")}
-          </button>
+          <span className="art__actions">
+            <button className="art__playAll" onClick={() => play(0)}>
+              ▸ {t("brw.play")}
+            </button>
+            <button
+              className="art__radio"
+              title={t("brw.playNext")}
+              aria-label={t("brw.playNext")}
+              onClick={() => lineUp(true)}
+            >
+              {t("brw.playNext")}
+            </button>
+            <button
+              className="art__radio"
+              title={t("brw.addToQueue")}
+              aria-label={t("brw.addToQueue")}
+              onClick={() => lineUp(false)}
+            >
+              {t("brw.addToQueue")}
+            </button>
+          </span>
         )}
         {covers.length > 1 && (
           <div className="art__collage" aria-hidden>
