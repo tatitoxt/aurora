@@ -6,16 +6,21 @@ A light desktop music player and visual stage: browse and play your local librar
 
 ## Features
 
-- **Browse** — Spotify-style Home and Search with local history, top tracks/artists, artist pages, album pages, category shelves and catalog search powered by Apple's public metadata API.
-- **Local playback** — scans mp3/flac/ogg/m4a/aac/wav, queues files and plays them through the in-app rodio engine with seek, volume, speed, shuffle, repeat and crossfade.
+- **Browse** — Spotify-style Home and Search with local history, top tracks/artists, artist pages, album pages, category shelves and catalog search powered by Apple's public metadata API. Search surfaces your own library first, ahead of provider results.
+- **Local playback** — scans mp3/flac/ogg/m4a/aac/wav, queues files and plays them through the in-app rodio engine with seek, volume, speed, shuffle, repeat and crossfade. The library watches the music folder and refreshes itself when files change on disk; unreadable tracks are skipped instead of stopping playback.
+- **Queue control** — Play next / Add to queue from any track's context menu, with real priority under shuffle; drag-reorder, multi-select ranges and one-click save as `.m3u8`.
+- **Radio** — start a radio from any track or artist page: seeded by listening affinity, it continues through your library avoiding recent repeats and hidden songs.
+- **Daily Mixes** — up to four per-artist mixes on Home, rebuilt from your listening each day with a deterministic shuffle.
 - **Noctbeat Bridge** — a small browser extension reports what is playing in the user's own YouTube/YouTube Music, Spotify, SoundCloud, Apple Music, Tidal or Amazon Music tab, and sends transport controls back to that tab. No OAuth and no stream extraction.
 - **Premium visual surfaces** — fullscreen Stage with immersive synced lyrics and video backdrop, floating glass HUD, and a desktop lyrics overlay. Free users keep Browse, library, playlists and local playback.
 - **Lyrics** — LRCLIB lookup with a local cache, line and karaoke presentations, and multiple lyric animations.
-- **Playlists** — reorder and remove queue items, save as `.m3u8`, import `.m3u/.pls/.xspf`, rename/delete playlists and drag & drop local files or folders.
+- **Playlists** — reorder and remove playlist items, import `.m3u/.pls/.xspf`, rename/delete playlists and drag & drop local files or folders.
+- **Private listening** — a private session pauses history, stats, Wrapped and Discord Rich Presence until you turn it off. Hidden songs stay out of radio, autoplay and mixes but still play when you choose them.
 - **Listen with friends** — host a LAN or web-relay session and share a short code; followers mirror track, position and play/pause when they have the song available. No accounts.
 - **Library + stats** — liked tracks, play history, top tracks/artists, recent plays and a monthly Wrapped page, all stored locally.
 - **Desktop integration** — global media keys where supported, MPRIS2 on Linux, tray transport controls with a live cover icon, notifications, resume-on-launch and consented auto-updates.
-- **Sound + personalization** — 5-band EQ presets, sound effects, output-device picker, crossfade, sleep timer, themes/accent colors and nine UI languages.
+- **Sound + personalization** — 5-band EQ presets, sound effects, output-device picker, configurable crossfade, sleep timer in minutes or end-of-track (local playback and browser providers alike), themes/accent colors and nine UI languages.
+- **Transparency** — a storage & privacy section in Settings shows exactly what the app keeps on the device, with per-category clearing.
 - **Portability + support** — versioned settings backup/export-import and a privacy-redacted diagnostics copy. License keys, emails, file paths and session bearer material are not included in diagnostics.
 
 ## Content and third-party services
