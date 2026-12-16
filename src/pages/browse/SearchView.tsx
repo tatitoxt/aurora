@@ -74,17 +74,26 @@ export default function SearchView({
      untagged files ("Unknown artist") never form an artist row. */
   const artistMatches = useMemo(() => {
     if (needle === "") return [];
-    const counts = new Map<string, number>();
+    /* Group case-insensitively — the artist page matches tags the same
+       way — and display the casing the library uses most. */
+    const groups = new Map<string, Map<string, number>>();
     queue.items.forEach((it) => {
       const a = it.track.artist.trim();
       if (a === "" || a.toLowerCase() === "unknown artist") return;
       if (!a.toLowerCase().includes(needle)) return;
-      counts.set(a, (counts.get(a) ?? 0) + 1);
+      const key = a.toLowerCase();
+      const variants = groups.get(key) ?? new Map<string, number>();
+      variants.set(a, (variants.get(a) ?? 0) + 1);
+      groups.set(key, variants);
     });
-    return [...counts.entries()]
-      .sort((x, y) => y[1] - x[1])
-      .slice(0, 2)
-      .map(([name, n]) => ({ name, n }));
+    return [...groups.values()]
+      .map((variants) => {
+        const ranked = [...variants.entries()].sort((x, y) => y[1] - x[1]);
+        const n = ranked.reduce((acc, [, c]) => acc + c, 0);
+        return { name: ranked[0][0], n };
+      })
+      .sort((x, y) => y.n - x.n)
+      .slice(0, 2);
   }, [needle, queue.items]);
   const showSongs = needle !== "" && (sFilter === "all" || sFilter === "songs");
   const showArtists = needle !== "" && (sFilter === "all" || sFilter === "artists");
