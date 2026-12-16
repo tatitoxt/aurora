@@ -275,9 +275,8 @@ export default function CtxMenu({
       !/^(remote:|https?:)/i.test(queue.items[ctx.index]?.path ?? "") && (
         <button
           onClick={() => {
-            const it = queue.items[ctx.index];
             setCtx(null);
-            if (it) bridge.queueLineUp([it.path], true).catch(fail);
+            void bridge.queuePromote(ctx.index, true).catch(fail);
           }}
         >
           {t("brw.playNext")}
@@ -287,9 +286,8 @@ export default function CtxMenu({
       !/^(remote:|https?:)/i.test(queue.items[ctx.index]?.path ?? "") && (
         <button
           onClick={() => {
-            const it = queue.items[ctx.index];
             setCtx(null);
-            if (it) bridge.queueLineUp([it.path], false).catch(fail);
+            void bridge.queuePromote(ctx.index, false).catch(fail);
           }}
         >
           {t("brw.addToQueue")}

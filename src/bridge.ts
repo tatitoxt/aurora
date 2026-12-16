@@ -945,6 +945,25 @@ export const bridge = {
     if (isTauri()) return invokeCmd<number>("enqueue_files", { paths });
     return Promise.resolve(paths.length);
   },
+  queuePromote: (index: number, next: boolean): Promise<null> => {
+    if (isTauri()) return invokeCmd<null>("queue_promote", { index, next });
+    if (index === mock.index) return Promise.resolve(null);
+    const len = mock.playlist.length;
+    if (index >= len) return Promise.resolve(null);
+    if (next) {
+      /* Mirror the backend: remove-then-insert right after the cursor. */
+      const [it] = mock.playlist.splice(index, 1);
+      if (index < mock.index) mock.index -= 1;
+      const target = mock.index + 1;
+      mock.playlist.splice(target, 0, it);
+    } else {
+      const [it] = mock.playlist.splice(index, 1);
+      if (index < mock.index) mock.index -= 1;
+      mock.playlist.push(it);
+    }
+    emitMockQueueMutation();
+    return Promise.resolve(null);
+  },
   queueLineUp: (paths: string[], next: boolean): Promise<number> => {
     if (isTauri()) return invokeCmd<number>("queue_line_up", { paths, next });
     let added = 0;
