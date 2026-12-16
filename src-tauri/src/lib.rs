@@ -17,6 +17,7 @@ use noctbeat_core::player::{LocalPlayer, QueueItem, RepeatMode};
 
 mod audio;
 mod discord;
+mod library_watch;
 #[cfg(target_os = "linux")]
 mod mpris;
 mod playlists_cmds;
@@ -2415,6 +2416,7 @@ where
     let state = app.state::<AppState>();
     let incoming: Settings;
     let bg_changed;
+    let music_dir_changed;
     {
         let mut guard = state.settings.lock().map_err(|e| e.to_string())?;
         let mut next = build(&guard)?;
@@ -2427,6 +2429,7 @@ where
             preserve_machine_settings(&mut next, &guard);
         }
         bg_changed = guard.transparent_bg != next.transparent_bg;
+        music_dir_changed = guard.music_dir != next.music_dir;
         if defer_disk_write {
             /* Continuous controls (opacity/crossfade sliders) apply in memory
             immediately but would otherwise rewrite settings.json for every
@@ -2438,6 +2441,12 @@ where
         }
         *guard = next.clone();
         incoming = next;
+    }
+    if music_dir_changed {
+        // The library watch keys off the configured folder; moving it must
+        // rewatch rather than keep listening to the old tree, and clearing
+        // it must stop the watch entirely.
+        library_watch::sync(&app);
     }
     sync_hud_window(&app, &incoming);
     sync_desk_lyrics_window(&app, &incoming);
@@ -4340,6 +4349,11 @@ pub fn run() {
             restore_session(&state);
             emit_queue(app.handle(), &state);
             spawn_poller(app.handle());
+            // Keep library browsers live when files are added/removed under
+            // the music folder. Demo mode skips the watch: no real library.
+            if !state.demo {
+                library_watch::sync(app.handle());
+            }
             // First-run zero-config: no music dir configured, ~/Music exists
             // and the queue is empty → seed it from ~/Music in the background
             // so music is on screen before Settings is ever opened.

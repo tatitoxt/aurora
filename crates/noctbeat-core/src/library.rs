@@ -32,6 +32,21 @@ pub fn scan_paths(dir: &Path) -> Vec<PathBuf> {
         };
         for entry in rd.flatten() {
             let p = entry.path();
+            // Hidden entries are never part of the library: dotfiles are
+            // metadata junk (`.DS_Store`, `._*` AppleDouble) or tool state
+            // (`.git`, `.Trash`), and "hidden" is a deliberate signal.
+            // Skipping them also keeps the filesystem watch consistent —
+            // it ignores hidden paths too — and avoids churning a rescan
+            // every time Finder touches `.DS_Store`. The scan root itself
+            // is always honored: the user chose it explicitly.
+            if entry
+                .file_name()
+                .to_str()
+                .map(|n| n.starts_with('.'))
+                .unwrap_or(false)
+            {
+                continue;
+            }
             if p.is_dir() {
                 if let Ok(c) = p.canonicalize() {
                     if seen.insert(c) {
@@ -549,6 +564,24 @@ mod tests {
             .map(|p| p.file_name().unwrap().to_str().unwrap().to_string())
             .collect();
         assert_eq!(names, vec!["a.FLAC", "b.mp3", "c.ogg"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn scan_paths_skips_hidden_entries() {
+        let root = std::env::temp_dir().join(format!("noctbeat-libh-{}", std::process::id()));
+        let hidden_dir = root.join(".hidden");
+        std::fs::create_dir_all(&hidden_dir).unwrap();
+        write(&root, "real.mp3");
+        write(&root, ".hidden.mp3");
+        write(&root, "._appledouble.mp3");
+        write(&hidden_dir, "inside.mp3");
+        let paths = scan_paths(&root);
+        let names: Vec<_> = paths
+            .iter()
+            .map(|p| p.file_name().unwrap().to_str().unwrap().to_string())
+            .collect();
+        assert_eq!(names, vec!["real.mp3"]);
         let _ = std::fs::remove_dir_all(&root);
     }
 
