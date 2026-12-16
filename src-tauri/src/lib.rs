@@ -2873,26 +2873,85 @@ fn open_in_system(url: &str) -> Result<(), String> {
 
 /// Floating HUD pill: borderless, transparent, draggable anywhere, optionally
 /// pinned above other windows. Position persists via the Moved event.
+/// Recreate the player window matching its `tauri.conf.json` definition.
+/// The player is destroyed while the HUD owns the screen — a hidden
+/// webview still holds its full memory footprint, and in mini-player
+/// mode that is pure cost: playback, queue and settings live in the
+/// backend, so a fresh webview rehydrates everything on creation.
+fn ensure_player_window(app: &tauri::AppHandle) -> Option<tauri::WebviewWindow> {
+    if let Some(win) = app.get_webview_window("player") {
+        return Some(win);
+    }
+    let builder = tauri::WebviewWindowBuilder::new(
+        app,
+        "player",
+        tauri::WebviewUrl::App("index.html".into()),
+    )
+    .title("Noctbeat")
+    .inner_size(600.0, 520.0)
+    .min_inner_size(300.0, 480.0)
+    .resizable(true)
+    .decorations(true)
+    .transparent(true)
+    .effects(
+        tauri::window::EffectsBuilder::new()
+            .effects(vec![
+                tauri::window::Effect::Sidebar,
+                tauri::window::Effect::Acrylic,
+                tauri::window::Effect::Blur,
+            ])
+            .state(tauri::window::EffectState::Active)
+            .radius(18.0)
+            .build(),
+    )
+    .always_on_top(false)
+    .skip_taskbar(false);
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .hidden_title(true)
+        .title_bar_style(tauri::TitleBarStyle::Overlay);
+    let win = builder.build().ok()?;
+    // Recreated windows need the same close behavior as the original:
+    // closing hides rather than quits (HUD/tray can reopen).
+    let w2 = win.clone();
+    win.on_window_event(move |event| {
+        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+            api.prevent_close();
+            let _ = w2.hide();
+        }
+    });
+    if let Some(state) = app.try_state::<AppState>() {
+        let transparent = state
+            .settings
+            .lock()
+            .map(|s| s.transparent_bg)
+            .unwrap_or(false);
+        sync_vibrancy(app, transparent);
+    }
+    Some(win)
+}
+
 fn sync_hud_window(app: &tauri::AppHandle, settings: &Settings) {
-    // HUD and player are exclusive surfaces: while the HUD lives, the
-    // player window stays hidden (its transport keeps working — this is
-    // the same playback, just a smaller remote for it).
-    if let Some(win) = app.get_webview_window("hud") {
-        if settings.hud_enabled {
-            let _ = win.set_always_on_top(true);
-            let _ = win.show();
-            if let Some(player) = app.get_webview_window("player") {
-                let _ = player.hide();
-            }
-        } else {
-            let _ = win.close();
-            if let Some(player) = app.get_webview_window("player") {
-                let _ = player.show();
-            }
+    // HUD and player are exclusive surfaces, and exclusivity is enforced
+    // by destruction, not hiding: whichever surface is inactive releases
+    // its webview memory. Ordering invariant — the incoming surface is
+    // created and shown before the outgoing one closes, so the app never
+    // hits zero windows (which would quit it on Linux/Windows).
+    if !settings.hud_enabled {
+        if let Some(player) = ensure_player_window(app) {
+            let _ = player.show();
+        }
+        if let Some(hud) = app.get_webview_window("hud") {
+            let _ = hud.close();
         }
         return;
     }
-    if !settings.hud_enabled {
+    if let Some(hud) = app.get_webview_window("hud") {
+        let _ = hud.set_always_on_top(true);
+        let _ = hud.show();
+        if let Some(player) = app.get_webview_window("player") {
+            let _ = player.close();
+        }
         return;
     }
     let builder = tauri::WebviewWindowBuilder::new(
@@ -2932,9 +2991,9 @@ fn sync_hud_window(app: &tauri::AppHandle, settings: &Settings) {
                 };
             }
         });
-        // The HUD owns the screen now — tuck the player window away.
+        // The HUD owns the screen now — the player releases its webview.
         if let Some(player) = app.get_webview_window("player") {
-            let _ = player.hide();
+            let _ = player.close();
         }
     }
 }
@@ -4200,7 +4259,13 @@ pub fn run() {
 
     let dir = config_dir();
     let settings_path = dir.join("settings.json");
-    let settings = Settings::load(&settings_path);
+    let mut settings = Settings::load(&settings_path);
+    if demo {
+        // Demo mode exists to exercise the full player surface — start
+        // with the player in front, not the mini-player HUD. In-memory
+        // only; nothing is rewritten on disk.
+        settings.hud_enabled = false;
+    }
     // Tag reader drops embedded artwork here for the UI to file://.
     std::env::set_var("NOCTBEAT_ART_DIR", dir.join("art"));
     let rodio = audio::RodioOut::open_named(settings.audio_output.as_deref())
