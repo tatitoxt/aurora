@@ -68,7 +68,7 @@ export default function Album() {
   };
 
   return (
-    <div className="glass art">
+    <div className="glass art art--album">
       <ArtBackdrop src={heroArt ? arts[heroArt] : undefined} />
       <div className="art__hero">
         {heroArt && arts[heroArt] && (
