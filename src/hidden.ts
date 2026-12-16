@@ -25,25 +25,51 @@ function persist() {
   listeners.forEach((cb) => cb(snapshot));
 }
 
+/** Lexically resolve `.`/`..` for comparison only. Playlist entries can
+ * spell the same file as the scan with a different path (`../music/x.mp3`
+ * vs `/music/x.mp3`); hiding must key both forms identically. This never
+ * rewrites anything — unlike parse-time normalization it cannot corrupt
+ * persisted playlists, and in the exotic symlink-before-`..` case it
+ * degrades to a hide miss rather than a wrong playback path. Unresolvable
+ * `..` of relative paths are preserved, not dropped. */
+export function normalizePath(p: string): string {
+  const sep = p.includes("\\") ? "\\" : "/";
+  const isAbs = /^([A-Za-z]:[\\/]|[\\/])/.test(p);
+  const drive = /^[A-Za-z]:/.test(p) ? p.slice(0, 2) : "";
+  const body = drive ? p.slice(2) : p;
+  const out: string[] = [];
+  for (const part of body.split(/[\\/]+/)) {
+    if (part === "" || part === ".") continue;
+    if (part === "..") {
+      if (out.length > 0 && out[out.length - 1] !== "..") out.pop();
+      else if (!isAbs) out.push("..");
+    } else out.push(part);
+  }
+  const root = isAbs ? sep : "";
+  return drive + root + out.join(sep);
+}
+
 /** Current hidden paths for non-React callers (radio/autoplay builders). */
 export function hiddenPaths(): Set<string> {
   return new Set(hidden);
 }
 
 export function isHidden(path: string): boolean {
-  return hidden.has(path);
+  return hidden.has(normalizePath(path));
 }
 
-/** Toggle one path; returns true when the track is now hidden. */
+/** Toggle one path; returns true when the track is now hidden. Keys are
+ * stored normalized so a playlist row and its scan alias hit the same entry. */
 export function toggleHidden(path: string): boolean {
-  if (hidden.has(path)) hidden.delete(path);
-  else hidden.add(path);
+  const key = normalizePath(path);
+  if (hidden.has(key)) hidden.delete(key);
+  else hidden.add(key);
   persist();
-  return hidden.has(path);
+  return hidden.has(key);
 }
 
 export function unhide(path: string) {
-  if (hidden.delete(path)) persist();
+  if (hidden.delete(normalizePath(path))) persist();
 }
 
 export function useHidden(): Set<string> {
@@ -63,5 +89,5 @@ export function filterHidden<T extends { path: string }>(
   items: T[],
   paths: Set<string>,
 ): T[] {
-  return items.filter((it) => !paths.has(it.path));
+  return items.filter((it) => !paths.has(normalizePath(it.path)));
 }
