@@ -187,8 +187,8 @@ export default function QueueView({
         icon={<QueueIcon size={22} />}
         title={t("brw.emptyQueueTitle")}
         hint={t("lib.queueEmpty")}
-        action={t("brw.emptyCta")}
-        onAction={() => go("search")}
+        action={t("brw.emptyCtaLibrary")}
+        onAction={() => go("home")}
       />
     )}
   </div>
