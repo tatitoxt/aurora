@@ -56,3 +56,22 @@ test("library results dedupe repeated paths and respect the playlists filter", a
   await page.waitForTimeout(500);
   await expect(page.locator(".srch__local")).toHaveCount(0);
 });
+
+test("artist and album chips scope away library song rows like catalog songs", async ({ page }) => {
+  await page.goto("http://localhost:4812/#/browse");
+  await page.waitForTimeout(1200);
+  await page.locator(".brw__railsearch").first().click();
+  await page.waitForTimeout(600);
+  const input = page.locator(".srch input, input[type='search'], input").first();
+  await input.fill("dreams");
+  await page.waitForTimeout(1000);
+  await expect(page.locator(".srch__local .lib__rowhit")).toHaveCount(1);
+  // Songs filter keeps them
+  await page.locator(".brw__chips button", { hasText: "Songs" }).first().click();
+  await page.waitForTimeout(400);
+  await expect(page.locator(".srch__local .lib__rowhit")).toHaveCount(1);
+  // Artists filter hides song rows, same as the catalog
+  await page.locator(".brw__chips button", { hasText: "Artists" }).first().click();
+  await page.waitForTimeout(400);
+  await expect(page.locator(".srch__local")).toHaveCount(0);
+});
