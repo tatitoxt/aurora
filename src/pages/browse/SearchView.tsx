@@ -77,7 +77,7 @@ export default function SearchView({
     const counts = new Map<string, number>();
     queue.items.forEach((it) => {
       const a = it.track.artist.trim();
-      if (a === "" || /^unknown/i.test(a)) return;
+      if (a === "" || a.toLowerCase() === "unknown artist") return;
       if (!a.toLowerCase().includes(needle)) return;
       counts.set(a, (counts.get(a) ?? 0) + 1);
     });
