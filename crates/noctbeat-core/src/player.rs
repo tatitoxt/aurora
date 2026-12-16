@@ -663,6 +663,15 @@ impl LocalPlayer {
             if self.queue.is_empty() {
                 return Err("empty queue".into());
             }
+            // Starting the queue on a lined-up track consumes its request —
+            // Play next inserts land at the front, and leaving the entry
+            // pending would replay the track once later requests are
+            // consumed.
+            if let Some(first) = self.queue.first() {
+                if self.priority.front() == Some(&first.path) {
+                    self.priority.pop_front();
+                }
+            }
             return self.play_index(0);
         };
         // Priority candidates — armed fade, explicit Play next, shuffle
@@ -1852,6 +1861,24 @@ mod tests {
         // No current track: shuffle must not jump ahead of initialization.
         p.advance(1).unwrap();
         assert_eq!(p.current_index(), Some(0));
+    }
+
+    #[test]
+    fn starting_queue_on_lined_up_track_consumes_request() {
+        let (mut p, _) = player();
+        p.set_queue(vec![item("a"), item("b"), item("c")]);
+        // Line up "a" before anything plays: insert at front, already
+        // first — then start the queue with Next.
+        p.add_next(item("a"));
+        p.advance(1).unwrap();
+        assert_eq!(p.current_index(), Some(0));
+        // Line up "c", let "a" finish: c plays, then ordinary order —
+        // the consumed "a" must not replay from its stale request.
+        p.add_next(item("c"));
+        p.advance(1).unwrap();
+        assert_eq!(p.tick().track.unwrap().title, "c");
+        p.advance(1).unwrap();
+        assert_eq!(p.tick().track.unwrap().title, "b");
     }
 
     #[test]
