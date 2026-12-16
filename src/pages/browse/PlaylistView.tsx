@@ -204,8 +204,8 @@ export default function PlaylistView({
       icon={<Playlist size={22} />}
       title={t("brw.emptyPlaylistTitle")}
       hint={t("brw.emptyPlaylistHint")}
-      action={t("brw.emptyCta")}
-      onAction={() => go("search")}
+      action={t("brw.emptyCtaLibrary")}
+      onAction={() => go("home")}
     />
   )}
   {plTracks.length > 0 && (
