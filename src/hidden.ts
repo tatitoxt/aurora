@@ -33,7 +33,9 @@ function persist() {
  * degrades to a hide miss rather than a wrong playback path. Unresolvable
  * `..` of relative paths are preserved, not dropped. */
 export function normalizePath(p: string): string {
-  const sep = p.includes("\\") ? "\\" : "/";
+  // Keys canonicalize separators to "/" so a forward-slash Windows playlist
+  // entry and the backslash scan path of the same file compare equal.
+  const sep = "/";
   const isAbs = /^([A-Za-z]:[\\/]|[\\/])/.test(p);
   const drive = /^[A-Za-z]:/.test(p) ? p.slice(0, 2) : "";
   const body = drive ? p.slice(2) : p;

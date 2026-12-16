@@ -13,7 +13,7 @@ import {
 import { branding } from "../branding";
 import { isLinux } from "../lib";
 import { LANG_NAMES, useT, type MsgKey } from "../i18n";
-import { unhide, useHidden } from "../hidden";
+import { normalizePath, unhide, useHidden } from "../hidden";
 import { LYRIC_ANIMS } from "../lyricanim";
 import {
   bridge,
@@ -198,7 +198,9 @@ export default function Settings() {
       .libraryTracks()
       .then((items) => {
         if (!live) return;
-        setHiddenTitles(new Map(items.map((it) => [it.path, it.track.title])));
+        setHiddenTitles(
+          new Map(items.map((it) => [normalizePath(it.path), it.track.title])),
+        );
       })
       .catch(() => {});
     return () => {

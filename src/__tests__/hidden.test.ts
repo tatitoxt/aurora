@@ -75,8 +75,12 @@ describe("normalizePath", () => {
     expect(normalizePath("/../../etc/x.mp3")).toBe("/etc/x.mp3");
   });
 
+  it("canonicalizes windows separators for cross-spelling keys", () => {
+    expect(normalizePath("C:/music/x.mp3")).toBe(normalizePath("C:\\music\\x.mp3"));
+  });
+
   it("keeps windows drives and separators", () => {
-    expect(normalizePath("C:\\lists\\..\\music\\x.mp3")).toBe("C:\\music\\x.mp3");
+    expect(normalizePath("C:\\lists\\..\\music\\x.mp3")).toBe("C:/music/x.mp3");
   });
 });
 
