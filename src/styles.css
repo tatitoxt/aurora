@@ -3837,6 +3837,43 @@ select { color-scheme: dark; }
 }
 
 .settings-shell h2.setghead { margin: 0; }
+/* ---------- guided empty states ---------- */
+/* An empty screen is an invitation to act: centered icon chip, one title,
+   one hint line and a single white CTA (the v2 monochrome accent). */
+.empty {
+  display: flex; flex-direction: column; align-items: center; text-align: center;
+  gap: 6px; padding: var(--sp-5) var(--sp-4) calc(var(--sp-5) + 4px);
+}
+.empty__icon {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 44px; height: 44px; border-radius: var(--r-lg);
+  background: var(--surface-1); border: 1px solid var(--hair);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  color: var(--muted);
+  margin-bottom: var(--sp-1);
+}
+.empty__title {
+  font-size: var(--fs-lg); font-weight: 600; letter-spacing: -0.01em;
+  color: var(--text);
+}
+.empty__hint {
+  font-size: var(--fs-xs); color: var(--muted);
+  max-width: 230px; line-height: 1.5;
+}
+.empty__cta {
+  margin-top: var(--sp-2);
+  border: none; border-radius: var(--r-pill);
+  background: #fff; color: var(--ink);
+  padding: 7px 18px;
+  font-size: var(--fs-xs); font-weight: 600; font-family: inherit; cursor: pointer;
+  transition: transform .12s, opacity .15s;
+}
+.empty__cta:hover { opacity: 0.88; }
+.empty__cta:active { transform: scale(0.97); }
+.empty__cta:focus-visible {
+  outline: 2px solid var(--sys-accent, rgba(255, 255, 255, 0.55));
+  outline-offset: 2px;
+}
 
 /* ---------- settings storage/privacy lists ---------- */
 /* Inset grouped list inside the group card (design system v2, monochrome):

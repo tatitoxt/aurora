@@ -1458,6 +1458,7 @@ export default function Browse() {
             recGroups={recGroups}
             playRecent={playRecent}
             recArt={recArt}
+            go={go}
           />
         )}
         {view === "home" && (
@@ -1495,6 +1496,7 @@ export default function Browse() {
             flash={flash}
             fail={fail}
             listEndRef={listEndRef}
+            go={go}
           />
         )}
 
@@ -1514,6 +1516,7 @@ export default function Browse() {
             fail={fail}
             listLimit={listLimit}
             listEndRef={listEndRef}
+            go={go}
           />
         )}
 
@@ -1553,6 +1556,7 @@ export default function Browse() {
             setShuffle={setShuffle}
             playPlaylist={playPlaylist}
             fail={fail}
+            go={go}
           />
         )}
               {showLyrics && <LyricsPanel close={() => setShowLyrics(false)} />}

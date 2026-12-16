@@ -1,7 +1,8 @@
 import { Fragment } from "react";
 import { useT } from "../../i18n";
-import { Art } from "./bits";
-import { Play } from "@phosphor-icons/react";
+import { Art, EmptyState } from "./bits";
+import type { View } from "./types";
+import { ClockCounterClockwise, Play } from "@phosphor-icons/react";
 import type { PlayRecord } from "../../bridge";
 
 /** Recently played grid, grouped by day (Today / Yesterday / date). */
@@ -10,17 +11,25 @@ export default function RecentView({
   recGroups,
   playRecent,
   recArt,
+  go,
 }: {
   empty: boolean;
   recGroups: { label: string; rows: PlayRecord[] }[];
   playRecent: (r: PlayRecord) => void;
   recArt: (r: PlayRecord) => string | undefined;
+  go: (v: View) => void;
 }) {
   const t = useT();
   return (
 <section className="brw__section">
   {empty && (
-    <span className="brw__empty">{t("brw.noTracks")}</span>
+    <EmptyState
+      icon={<ClockCounterClockwise size={22} />}
+      title={t("brw.emptyRecentTitle")}
+      hint={t("brw.noTracks")}
+      action={t("brw.emptyCta")}
+      onAction={() => go("search")}
+    />
   )}
   {recGroups.map((g) => (
     <Fragment key={g.label}>

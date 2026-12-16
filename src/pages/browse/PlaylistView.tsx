@@ -5,7 +5,7 @@ import {
   type PlaylistTrack,
 } from "../../bridge";
 import { formatTime } from "../../lib";
-import { Art, GenCover } from "./bits";
+import { Art, EmptyState, GenCover } from "./bits";
 import { usePlaylistCovers } from "./covers";
 import {
   CaretDown,
@@ -63,6 +63,7 @@ export default function PlaylistView({
   setShuffle,
   playPlaylist,
   fail,
+  go,
 }: {
   view: View;
   plArt: string | undefined;
@@ -98,6 +99,7 @@ export default function PlaylistView({
   setShuffle: (b: boolean) => void;
   playPlaylist: (p: PlaylistFile, shuffled?: boolean) => void;
   fail: (e: unknown) => void;
+  go: (v: View) => void;
 }) {
   const t = useT();
   const covers = usePlaylistCovers();
@@ -132,6 +134,8 @@ export default function PlaylistView({
       </span>
     </span>
     <span className="seg seg--ghost">
+      {plTracks.length > 0 && (
+      <>
       <button
         title={t("fs.shuffle")}
         onClick={() => {
@@ -156,6 +160,8 @@ export default function PlaylistView({
       >
         <Play weight="fill" /> {t("brw.playAll")}
       </button>
+      </>
+      )}
       <button
         title={t("lib.rename")}
         onClick={() => {
@@ -197,6 +203,15 @@ export default function PlaylistView({
     </span>
   </div>
   {plLoading && <span className="brw__empty">{t("srch.loading")}</span>}
+  {!plLoading && plTracks.length === 0 && (
+    <EmptyState
+      icon={<Playlist size={22} />}
+      title={t("brw.emptyPlaylistTitle")}
+      hint={t("brw.emptyPlaylistHint")}
+      action={t("brw.emptyCtaLibrary")}
+      onAction={() => go("home")}
+    />
+  )}
   {plTracks.length > 0 && (
     <div className="brw__colhead" aria-hidden>
       <span>#</span>
