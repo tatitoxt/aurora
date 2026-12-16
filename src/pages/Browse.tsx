@@ -1408,6 +1408,7 @@ export default function Browse() {
               refresh();
               pushSearch(q);
             }}
+            fail={fail}
           />
         )}
 

@@ -26,6 +26,7 @@ export default function SearchView({
   goAlbum,
   queue,
   onLocalPlayed,
+  fail,
 }: {
   q: string;
   setQ: (s: string) => void;
@@ -42,6 +43,7 @@ export default function SearchView({
   goAlbum: (artist: string, album: string, collectionId?: number) => void;
   queue: QueueState;
   onLocalPlayed: () => void;
+  fail: (e: unknown) => void;
 }) {
   const t = useT();
   const needle = q.trim().toLowerCase();
@@ -151,7 +153,7 @@ export default function SearchView({
     onAlbum={goAlbum}
     filter={sFilter === "playlists" ? "none" : sFilter}
     belowInput={
-      needle !== "" && sFilter !== "playlists" && localMatches.length > 0 ? (
+      needle !== "" && (sFilter === "all" || sFilter === "songs") && localMatches.length > 0 ? (
         <div className="srch__local">
           <span className="srch__h">{t("srch.fromLibrary")}</span>
           <div className="lib lib--playlist">
@@ -163,8 +165,10 @@ export default function SearchView({
                   title={`${m.title} — ${m.artist}`}
                   aria-label={`${m.title} — ${m.artist}`}
                   onClick={() => {
-                    void bridge.playQueueIndex(m.idx);
-                    onLocalPlayed();
+                    void bridge
+                      .playQueueIndex(m.idx)
+                      .then(() => onLocalPlayed())
+                      .catch(fail);
                   }}
                 />
                 <span className="lib__title">{m.title}</span>
