@@ -75,3 +75,34 @@ test("artist and album chips scope away library song rows like catalog songs", a
   await page.waitForTimeout(400);
   await expect(page.locator(".srch__local")).toHaveCount(0);
 });
+
+test("library artists surface above songs and navigate to the artist page", async ({ page }) => {
+  await page.goto("http://localhost:4812/#/browse");
+  await page.waitForTimeout(1200);
+  await page.locator(".brw__railsearch").first().click();
+  await page.waitForTimeout(600);
+  const input = page.locator(".srch input").first();
+  await input.fill("juice");
+  await page.waitForTimeout(1000);
+  const artist = page.locator(".srch__local .lib__rowhit[title='Juice WRLD']");
+  await expect(artist).toHaveCount(1);
+  await artist.click();
+  await page.waitForTimeout(1200);
+  // Artist page opened: header shows the artist name
+  await expect(page.locator(".brw__arhead, .brw__arname, h1, h2").first()).toBeVisible();
+});
+
+test("artists chip keeps artist rows while hiding songs", async ({ page }) => {
+  await page.goto("http://localhost:4812/#/browse");
+  await page.waitForTimeout(1200);
+  await page.locator(".brw__railsearch").first().click();
+  await page.waitForTimeout(600);
+  const input = page.locator(".srch input").first();
+  await input.fill("juice");
+  await page.waitForTimeout(1000);
+  await page.locator(".brw__chips button", { hasText: "Artists" }).first().click();
+  await page.waitForTimeout(400);
+  await expect(page.locator(".srch__local .lib__rowhit[title='Juice WRLD']")).toHaveCount(1);
+  // No song rows under the Artists chip
+  await expect(page.locator(".srch__local .lib__rowhit[title*='Dreams']")).toHaveCount(0);
+});

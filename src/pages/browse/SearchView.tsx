@@ -1,10 +1,10 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useT } from "../../i18n";
 import SearchPanel from "../../SearchPanel";
-import { Playlist, X } from "@phosphor-icons/react";
+import { Person, Playlist, X } from "@phosphor-icons/react";
 import { CATEGORIES, RECENT_SEARCHES_KEY } from "./types";
-import { bridge } from "../../bridge";
-import type { PlaylistFile, QueueState } from "../../bridge";
+import { bridge, subscribe } from "../../bridge";
+import type { PlaylistFile, QueueItem, QueueState } from "../../bridge";
 import { formatTime } from "../../lib";
 
 /** Search view: filter chips, recent searches, the provider-backed
@@ -47,6 +47,26 @@ export default function SearchView({
 }) {
   const t = useT();
   const needle = q.trim().toLowerCase();
+  /* Artist rows navigate rather than play, so they reflect the whole
+     library — not just whatever happens to be queued. The scan is
+     cached by the backend tag store and reloads when the watcher
+     announces disk changes. Song rows stay queue-keyed because they
+     play in place by queue index. */
+  const [libTracks, setLibTracks] = useState<QueueItem[]>([]);
+  useEffect(() => {
+    let live = true;
+    const load = () =>
+      void bridge
+        .libraryTracks()
+        .then((ts) => live && setLibTracks(ts))
+        .catch(() => {});
+    load();
+    const off = subscribe<number>("library", load);
+    return () => {
+      live = false;
+      off();
+    };
+  }, []);
   /* Your library outranks the catalog, same as Spotify: a local-first
      player should find its own files before reaching out to providers.
      Deduped by path, capped — the catalog section below stays the
@@ -70,6 +90,33 @@ export default function SearchView({
     });
     return out;
   }, [needle, queue.items]);
+  /* Artist matches rank by how many of their tracks are in the library;
+     untagged files ("Unknown artist") never form an artist row. */
+  const artistMatches = useMemo(() => {
+    if (needle === "") return [];
+    /* Group case-insensitively — the artist page matches tags the same
+       way — and display the casing the library uses most. */
+    const groups = new Map<string, Map<string, number>>();
+    libTracks.forEach((it) => {
+      const a = it.track.artist.trim();
+      if (a === "" || a.toLowerCase() === "unknown artist") return;
+      if (!a.toLowerCase().includes(needle)) return;
+      const key = a.toLowerCase();
+      const variants = groups.get(key) ?? new Map<string, number>();
+      variants.set(a, (variants.get(a) ?? 0) + 1);
+      groups.set(key, variants);
+    });
+    return [...groups.values()]
+      .map((variants) => {
+        const ranked = [...variants.entries()].sort((x, y) => y[1] - x[1]);
+        const n = ranked.reduce((acc, [, c]) => acc + c, 0);
+        return { name: ranked[0][0], n };
+      })
+      .sort((x, y) => y.n - x.n)
+      .slice(0, 2);
+  }, [needle, libTracks]);
+  const showSongs = needle !== "" && (sFilter === "all" || sFilter === "songs");
+  const showArtists = needle !== "" && (sFilter === "all" || sFilter === "artists");
   return (
 <div className="brw__search">
   {q.trim() !== "" && (
@@ -153,11 +200,30 @@ export default function SearchView({
     onAlbum={goAlbum}
     filter={sFilter === "playlists" ? "none" : sFilter}
     belowInput={
-      needle !== "" && (sFilter === "all" || sFilter === "songs") && localMatches.length > 0 ? (
+      ((showSongs && localMatches.length > 0) || (showArtists && artistMatches.length > 0)) ? (
         <div className="srch__local">
           <span className="srch__h">{t("srch.fromLibrary")}</span>
           <div className="lib lib--playlist">
-            {localMatches.map((m) => (
+            {showArtists && artistMatches.map((a) => (
+              <div className="lib__row" key={`ar:${a.name}`}>
+                <button
+                  type="button"
+                  className="lib__rowhit"
+                  title={a.name}
+                  aria-label={a.name}
+                  onClick={() => goArtist(a.name)}
+                />
+                <span className="lib__title">
+                  <Person size={13} weight="fill" style={{ marginRight: 6, verticalAlign: -2, opacity: 0.55 }} />
+                  {a.name}
+                </span>
+                <span className="lib__sub">
+                  {t("srch.artist")} · {a.n} {t("lib.tracks")}
+                </span>
+                <span className="lib__dur" />
+              </div>
+            ))}
+            {showSongs && localMatches.map((m) => (
               <div className="lib__row" key={m.idx}>
                 <button
                   type="button"
