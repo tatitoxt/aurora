@@ -50,6 +50,14 @@ fn path_relevant(path: &Path) -> bool {
 /// Whether any path in a notify event is worth a rescan. Pure apart from
 /// the directory stat — the event loop's trigger condition.
 fn event_relevant(ev: &notify::Event) -> bool {
+    // Access events (open/read/close) are pure observation — inotify
+    // includes IN_OPEN in notify's default mask, and the rescan itself
+    // opens every directory and audio file it reads. Counting them would
+    // self-trigger the watcher forever; real content changes always
+    // arrive as create/remove/modify/rename instead.
+    if matches!(ev.kind, notify::EventKind::Access(_)) {
+        return false;
+    }
     ev.paths.iter().any(|p| path_relevant(p))
 }
 
@@ -172,6 +180,26 @@ mod tests {
         assert!(!path_relevant(Path::new("/music/.hidden")));
     }
 
+    #[test]
+    fn access_events_are_irrelevant_create_is_relevant() {
+        use notify::event::{AccessKind, AccessMode, CreateKind};
+        use notify::EventKind;
+        let open = notify::Event::new(EventKind::Access(AccessKind::Open(AccessMode::Any)))
+            .add_path(std::path::PathBuf::from("/music/a.mp3"));
+        assert!(!event_relevant(&open));
+        let close_write = notify::Event::new(EventKind::Access(AccessKind::Close(
+            notify::event::AccessMode::Write,
+        )))
+        .add_path(std::path::PathBuf::from("/music/a.mp3"));
+        assert!(!event_relevant(&close_write));
+        let create = notify::Event::new(EventKind::Create(CreateKind::File))
+            .add_path(std::path::PathBuf::from("/music/a.mp3"));
+        assert!(event_relevant(&create));
+        let noise = notify::Event::new(EventKind::Create(CreateKind::File))
+            .add_path(std::path::PathBuf::from("/music/notes.txt"));
+        assert!(!event_relevant(&noise));
+    }
+
     /// Real end-to-end watcher behaviour over real files: noise is ignored,
     /// audio drops fire one debounced scan, and later batches fire again.
     /// Timings are generous because inotify/fsevent delivery latency varies
@@ -191,9 +219,19 @@ mod tests {
         let scans2 = scans.clone();
         let stop2 = stop.clone();
         let root2 = root.clone();
+        let root3 = root.clone();
         let handle = std::thread::spawn(move || {
             run_watcher(&root2, &move || stop2.load(Ordering::SeqCst), move || {
                 scans2.fetch_add(1, Ordering::SeqCst);
+                // Mirror what the real scan does — walk the tree opening
+                // directories and reading files — so access events feeding
+                // back into the watcher would loop forever and blow the
+                // scan count up. The stability assertion below catches that.
+                if let Ok(rd) = std::fs::read_dir(&root3) {
+                    for e in rd.flatten() {
+                        let _ = std::fs::read(e.path());
+                    }
+                }
             });
         });
         // Let the OS watcher install before writing anything.
@@ -256,6 +294,15 @@ mod tests {
             "moving an album folder out did not trigger a scan"
         );
         let _ = std::fs::remove_dir_all(&outside);
+
+        // Access events from the scans' own IO must not feed back: after
+        // the last scan the count stays stable instead of looping.
+        std::thread::sleep(Duration::from_millis(4200));
+        assert_eq!(
+            count(),
+            4,
+            "scan count kept growing — the watcher is self-triggering"
+        );
 
         stop.store(true, Ordering::SeqCst);
         let _ = handle.join();
