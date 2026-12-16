@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { useT } from "../../i18n";
 import SearchPanel from "../../SearchPanel";
-import { Playlist, X } from "@phosphor-icons/react";
+import { Person, Playlist, X } from "@phosphor-icons/react";
 import { CATEGORIES, RECENT_SEARCHES_KEY } from "./types";
 import { bridge } from "../../bridge";
 import type { PlaylistFile, QueueState } from "../../bridge";
@@ -70,6 +70,24 @@ export default function SearchView({
     });
     return out;
   }, [needle, queue.items]);
+  /* Artist matches rank by how many of their tracks are in the library;
+     untagged files ("Unknown artist") never form an artist row. */
+  const artistMatches = useMemo(() => {
+    if (needle === "") return [];
+    const counts = new Map<string, number>();
+    queue.items.forEach((it) => {
+      const a = it.track.artist.trim();
+      if (a === "" || /^unknown/i.test(a)) return;
+      if (!a.toLowerCase().includes(needle)) return;
+      counts.set(a, (counts.get(a) ?? 0) + 1);
+    });
+    return [...counts.entries()]
+      .sort((x, y) => y[1] - x[1])
+      .slice(0, 2)
+      .map(([name, n]) => ({ name, n }));
+  }, [needle, queue.items]);
+  const showSongs = needle !== "" && (sFilter === "all" || sFilter === "songs");
+  const showArtists = needle !== "" && (sFilter === "all" || sFilter === "artists");
   return (
 <div className="brw__search">
   {q.trim() !== "" && (
@@ -153,11 +171,30 @@ export default function SearchView({
     onAlbum={goAlbum}
     filter={sFilter === "playlists" ? "none" : sFilter}
     belowInput={
-      needle !== "" && (sFilter === "all" || sFilter === "songs") && localMatches.length > 0 ? (
+      ((showSongs && localMatches.length > 0) || (showArtists && artistMatches.length > 0)) ? (
         <div className="srch__local">
           <span className="srch__h">{t("srch.fromLibrary")}</span>
           <div className="lib lib--playlist">
-            {localMatches.map((m) => (
+            {showArtists && artistMatches.map((a) => (
+              <div className="lib__row" key={`ar:${a.name}`}>
+                <button
+                  type="button"
+                  className="lib__rowhit"
+                  title={a.name}
+                  aria-label={a.name}
+                  onClick={() => goArtist(a.name)}
+                />
+                <span className="lib__title">
+                  <Person size={13} weight="fill" style={{ marginRight: 6, verticalAlign: -2, opacity: 0.55 }} />
+                  {a.name}
+                </span>
+                <span className="lib__sub">
+                  {t("srch.artist")} · {a.n} {t("lib.tracks")}
+                </span>
+                <span className="lib__dur" />
+              </div>
+            ))}
+            {showSongs && localMatches.map((m) => (
               <div className="lib__row" key={m.idx}>
                 <button
                   type="button"
