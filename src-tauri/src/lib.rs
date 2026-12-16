@@ -1384,6 +1384,68 @@ async fn enqueue_files(app: tauri::AppHandle, paths: Vec<String>) -> Result<u32,
     .await
 }
 
+/// Line up local files in the play queue without touching playback:
+/// `next` inserts them right after the playing track, otherwise they
+/// go to the end. Paths already queued move instead of duplicating.
+/// Mirrors enqueue_files' probing discipline — tags are read before
+/// the player mutex so first-time decodes never block transport.
+/// Returns how many paths were newly added (moves don't count).
+#[tauri::command]
+async fn queue_line_up(
+    app: tauri::AppHandle,
+    paths: Vec<String>,
+    next: bool,
+) -> Result<u32, String> {
+    let emit_app = app.clone();
+    state_blocking(&app, move |state| {
+        let candidates: Vec<QueueItem> = paths
+            .iter()
+            .map(PathBuf::from)
+            .filter(|p| p.is_file() && noctbeat_core::library::is_audio(p))
+            .map(|path| QueueItem {
+                track: tag_track_cached(state, &path),
+                path: path.to_string_lossy().into_owned(),
+            })
+            .collect();
+        let mut added = 0u32;
+        {
+            let mut player = state.player.lock().map_err(|e| e.to_string())?;
+            for item in candidates {
+                if !player.queue().iter().any(|i| i.path == item.path) {
+                    added += 1;
+                }
+                if next {
+                    player.add_next(item);
+                } else {
+                    player.add_end(item);
+                }
+            }
+        }
+        emit_queue(&emit_app, state);
+        Ok(added)
+    })
+    .await
+}
+
+/// Move an existing queue row into a lined-up position: right after
+/// the playing track (`next`) or to the end. Index-based — when the
+/// same file sits in the queue twice, the clicked row is the one that
+/// moves, not whichever copy a path lookup would find first.
+#[tauri::command]
+async fn queue_promote(app: tauri::AppHandle, index: usize, next: bool) -> Result<(), String> {
+    let emit_app = app.clone();
+    state_blocking(&app, move |state| {
+        state
+            .player
+            .lock()
+            .map_err(|e| e.to_string())?
+            .promote_index(index, next)?;
+        emit_queue(&emit_app, state);
+        Ok(())
+    })
+    .await
+}
+
 /// Reorder the queue, keeping the cursor on the same track.
 #[tauri::command]
 async fn queue_move(app: tauri::AppHandle, from: usize, to: usize) -> Result<(), String> {
@@ -4286,6 +4348,8 @@ pub fn run() {
             queue_remove,
             queue_move,
             enqueue_files,
+            queue_line_up,
+            queue_promote,
             set_shuffle,
             get_shuffle,
             set_repeat,

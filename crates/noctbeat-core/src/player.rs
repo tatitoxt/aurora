@@ -182,6 +182,12 @@ pub struct LocalPlayer {
     /// Set once when the end-of-track timer fired, until the app layer
     /// consumes it to clear the persisted setting.
     end_pause_fired: bool,
+    /// Paths explicitly lined up with Play next, front-first: an explicit
+    /// choice outranks shuffle picks and sequence position alike. Stored
+    /// by path and resolved lazily at advance time, so queue mutations
+    /// never need to maintain it — entries whose track left the queue
+    /// are simply dropped when reached.
+    priority: std::collections::VecDeque<String>,
 }
 
 impl LocalPlayer {
@@ -204,6 +210,7 @@ impl LocalPlayer {
             pause_at_end: false,
             end_pause_fired: false,
             current_duration_ms: None,
+            priority: std::collections::VecDeque::new(),
         }
     }
 
@@ -378,9 +385,109 @@ impl LocalPlayer {
         Ok(())
     }
 
+    /// Record an explicit Play next request, deduplicated: lining the
+    /// same track up twice moves its request to the front rather than
+    /// replaying the track after the others were consumed.
+    fn prioritize(&mut self, path: &str) {
+        self.priority.retain(|p| p != path);
+        self.priority.push_front(path.to_string());
+    }
+
+    /// Drop any pending Play next request for `path` — e.g. the user
+    /// sent it to the end of the queue, so it must not jump ahead.
+    fn deprioritize(&mut self, path: &str) {
+        self.priority.retain(|p| p != path);
+    }
+
+    /// Insert `item` right after the playing track so it plays next.
+    /// A path already in the queue moves there instead of duplicating —
+    /// the ask was "play this next", not "queue it twice". The playing
+    /// track itself is already as next as it gets.
+    pub fn add_next(&mut self, item: QueueItem) {
+        if let Some(pos) = self.queue.iter().position(|i| i.path == item.path) {
+            if Some(pos) == self.index {
+                return;
+            }
+            self.prioritize(&item.path.clone());
+            let it = self.queue.remove(pos);
+            if let Some(i) = self.index {
+                if pos < i {
+                    self.index = Some(i - 1);
+                }
+            }
+            let target = self.index.map(|i| i + 1).unwrap_or(0);
+            self.queue.insert(target.min(self.queue.len()), it);
+        } else {
+            self.prioritize(&item.path.clone());
+            let target = self.index.map(|i| i + 1).unwrap_or(0).min(self.queue.len());
+            self.queue.insert(target, item);
+        }
+        // What plays next just changed: an armed fade into the old next
+        // track would cut in the wrong song.
+        self.audio.cancel_crossfade();
+        self.xfade_armed = None;
+    }
+
+    /// Move the queue entry at `index` into a lined-up position: right
+    /// after the playing track (`next`) or to the very end. Index-based,
+    /// unlike `add_next`/`add_end`: when the same file sits in the queue
+    /// twice, the user means the exact row they clicked — not whichever
+    /// copy a path lookup happens to find first. The playing row itself
+    /// is a no-op everywhere.
+    pub fn promote_index(&mut self, index: usize, next: bool) -> Result<(), String> {
+        let len = self.queue.len();
+        if index >= len {
+            return Err(format!("no item at index {index}"));
+        }
+        if Some(index) == self.index {
+            return Ok(());
+        }
+        if next {
+            let path = self.queue[index].path.clone();
+            self.prioritize(&path);
+            // Desired final position is right after the cursor; a source
+            // ahead of the cursor drags it down one slot on removal.
+            let target = match self.index {
+                Some(i) => {
+                    if index < i {
+                        i
+                    } else {
+                        i + 1
+                    }
+                }
+                None => 0,
+            };
+            self.move_item(index, target)?;
+        } else {
+            let path = self.queue[index].path.clone();
+            self.deprioritize(&path);
+            self.move_item(index, len - 1)?;
+        }
+        Ok(())
+    }
+
+    /// Append `item` at the end of the queue. A path already in the
+    /// queue moves to the end instead of duplicating; the playing track
+    /// itself stays put — moving it would reorder live playback.
+    pub fn add_end(&mut self, item: QueueItem) {
+        self.deprioritize(&item.path.clone());
+        if let Some(pos) = self.queue.iter().position(|i| i.path == item.path) {
+            if Some(pos) == self.index {
+                return;
+            }
+            let len = self.queue.len();
+            if pos != len - 1 {
+                let _ = self.move_item(pos, len - 1);
+            }
+        } else {
+            self.queue.push(item);
+        }
+    }
+
     pub fn clear(&mut self) {
         self.audio.pause();
         self.audio.cancel_crossfade();
+        self.priority.clear();
         self.queue.clear();
         self.index = None;
         self.loaded = false;
@@ -434,6 +541,10 @@ impl LocalPlayer {
         // while paused (pause silences both channels) must still resume.
         self.audio.play();
         self.xfade_armed = None;
+        // Play next requests belonged to the queue being replaced —
+        // carrying them over would jump the new playlist's order when
+        // it happens to contain a previously lined-up file.
+        self.priority.clear();
         self.queue = items;
         self.current_duration_ms = duration;
         self.index = Some(index);
@@ -547,7 +658,32 @@ impl LocalPlayer {
     fn advance(&mut self, dir: i64) -> Result<(), String> {
         if dir == 1 {
             if let Some(armed) = self.xfade_armed.take() {
+                // A fade armed into the priority track consumes its entry.
+                if let Some(item) = self.queue.get(armed) {
+                    if self.priority.front() == Some(&item.path) {
+                        self.priority.pop_front();
+                    }
+                }
                 return self.play_index(armed);
+            }
+            // An explicit Play next outranks shuffle picks and sequence
+            // position alike. Stale entries — their track left the queue
+            // — and the playing track itself are dropped as reached.
+            while let Some(front) = self.priority.front().cloned() {
+                match self.queue.iter().position(|i| i.path == front) {
+                    Some(pos) if Some(pos) != self.index => {
+                        self.priority.pop_front();
+                        if self.play_index(pos).is_ok() {
+                            return Ok(());
+                        }
+                        // Undecodable: consumed above, fall through to the
+                        // ordinary advance rather than dying on the pick.
+                        break;
+                    }
+                    _ => {
+                        self.priority.pop_front();
+                    }
+                }
             }
         }
         let Some(i) = self.index else {
@@ -621,7 +757,14 @@ impl LocalPlayer {
             return;
         }
         let Some(i) = self.index else { return };
-        let next = if self.shuffle && self.queue.len() > 1 {
+        let priority_next = self
+            .priority
+            .front()
+            .and_then(|f| self.queue.iter().position(|q| &q.path == f))
+            .filter(|&pos| pos != i);
+        let next = if let Some(pos) = priority_next {
+            pos
+        } else if self.shuffle && self.queue.len() > 1 {
             self.shuffled_index()
         } else if i + 1 < self.queue.len() {
             i + 1
@@ -1131,6 +1274,221 @@ mod tests {
         assert_eq!(p.queue()[1].path, "/music/c.mp3");
         assert!(p.remove(1).is_err(), "cannot drop the selected track");
         assert!(p.remove(9).is_err());
+    }
+
+    #[test]
+    fn add_next_inserts_after_cursor_and_moves_duplicates() {
+        let (mut p, _) = player();
+        p.set_queue(vec![item("a"), item("b"), item("c"), item("d")]);
+        p.play_index(1).unwrap();
+        // New path lands right after the cursor.
+        p.add_next(item("x"));
+        assert_eq!(p.queue()[2].path, "/music/x.mp3");
+        assert_eq!(p.current_index(), Some(1));
+        // A duplicate moves instead of duplicating, cursor follows.
+        p.add_next(item("d"));
+        let paths: Vec<_> = p.queue().iter().map(|i| i.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            vec![
+                "/music/a.mp3",
+                "/music/b.mp3",
+                "/music/d.mp3",
+                "/music/x.mp3",
+                "/music/c.mp3"
+            ]
+        );
+        assert_eq!(p.current_index(), Some(1));
+        // The playing track itself is a no-op.
+        p.add_next(item("b"));
+        let paths: Vec<_> = p.queue().iter().map(|i| i.path.as_str()).collect();
+        assert_eq!(paths.len(), 5);
+    }
+
+    #[test]
+    fn play_next_outranks_shuffle() {
+        let (mut p, _) = player();
+        p.set_queue(vec![item("a"), item("b"), item("c"), item("d")]);
+        p.play_index(0).unwrap();
+        p.set_shuffle(true);
+        p.add_next(item("d"));
+        // Even with shuffle on, the explicit next-up plays next. (add_next
+        // moved "d" directly after the cursor, so it sits at index 1.)
+        p.advance(1).unwrap();
+        assert_eq!(p.current_index(), Some(1));
+        assert_eq!(p.tick().track.unwrap().title, "d");
+        // Consumed: the following advance is a shuffle pick, not "d" again.
+        p.advance(1).unwrap();
+        assert_ne!(p.current_index(), Some(1));
+    }
+
+    #[test]
+    fn play_next_lined_up_in_order() {
+        let (mut p, _) = player();
+        p.set_queue(vec![item("a"), item("b"), item("c")]);
+        p.play_index(0).unwrap();
+        // Lining up b then c: each insert lands right after the cursor,
+        // so c plays before b — priority order matches the visible queue.
+        p.add_next(item("b"));
+        p.add_next(item("c"));
+        p.advance(1).unwrap();
+        assert_eq!(p.tick().track.unwrap().title, "c");
+        p.advance(1).unwrap();
+        assert_eq!(p.tick().track.unwrap().title, "b");
+    }
+
+    #[test]
+    fn play_next_stale_entries_are_dropped() {
+        let (mut p, _) = player();
+        p.set_queue(vec![item("a"), item("b"), item("c")]);
+        p.play_index(0).unwrap();
+        p.add_next(item("c"));
+        // The lined-up track leaves the queue before its turn comes.
+        p.remove(2).unwrap();
+        p.advance(1).unwrap();
+        // Stale entry dropped: ordinary advance to position 1.
+        assert_eq!(p.current_index(), Some(1));
+    }
+
+    #[test]
+    fn add_to_queue_end_drops_play_next_priority() {
+        let (mut p, _) = player();
+        p.set_queue(vec![item("a"), item("b"), item("c")]);
+        p.play_index(0).unwrap();
+        p.add_next(item("c"));
+        // Changing your mind — send it to the end instead: no priority.
+        p.add_end(item("c"));
+        p.advance(1).unwrap();
+        // Ordinary advance to position 1, not the end-sent "c" at index 2.
+        assert_eq!(p.current_index(), Some(1));
+    }
+
+    #[test]
+    fn replacement_queue_drops_old_priorities() {
+        let (mut p, _) = player();
+        p.set_queue(vec![item("a"), item("b")]);
+        p.play_index(0).unwrap();
+        p.add_next(item("b"));
+        // A new playback context containing the same file must not
+        // inherit the old line-up request.
+        p.play_new_queue(vec![item("x"), item("y"), item("b")], 0)
+            .unwrap();
+        p.advance(1).unwrap();
+        // Ordinary advance to "y" — a leaked request would jump to "b".
+        assert_eq!(p.current_index(), Some(1));
+    }
+
+    #[test]
+    fn relining_a_track_moves_its_request_not_duplicates() {
+        let (mut p, _) = player();
+        p.set_queue(vec![item("a"), item("b"), item("c"), item("d")]);
+        p.play_index(0).unwrap();
+        p.add_next(item("b"));
+        p.add_next(item("c"));
+        p.add_next(item("b"));
+        // B plays once, then c — the re-line moved b's request forward
+        // instead of queueing a replay of b after c.
+        p.advance(1).unwrap();
+        assert_eq!(p.tick().track.unwrap().title, "b");
+        p.advance(1).unwrap();
+        assert_eq!(p.tick().track.unwrap().title, "c");
+        p.advance(1).unwrap();
+        assert_eq!(p.tick().track.unwrap().title, "d");
+    }
+
+    #[test]
+    fn promote_index_targets_the_clicked_copy() {
+        let (mut p, _) = player();
+        // The same file twice; the second copy is playing.
+        p.set_queue(vec![item("x"), item("a"), item("x")]);
+        p.play_index(2).unwrap();
+        // Clicking Play next on the playing row must not move the other copy.
+        p.promote_index(2, true).unwrap();
+        let paths: Vec<_> = p.queue().iter().map(|i| i.path.as_str()).collect();
+        assert_eq!(paths, vec!["/music/x.mp3", "/music/a.mp3", "/music/x.mp3"]);
+        assert_eq!(p.current_index(), Some(2));
+    }
+
+    #[test]
+    fn promote_index_moves_rows_next_and_end() {
+        let (mut p, _) = player();
+        p.set_queue(vec![item("a"), item("b"), item("c"), item("d")]);
+        p.play_index(1).unwrap();
+        // Row after the cursor lands immediately next.
+        p.promote_index(3, true).unwrap();
+        let paths: Vec<_> = p.queue().iter().map(|i| i.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            vec![
+                "/music/a.mp3",
+                "/music/b.mp3",
+                "/music/d.mp3",
+                "/music/c.mp3"
+            ]
+        );
+        assert_eq!(p.current_index(), Some(1));
+        // Row before the cursor: cursor follows the removal shift.
+        p.promote_index(0, true).unwrap();
+        let paths: Vec<_> = p.queue().iter().map(|i| i.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            vec![
+                "/music/b.mp3",
+                "/music/a.mp3",
+                "/music/d.mp3",
+                "/music/c.mp3"
+            ]
+        );
+        assert_eq!(p.current_index(), Some(0));
+        // End promotion puts the row last.
+        p.promote_index(1, false).unwrap();
+        let paths: Vec<_> = p.queue().iter().map(|i| i.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            vec![
+                "/music/b.mp3",
+                "/music/d.mp3",
+                "/music/c.mp3",
+                "/music/a.mp3"
+            ]
+        );
+        assert_eq!(p.current_index(), Some(0));
+        assert!(p.promote_index(9, true).is_err());
+    }
+
+    #[test]
+    fn add_end_appends_and_moves_duplicates() {
+        let (mut p, _) = player();
+        p.set_queue(vec![item("a"), item("b"), item("c")]);
+        p.play_index(0).unwrap();
+        p.add_end(item("z"));
+        assert_eq!(p.queue()[3].path, "/music/z.mp3");
+        // Duplicate moves to the end, cursor follows.
+        p.add_end(item("b"));
+        let paths: Vec<_> = p.queue().iter().map(|i| i.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            vec![
+                "/music/a.mp3",
+                "/music/c.mp3",
+                "/music/z.mp3",
+                "/music/b.mp3"
+            ]
+        );
+        assert_eq!(p.current_index(), Some(0));
+        // Already-last and playing-track cases are no-ops.
+        p.add_end(item("b"));
+        p.add_end(item("a"));
+        let paths: Vec<_> = p.queue().iter().map(|i| i.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            vec![
+                "/music/a.mp3",
+                "/music/c.mp3",
+                "/music/z.mp3",
+                "/music/b.mp3"
+            ]
+        );
     }
 
     #[test]

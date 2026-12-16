@@ -388,6 +388,8 @@ const de: Record<keyof typeof en, string> = {
   "mix.madeForYou": "Für dich erstellt",
   "art.radio": "Radio",
   "brw.startRadio": "Radio starten",
+  "brw.playNext": "Als N\xe4chstes abspielen",
+  "brw.addToQueue": "Zur Warteschlange hinzuf\xfcgen",
   "brw.emptyQueueTitle": "Deine Warteschlange ist leer",
   "brw.emptyLikedTitle": "Songs, die dir gefallen, landen hier",
   "brw.emptyRecentTitle": "Noch nichts gespielt",

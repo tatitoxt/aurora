@@ -388,6 +388,8 @@ const ja: Record<keyof typeof en, string> = {
   "mix.madeForYou": "あなたのために",
   "art.radio": "ラジオ",
   "brw.startRadio": "ラジオを開始",
+  "brw.playNext": "\u6b21\u306b\u518d\u751f",
+  "brw.addToQueue": "\u30ad\u30e5\u30fc\u306b\u8ffd\u52a0",
   "brw.emptyQueueTitle": "\u30ad\u30e5\u30fc\u306f\u7a7a\u3067\u3059",
   "brw.emptyLikedTitle": "\u304a\u6c17\u306b\u5165\u308a\u306e\u66f2\u306f\u3053\u3053\u306b\u8868\u793a\u3055\u308c\u307e\u3059",
   "brw.emptyRecentTitle": "\u307e\u3060\u518d\u751f\u3057\u3066\u3044\u307e\u305b\u3093",

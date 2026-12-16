@@ -388,6 +388,8 @@ const zh: Record<keyof typeof en, string> = {
   "mix.madeForYou": "为你打造",
   "art.radio": "电台",
   "brw.startRadio": "开始电台",
+  "brw.playNext": "\u4e0b\u4e00\u9996\u64ad\u653e",
+  "brw.addToQueue": "\u6dfb\u52a0\u5230\u961f\u5217",
   "brw.emptyQueueTitle": "\u961f\u5217\u4e3a\u7a7a",
   "brw.emptyLikedTitle": "\u4f60\u559c\u6b22\u7684\u6b4c\u66f2\u4f1a\u663e\u793a\u5728\u8fd9\u91cc",
   "brw.emptyRecentTitle": "\u8fd8\u6ca1\u6709\u64ad\u653e\u8bb0\u5f55",
