@@ -1,10 +1,10 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useT } from "../../i18n";
 import SearchPanel from "../../SearchPanel";
 import { Person, Playlist, X } from "@phosphor-icons/react";
 import { CATEGORIES, RECENT_SEARCHES_KEY } from "./types";
-import { bridge } from "../../bridge";
-import type { PlaylistFile, QueueState } from "../../bridge";
+import { bridge, subscribe } from "../../bridge";
+import type { PlaylistFile, QueueItem, QueueState } from "../../bridge";
 import { formatTime } from "../../lib";
 
 /** Search view: filter chips, recent searches, the provider-backed
@@ -47,6 +47,26 @@ export default function SearchView({
 }) {
   const t = useT();
   const needle = q.trim().toLowerCase();
+  /* Artist rows navigate rather than play, so they reflect the whole
+     library — not just whatever happens to be queued. The scan is
+     cached by the backend tag store and reloads when the watcher
+     announces disk changes. Song rows stay queue-keyed because they
+     play in place by queue index. */
+  const [libTracks, setLibTracks] = useState<QueueItem[]>([]);
+  useEffect(() => {
+    let live = true;
+    const load = () =>
+      void bridge
+        .libraryTracks()
+        .then((ts) => live && setLibTracks(ts))
+        .catch(() => {});
+    load();
+    const off = subscribe<number>("library", load);
+    return () => {
+      live = false;
+      off();
+    };
+  }, []);
   /* Your library outranks the catalog, same as Spotify: a local-first
      player should find its own files before reaching out to providers.
      Deduped by path, capped — the catalog section below stays the
@@ -77,7 +97,7 @@ export default function SearchView({
     /* Group case-insensitively — the artist page matches tags the same
        way — and display the casing the library uses most. */
     const groups = new Map<string, Map<string, number>>();
-    queue.items.forEach((it) => {
+    libTracks.forEach((it) => {
       const a = it.track.artist.trim();
       if (a === "" || a.toLowerCase() === "unknown artist") return;
       if (!a.toLowerCase().includes(needle)) return;
@@ -94,7 +114,7 @@ export default function SearchView({
       })
       .sort((x, y) => y.n - x.n)
       .slice(0, 2);
-  }, [needle, queue.items]);
+  }, [needle, libTracks]);
   const showSongs = needle !== "" && (sFilter === "all" || sFilter === "songs");
   const showArtists = needle !== "" && (sFilter === "all" || sFilter === "artists");
   return (
