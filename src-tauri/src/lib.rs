@@ -2611,7 +2611,7 @@ fn show_player_inner(app: &tauri::AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
     {
         let mut s = state.settings.lock().map_err(|e| e.to_string())?;
-        if s.hud_enabled {
+        if s.hud_enabled && !state.demo {
             s.hud_enabled = false;
             s.save(&state.settings_path).map_err(|e| e.to_string())?;
             let _ = app.emit("settings", s.clone());
@@ -2878,18 +2878,17 @@ fn open_in_system(url: &str) -> Result<(), String> {
 /// Floating HUD pill: borderless, transparent, draggable anywhere, optionally
 /// pinned above other windows. Position persists via the Moved event.
 /// Closing the player hides it rather than quitting — the tray or HUD can
-/// reopen it. The exception is the HUD lifecycle itself: while the HUD
-/// owns the screen, a close IS the intended destruction, and preventing
-/// it would keep the webview's memory alive exactly when it should free.
+/// reopen it. The exception is the HUD lifecycle itself: when a HUD window
+/// exists, a player close IS the intended destruction, and preventing it
+/// would keep the webview's memory alive exactly when it should free.
+/// Keying off the live window rather than the preference keeps the check
+/// correct under HUD suppression (demo mode) and any future gating.
 fn register_player_close_handler(app: &tauri::AppHandle, player: &tauri::WebviewWindow) {
     let p2 = player.clone();
     let app2 = app.clone();
     player.on_window_event(move |event| {
         if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-            let hud_active = app2
-                .try_state::<AppState>()
-                .and_then(|s| s.settings.lock().ok().map(|g| g.hud_enabled))
-                .unwrap_or(false);
+            let hud_active = app2.get_webview_window("hud").is_some();
             if !hud_active {
                 api.prevent_close();
                 let _ = p2.hide();
