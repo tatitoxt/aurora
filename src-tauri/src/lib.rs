@@ -195,6 +195,10 @@ pub(crate) struct AppState {
     /// Wakes the playback poller after user/backend commands so idle polling
     /// can be slow without making transport or queue feedback feel delayed.
     pub(crate) poller_wake: PollerWake,
+    /// Demo mode exercises the full player surface: the mini-player HUD
+    /// is unavailable there, uniformly — the preference itself is never
+    /// mutated, so saving any other setting cannot leak the override
+    /// into the user's real configuration.
     pub(crate) demo: bool,
 }
 
@@ -2873,6 +2877,27 @@ fn open_in_system(url: &str) -> Result<(), String> {
 
 /// Floating HUD pill: borderless, transparent, draggable anywhere, optionally
 /// pinned above other windows. Position persists via the Moved event.
+/// Closing the player hides it rather than quitting — the tray or HUD can
+/// reopen it. The exception is the HUD lifecycle itself: while the HUD
+/// owns the screen, a close IS the intended destruction, and preventing
+/// it would keep the webview's memory alive exactly when it should free.
+fn register_player_close_handler(app: &tauri::AppHandle, player: &tauri::WebviewWindow) {
+    let p2 = player.clone();
+    let app2 = app.clone();
+    player.on_window_event(move |event| {
+        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+            let hud_active = app2
+                .try_state::<AppState>()
+                .and_then(|s| s.settings.lock().ok().map(|g| g.hud_enabled))
+                .unwrap_or(false);
+            if !hud_active {
+                api.prevent_close();
+                let _ = p2.hide();
+            }
+        }
+    });
+}
+
 /// Recreate the player window matching its `tauri.conf.json` definition.
 /// The player is destroyed while the HUD owns the screen — a hidden
 /// webview still holds its full memory footprint, and in mini-player
@@ -2911,15 +2936,7 @@ fn ensure_player_window(app: &tauri::AppHandle) -> Option<tauri::WebviewWindow> 
         .hidden_title(true)
         .title_bar_style(tauri::TitleBarStyle::Overlay);
     let win = builder.build().ok()?;
-    // Recreated windows need the same close behavior as the original:
-    // closing hides rather than quits (HUD/tray can reopen).
-    let w2 = win.clone();
-    win.on_window_event(move |event| {
-        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-            api.prevent_close();
-            let _ = w2.hide();
-        }
-    });
+    register_player_close_handler(app, &win);
     if let Some(state) = app.try_state::<AppState>() {
         let transparent = state
             .settings
@@ -2932,12 +2949,14 @@ fn ensure_player_window(app: &tauri::AppHandle) -> Option<tauri::WebviewWindow> 
 }
 
 fn sync_hud_window(app: &tauri::AppHandle, settings: &Settings) {
+    let hud_enabled =
+        settings.hud_enabled && !app.try_state::<AppState>().map(|s| s.demo).unwrap_or(false);
     // HUD and player are exclusive surfaces, and exclusivity is enforced
     // by destruction, not hiding: whichever surface is inactive releases
     // its webview memory. Ordering invariant — the incoming surface is
     // created and shown before the outgoing one closes, so the app never
     // hits zero windows (which would quit it on Linux/Windows).
-    if !settings.hud_enabled {
+    if !hud_enabled {
         if let Some(player) = ensure_player_window(app) {
             let _ = player.show();
         }
@@ -4259,13 +4278,7 @@ pub fn run() {
 
     let dir = config_dir();
     let settings_path = dir.join("settings.json");
-    let mut settings = Settings::load(&settings_path);
-    if demo {
-        // Demo mode exists to exercise the full player surface — start
-        // with the player in front, not the mini-player HUD. In-memory
-        // only; nothing is rewritten on disk.
-        settings.hud_enabled = false;
-    }
+    let settings = Settings::load(&settings_path);
     // Tag reader drops embedded artwork here for the UI to file://.
     std::env::set_var("NOCTBEAT_ART_DIR", dir.join("art"));
     let rodio = audio::RodioOut::open_named(settings.audio_output.as_deref())
@@ -4526,22 +4539,15 @@ pub fn run() {
                     rodio.fx().set(&s.sound_fx);
                 }
             }
+            // Register before the first lifecycle sync: the startup close
+            // then exercises the same handler path as runtime transitions.
+            if let Some(player) = app.get_webview_window("player") {
+                register_player_close_handler(app.handle(), &player);
+            }
             let s = state.settings.lock().map_err(|e| e.to_string())?.clone();
             sync_hud_window(app.handle(), &s);
             sync_desk_lyrics_window(app.handle(), &s);
             sync_vibrancy(app.handle(), s.transparent_bg);
-            // The player is the only recoverable window: closing it must
-            // hide (HUD/tray can reopen), never destroy — a destroyed
-            // player takes the whole app down and leaves no way back.
-            if let Some(player) = app.get_webview_window("player") {
-                let p2 = player.clone();
-                player.on_window_event(move |event| {
-                    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                        api.prevent_close();
-                        let _ = p2.hide();
-                    }
-                });
-            }
             build_tray(app.handle())?;
             register_media_hotkeys(app.handle());
             Ok(())
