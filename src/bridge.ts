@@ -967,7 +967,10 @@ export const bridge = {
   queueLineUp: (paths: string[], next: boolean): Promise<number> => {
     if (isTauri()) return invokeCmd<number>("queue_line_up", { paths, next });
     let added = 0;
-    for (const p of paths) {
+    /* Mirrors the backend command: insertion behind the cursor reverses
+       a forward-fed sequence, so play-next is fed in reverse. */
+    const ordered = next ? [...paths].reverse() : paths;
+    for (const p of ordered) {
       const m = p.match(/^\/demo\/(\d+)\.mp3$/);
       const di = m ? Number(m[1]) : -1;
       const src = di >= 0 ? DEMO_PLAYLIST[di] : undefined;
