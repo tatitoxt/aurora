@@ -6,6 +6,7 @@ import { formatDuration, formatTime, metadataKey } from "../lib";
 import { useI18n } from "../i18n";
 import ArtBackdrop from "../ArtBackdrop";
 import { startRadio } from "../autoplay";
+import { isHidden } from "../hidden";
 
 
 interface AlbumGroup {
@@ -126,7 +127,11 @@ export default function Artist() {
               title={t("art.radioHint")}
               onClick={() => {
                 setError("");
-                const seed = popular[0];
+                // Radio starts from the first popular song the listener
+                // did not hide — hiding is a taste signal, and the button
+                // picks the seed algorithmically rather than the listener
+                // choosing that exact song.
+                const seed = popular.find((it) => !isHidden(it.path)) ?? popular[0];
                 if (!seed) return;
                 startRadio(seed).catch((e) => setError(String(e)));
               }}
