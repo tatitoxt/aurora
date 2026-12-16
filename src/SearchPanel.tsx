@@ -31,6 +31,7 @@ export default function SearchPanel({
   onArtist,
   onAlbum,
   filter = "all",
+  belowInput,
 }: {
   src: string;
   label: (id: string) => string;
@@ -50,6 +51,9 @@ export default function SearchPanel({
   onAlbum?: (artist: string, album: string, collectionId?: number) => void;
   /** Spotify-style section filter for the caller's filter chips. */
   filter?: "all" | "songs" | "artists" | "albums" | "none";
+  /** Extra content rendered directly under the query input (e.g. the
+      caller's own local-library matches, ahead of provider results). */
+  belowInput?: ReactNode;
 }) {
   const t = useT();
   const previewing = usePreviewing();
@@ -188,6 +192,7 @@ export default function SearchPanel({
           play(top)
         }
       />
+      {belowInput}
       {err && <span className="fs__proverr">{err}</span>}
       {note && !err && <span className="fs__extlive">● {note}</span>}
       {loading && songs.length === 0 && (

@@ -270,6 +270,7 @@ const ja: Record<keyof typeof en, string> = {
   "fs.auto": "\u81ea\u52d5",
   "srch.top": "\u30c8\u30c3\u30d7\u306e\u7d50\u679c",
   "srch.songs": "\u66f2",
+  "srch.fromLibrary": "\u30e9\u30a4\u30d6\u30e9\u30ea\u304b\u3089",
   "srch.artists": "\u30a2\u30fc\u30c6\u30a3\u30b9\u30c8",
   "srch.artist": "\u30a2\u30fc\u30c6\u30a3\u30b9\u30c8",
   "srch.song": "\u66f2",

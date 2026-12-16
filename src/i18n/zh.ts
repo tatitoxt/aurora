@@ -270,6 +270,7 @@ const zh: Record<keyof typeof en, string> = {
   "fs.auto": "\u81ea\u52a8",
   "srch.top": "\u6700\u4f73\u7ed3\u679c",
   "srch.songs": "\u6b4c\u66f2",
+  "srch.fromLibrary": "\u6765\u81ea\u4f60\u7684\u97f3\u4e50\u5e93",
   "srch.artists": "\u827a\u4eba",
   "srch.artist": "\u827a\u4eba",
   "srch.song": "\u6b4c\u66f2",

@@ -1,8 +1,11 @@
+import { useMemo } from "react";
 import { useT } from "../../i18n";
 import SearchPanel from "../../SearchPanel";
 import { Playlist, X } from "@phosphor-icons/react";
 import { CATEGORIES, RECENT_SEARCHES_KEY } from "./types";
-import type { PlaylistFile } from "../../bridge";
+import { bridge } from "../../bridge";
+import type { PlaylistFile, QueueState } from "../../bridge";
+import { formatTime } from "../../lib";
 
 /** Search view: filter chips, recent searches, the provider-backed
     SearchPanel with a playlist aside, and the "Browse all" category
@@ -21,6 +24,8 @@ export default function SearchView({
   playlists,
   goArtist,
   goAlbum,
+  queue,
+  onLocalPlayed,
 }: {
   q: string;
   setQ: (s: string) => void;
@@ -35,8 +40,34 @@ export default function SearchView({
   playlists: PlaylistFile[];
   goArtist: (name: string) => void;
   goAlbum: (artist: string, album: string, collectionId?: number) => void;
+  queue: QueueState;
+  onLocalPlayed: () => void;
 }) {
   const t = useT();
+  const needle = q.trim().toLowerCase();
+  /* Your library outranks the catalog, same as Spotify: a local-first
+     player should find its own files before reaching out to providers.
+     Deduped by path, capped — the catalog section below stays the
+     discovery surface. */
+  const localMatches = useMemo(() => {
+    if (needle === "") return [];
+    const seen = new Set<string>();
+    const out: { idx: number; title: string; artist: string; album: string; dur: number }[] = [];
+    queue.items.forEach((it, idx) => {
+      if (out.length >= 6 || seen.has(it.path)) return;
+      const hay = `${it.track.title} ${it.track.artist} ${it.track.album}`.toLowerCase();
+      if (!hay.includes(needle)) return;
+      seen.add(it.path);
+      out.push({
+        idx,
+        title: it.track.title,
+        artist: it.track.artist,
+        album: it.track.album,
+        dur: it.track.durationMs,
+      });
+    });
+    return out;
+  }, [needle, queue.items]);
   return (
 <div className="brw__search">
   {q.trim() !== "" && (
@@ -119,6 +150,35 @@ export default function SearchView({
     onArtist={goArtist}
     onAlbum={goAlbum}
     filter={sFilter === "playlists" ? "none" : sFilter}
+    belowInput={
+      needle !== "" && sFilter !== "playlists" && localMatches.length > 0 ? (
+        <div className="srch__local">
+          <span className="srch__h">{t("srch.fromLibrary")}</span>
+          <div className="lib lib--playlist">
+            {localMatches.map((m) => (
+              <div className="lib__row" key={m.idx}>
+                <button
+                  type="button"
+                  className="lib__rowhit"
+                  title={`${m.title} — ${m.artist}`}
+                  aria-label={`${m.title} — ${m.artist}`}
+                  onClick={() => {
+                    void bridge.playQueueIndex(m.idx);
+                    onLocalPlayed();
+                  }}
+                />
+                <span className="lib__title">{m.title}</span>
+                <span className="lib__sub">
+                  {m.artist}
+                  {m.album ? ` · ${m.album}` : ""}
+                </span>
+                <span className="lib__dur">{m.dur ? formatTime(m.dur) : ""}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null
+    }
     aside={
       (sFilter === "all" || sFilter === "playlists") &&
       playlists.length > 0 ? (

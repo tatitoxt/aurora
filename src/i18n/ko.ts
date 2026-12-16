@@ -270,6 +270,7 @@ const ko: Record<keyof typeof en, string> = {
   "fs.auto": "\uc790\ub3d9",
   "srch.top": "\uc0c1\uc704 \uacb0\uacfc",
   "srch.songs": "\ub178\ub798",
+  "srch.fromLibrary": "\ub77c\uc774\ube0c\ub7ec\ub9ac\uc5d0\uc11c",
   "srch.artists": "\uc544\ud2f0\uc2a4\ud2b8",
   "srch.artist": "\uc544\ud2f0\uc2a4\ud2b8",
   "srch.song": "\ub178\ub798",
