@@ -653,20 +653,25 @@ export default function Browse() {
     setArSongs([]);
     setArLocal([]);
     let live = true;
-    /* Local library rows first: they play without a provider tab. */
-    void bridge
-      .libraryTracks()
-      .then((ts) => {
-        if (!live) return;
-        setArLocal(
-          ts.filter(
-            (t) =>
-              t.track.artist.trim().toLowerCase() ===
-              name.trim().toLowerCase(),
-          ),
-        );
-      })
-      .catch(() => {});
+    /* Local library rows first: they play without a provider tab. The
+       library watch announces disk changes — refresh so tracks added or
+       removed while the page is open appear without reopening it. */
+    const loadLocal = () =>
+      void bridge
+        .libraryTracks()
+        .then((ts) => {
+          if (!live) return;
+          setArLocal(
+            ts.filter(
+              (t) =>
+                t.track.artist.trim().toLowerCase() ===
+                name.trim().toLowerCase(),
+            ),
+          );
+        })
+        .catch(() => {});
+    loadLocal();
+    const offLibrary = subscribe<number>("library", loadLocal);
     void bridge
       .catalogSearch(name)
       /* catalogSearch matches the term anywhere (title, album);
@@ -684,6 +689,7 @@ export default function Browse() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     return () => {
       live = false;
+      offLibrary();
     };
   }, [view]);
 

@@ -117,11 +117,7 @@ fn run_watcher(root: &Path, stopped: &dyn Fn() -> bool, scan: impl Fn()) {
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => return,
         };
-        if !first
-            .as_ref()
-            .map(event_relevant)
-            .unwrap_or(true)
-        {
+        if !first.as_ref().map(event_relevant).unwrap_or(true) {
             continue;
         }
         // Debounce: fire once no *audio* event has arrived for DEBOUNCE.

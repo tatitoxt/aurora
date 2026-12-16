@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { artSrc, bridge, type ArtistStats, type QueueItem } from "../bridge";
+import { artSrc, bridge, subscribe, type ArtistStats, type QueueItem } from "../bridge";
 import { useNowPlayingMeta } from "../useNowPlayingMeta";
 import { formatDuration, formatTime, metadataKey } from "../lib";
 import { useI18n } from "../i18n";
@@ -29,25 +29,36 @@ export default function Artist() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    let live = true;
     setLoading(true);
     setError("");
-    bridge
-      .libraryTracks()
-      .then((all) => {
-        const mine = all.filter(
-          (i) =>
-            metadataKey(i.track.artist || "Unknown Artist") === metadataKey(artist),
-        );
-        setItems(mine);
-        // Convert file artwork paths once, keyed by raw artworkUrl.
-        const urls = [...new Set(mine.map((i) => i.track.artworkUrl).filter(Boolean))];
-        return Promise.all(urls.map((u) => artSrc(u).then((s) => [u, s] as const))).then(
-          (pairs) => setArts(Object.fromEntries(pairs)),
-        );
-      })
-      .catch((e) => setError(String(e)))
-      .finally(() => setLoading(false));
-    void bridge.getArtistStats(artist).then(setStats).catch(() => {});
+    const load = () =>
+      bridge
+        .libraryTracks()
+        .then((all) => {
+          if (!live) return undefined;
+          const mine = all.filter(
+            (i) =>
+              metadataKey(i.track.artist || "Unknown Artist") === metadataKey(artist),
+          );
+          setItems(mine);
+          // Convert file artwork paths once, keyed by raw artworkUrl.
+          const urls = [...new Set(mine.map((i) => i.track.artworkUrl).filter(Boolean))];
+          return Promise.all(urls.map((u) => artSrc(u).then((s) => [u, s] as const))).then(
+            (pairs) => live && setArts(Object.fromEntries(pairs)),
+          );
+        })
+        .catch((e) => live && setError(String(e)))
+        .finally(() => live && setLoading(false));
+    void load();
+    /* The library watch announces disk changes; refresh so a track added
+       or removed while the page is open appears without reopening it. */
+    const off = subscribe<number>("library", () => void load());
+    void bridge.getArtistStats(artist).then((s) => live && setStats(s)).catch(() => {});
+    return () => {
+      live = false;
+      off();
+    };
   }, [artist]);
 
   // History play counts keyed by title — artist_stats is per-artist and
