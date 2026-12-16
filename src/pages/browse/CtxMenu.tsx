@@ -153,6 +153,32 @@ export default function CtxMenu({
         </button>
       </>
     )}
+    {ctx.kind === "pl" &&
+      plTracks[ctx.index] &&
+      !plTracks[ctx.index].remote && (
+        <button
+          onClick={() => {
+            const row = plTracks[ctx.index];
+            setCtx(null);
+            if (row) bridge.queueLineUp([row.path], true).catch(fail);
+          }}
+        >
+          {t("brw.playNext")}
+        </button>
+      )}
+    {ctx.kind === "pl" &&
+      plTracks[ctx.index] &&
+      !plTracks[ctx.index].remote && (
+        <button
+          onClick={() => {
+            const row = plTracks[ctx.index];
+            setCtx(null);
+            if (row) bridge.queueLineUp([row.path], false).catch(fail);
+          }}
+        >
+          {t("brw.addToQueue")}
+        </button>
+      )}
     {ctx.kind === "pl" && plTracks[ctx.index]?.artist && (
         <button
           onClick={() => {
@@ -243,6 +269,30 @@ export default function CtxMenu({
           }
         >
           {t("lib.addToPlaylist")}…
+        </button>
+      )}
+    {ctx.kind === "queue" &&
+      !/^(remote:|https?:)/i.test(queue.items[ctx.index]?.path ?? "") && (
+        <button
+          onClick={() => {
+            const it = queue.items[ctx.index];
+            setCtx(null);
+            if (it) bridge.queueLineUp([it.path], true).catch(fail);
+          }}
+        >
+          {t("brw.playNext")}
+        </button>
+      )}
+    {ctx.kind === "queue" &&
+      !/^(remote:|https?:)/i.test(queue.items[ctx.index]?.path ?? "") && (
+        <button
+          onClick={() => {
+            const it = queue.items[ctx.index];
+            setCtx(null);
+            if (it) bridge.queueLineUp([it.path], false).catch(fail);
+          }}
+        >
+          {t("brw.addToQueue")}
         </button>
       )}
     {ctx.kind === "queue" &&

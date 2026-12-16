@@ -378,6 +378,50 @@ impl LocalPlayer {
         Ok(())
     }
 
+    /// Insert `item` right after the playing track so it plays next.
+    /// A path already in the queue moves there instead of duplicating —
+    /// the ask was "play this next", not "queue it twice". The playing
+    /// track itself is already as next as it gets.
+    pub fn add_next(&mut self, item: QueueItem) {
+        if let Some(pos) = self.queue.iter().position(|i| i.path == item.path) {
+            if Some(pos) == self.index {
+                return;
+            }
+            let it = self.queue.remove(pos);
+            if let Some(i) = self.index {
+                if pos < i {
+                    self.index = Some(i - 1);
+                }
+            }
+            let target = self.index.map(|i| i + 1).unwrap_or(0);
+            self.queue.insert(target.min(self.queue.len()), it);
+        } else {
+            let target = self.index.map(|i| i + 1).unwrap_or(0).min(self.queue.len());
+            self.queue.insert(target, item);
+        }
+        // What plays next just changed: an armed fade into the old next
+        // track would cut in the wrong song.
+        self.audio.cancel_crossfade();
+        self.xfade_armed = None;
+    }
+
+    /// Append `item` at the end of the queue. A path already in the
+    /// queue moves to the end instead of duplicating; the playing track
+    /// itself stays put — moving it would reorder live playback.
+    pub fn add_end(&mut self, item: QueueItem) {
+        if let Some(pos) = self.queue.iter().position(|i| i.path == item.path) {
+            if Some(pos) == self.index {
+                return;
+            }
+            let len = self.queue.len();
+            if pos != len - 1 {
+                let _ = self.move_item(pos, len - 1);
+            }
+        } else {
+            self.queue.push(item);
+        }
+    }
+
     pub fn clear(&mut self) {
         self.audio.pause();
         self.audio.cancel_crossfade();
@@ -1131,6 +1175,70 @@ mod tests {
         assert_eq!(p.queue()[1].path, "/music/c.mp3");
         assert!(p.remove(1).is_err(), "cannot drop the selected track");
         assert!(p.remove(9).is_err());
+    }
+
+    #[test]
+    fn add_next_inserts_after_cursor_and_moves_duplicates() {
+        let (mut p, _) = player();
+        p.set_queue(vec![item("a"), item("b"), item("c"), item("d")]);
+        p.play_index(1).unwrap();
+        // New path lands right after the cursor.
+        p.add_next(item("x"));
+        assert_eq!(p.queue()[2].path, "/music/x.mp3");
+        assert_eq!(p.current_index(), Some(1));
+        // A duplicate moves instead of duplicating, cursor follows.
+        p.add_next(item("d"));
+        let paths: Vec<_> = p.queue().iter().map(|i| i.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            vec![
+                "/music/a.mp3",
+                "/music/b.mp3",
+                "/music/d.mp3",
+                "/music/x.mp3",
+                "/music/c.mp3"
+            ]
+        );
+        assert_eq!(p.current_index(), Some(1));
+        // The playing track itself is a no-op.
+        p.add_next(item("b"));
+        let paths: Vec<_> = p.queue().iter().map(|i| i.path.as_str()).collect();
+        assert_eq!(paths.len(), 5);
+    }
+
+    #[test]
+    fn add_end_appends_and_moves_duplicates() {
+        let (mut p, _) = player();
+        p.set_queue(vec![item("a"), item("b"), item("c")]);
+        p.play_index(0).unwrap();
+        p.add_end(item("z"));
+        assert_eq!(p.queue()[3].path, "/music/z.mp3");
+        // Duplicate moves to the end, cursor follows.
+        p.add_end(item("b"));
+        let paths: Vec<_> = p.queue().iter().map(|i| i.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            vec![
+                "/music/a.mp3",
+                "/music/c.mp3",
+                "/music/z.mp3",
+                "/music/b.mp3"
+            ]
+        );
+        assert_eq!(p.current_index(), Some(0));
+        // Already-last and playing-track cases are no-ops.
+        p.add_end(item("b"));
+        p.add_end(item("a"));
+        let paths: Vec<_> = p.queue().iter().map(|i| i.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            vec![
+                "/music/a.mp3",
+                "/music/c.mp3",
+                "/music/z.mp3",
+                "/music/b.mp3"
+            ]
+        );
     }
 
     #[test]

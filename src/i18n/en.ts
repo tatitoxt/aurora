@@ -417,6 +417,8 @@ const en = {
   "mix.madeForYou": "Made for you",
   "art.radio": "Radio",
   "brw.startRadio": "Start radio",
+  "brw.playNext": "Play next",
+  "brw.addToQueue": "Add to queue",
   "brw.emptyQueueTitle": "Your queue is empty",
   "brw.emptyLikedTitle": "Songs you like will live here",
   "brw.emptyRecentTitle": "Nothing played yet",

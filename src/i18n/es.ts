@@ -407,6 +407,8 @@ const es: Record<keyof typeof en, string> = {
   "mix.madeForYou": "Hecho para ti",
   "art.radio": "Radio",
   "brw.startRadio": "Iniciar radio",
+  "brw.playNext": "Reproducir a continuaci\xf3n",
+  "brw.addToQueue": "A\xf1adir a la cola",
   "brw.emptyQueueTitle": "Tu cola est\u00e1 vac\u00eda",
   "brw.emptyLikedTitle": "Los temas que te gustan van a vivir ac\u00e1",
   "brw.emptyRecentTitle": "Todav\u00eda no son\u00f3 nada",

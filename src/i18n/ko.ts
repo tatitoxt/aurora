@@ -388,6 +388,8 @@ const ko: Record<keyof typeof en, string> = {
   "mix.madeForYou": "당신을 위한",
   "art.radio": "라디오",
   "brw.startRadio": "라디오 시작",
+  "brw.playNext": "\ub2e4\uc74c\uc5d0 \uc7ac\uc0dd",
+  "brw.addToQueue": "\ub300\uae30\uc5f4\uc5d0 \ucd94\uac00",
   "brw.emptyQueueTitle": "\ub300\uae30\uc5f4\uc774 \ube44\uc5b4 \uc788\uc2b5\ub2c8\ub2e4",
   "brw.emptyLikedTitle": "\uc88b\uc544\ud558\ub294 \uace1\uc774 \uc5ec\uae30\uc5d0 \ud45c\uc2dc\ub429\ub2c8\ub2e4",
   "brw.emptyRecentTitle": "\uc544\uc9c1 \uc7ac\uc0dd\ud55c \uace1\uc774 \uc5c6\uc2b5\ub2c8\ub2e4",
