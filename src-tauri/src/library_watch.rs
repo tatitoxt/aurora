@@ -1,0 +1,220 @@
+//! Library folder watching: when audio files appear, change or disappear
+//! under the configured music dir, rescan in the background and emit the
+//! `library` event so library browsers (home mixes, artist pages) refresh.
+//!
+//! The watch NEVER touches the play queue: queue membership is a user
+//! choice, and rewriting it because a file changed on disk would clobber
+//! in-progress listening. Files that vanish keep their queue row until the
+//! user replaces it (playback already reports them missing).
+
+use crate::{scan_library_cached, AppState};
+use noctbeat_core::library::is_audio;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{channel, RecvTimeoutError};
+use std::time::{Duration, Instant};
+use tauri::Manager;
+
+/// Quiet period without relevant events before a rescan fires. Short
+/// enough to feel live, long enough that a batch copy of an album lands
+/// in a single scan.
+const DEBOUNCE: Duration = Duration::from_millis(1500);
+/// A continuous event storm (e.g. rsync of a large tree) must not starve
+/// the rescan forever: after this much activity the scan fires anyway.
+const MAX_WAIT: Duration = Duration::from_secs(15);
+/// Idle cadence for re-checking whether this watcher was superseded.
+const IDLE_CHECK: Duration = Duration::from_secs(2);
+
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// Whether any path in a notify event is decoder-playable audio. Pure and
+/// testable — the event loop's trigger condition.
+fn touches_audio(paths: &[PathBuf]) -> bool {
+    paths.iter().any(|p| is_audio(p))
+}
+
+/// Reconcile the watcher with the currently configured music dir. Every
+/// call bumps a generation — older watcher threads notice within
+/// IDLE_CHECK and exit — so moving the music dir never stacks watchers,
+/// and clearing it stops watching entirely instead of listening to a
+/// stale tree forever.
+pub(crate) fn sync(app: &tauri::AppHandle) {
+    let gen = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    let state = app.state::<AppState>();
+    let dir = crate::resolve_music_dir(&state, None);
+    let Ok(dir) = dir else {
+        return;
+    };
+    let root = Path::new(&dir);
+    if !root.is_dir() {
+        return;
+    }
+    let root = root.to_path_buf();
+    let app = app.clone();
+    std::thread::spawn(move || watch_loop(app, root, gen));
+}
+
+fn watch_loop(app: tauri::AppHandle, root: PathBuf, gen: u64) {
+    run_watcher(&root, &|| GENERATION.load(Ordering::SeqCst) != gen, || {
+        let state = app.state::<AppState>();
+        let items = scan_library_cached(&state, &root.display().to_string());
+        use tauri::Emitter;
+        let _ = app.emit("library", items.len());
+    });
+}
+
+/// Watch `root` recursively; after any debounced batch of audio-touching
+/// filesystem events call `scan`. `stopped` is polled at the idle cadence —
+/// returning true exits the loop (and drops the OS watcher). Separated from
+/// the app glue so integration tests can drive it with real files.
+fn run_watcher(root: &Path, stopped: &dyn Fn() -> bool, scan: impl Fn()) {
+    let (tx, rx) = channel();
+    let mut watcher =
+        match notify::recommended_watcher(move |res: Result<notify::Event, notify::Error>| {
+            // Errors (overflow, permission) still mean "something changed":
+            // forwarding them as an empty event keeps the rescan trigger
+            // conservative rather than blind.
+            let _ = tx.send(res.ok());
+        }) {
+            Ok(w) => w,
+            Err(e) => {
+                eprintln!("library watch unsupported on {root:?}: {e}");
+                return;
+            }
+        };
+    use notify::Watcher;
+    if let Err(e) = watcher.watch(root, notify::RecursiveMode::Recursive) {
+        eprintln!("library watch failed on {root:?}: {e}");
+        return;
+    }
+
+    loop {
+        if stopped() {
+            return;
+        }
+        let first = match rx.recv_timeout(IDLE_CHECK) {
+            Ok(ev) => ev,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
+        if !first
+            .as_ref()
+            .map(|ev| touches_audio(&ev.paths))
+            .unwrap_or(true)
+        {
+            continue;
+        }
+        // Debounce: fire once no *audio* event has arrived for DEBOUNCE.
+        // Irrelevant events (cover art, tmp files) neither extend nor reset
+        // the quiet window; the cap keeps an endless copy storm from
+        // postponing the scan forever.
+        let started = Instant::now();
+        let mut last_relevant = started;
+        loop {
+            match rx.recv_timeout(DEBOUNCE) {
+                Ok(ev) => {
+                    if ev.as_ref().map(|e| touches_audio(&e.paths)).unwrap_or(true) {
+                        last_relevant = Instant::now();
+                    }
+                }
+                Err(RecvTimeoutError::Disconnected) => return,
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+            if last_relevant.elapsed() >= DEBOUNCE || started.elapsed() >= MAX_WAIT {
+                break;
+            }
+        }
+        if stopped() {
+            return;
+        }
+        scan();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::Arc;
+
+    #[test]
+    fn audio_events_are_relevant() {
+        assert!(touches_audio(&[PathBuf::from("/music/new song.mp3")]));
+        assert!(touches_audio(&[PathBuf::from("/music/FLAC.FLAC")]));
+        assert!(!touches_audio(&[PathBuf::from("/music/cover.jpg")]));
+        assert!(!touches_audio(&[PathBuf::from("/music/notes.txt")]));
+        assert!(!touches_audio(&[]));
+        // Mixed batches are relevant if any one path is audio.
+        assert!(touches_audio(&[
+            PathBuf::from("/music/cover.jpg"),
+            PathBuf::from("/music/disc1/track.m4a"),
+        ]));
+    }
+
+    /// Real end-to-end watcher behaviour over real files: noise is ignored,
+    /// audio drops fire one debounced scan, and later batches fire again.
+    /// Timings are generous because inotify/fsevent delivery latency varies
+    /// across platforms and CI load.
+    #[test]
+    fn watcher_scans_on_audio_changes_only() {
+        let root = std::env::temp_dir().join(format!(
+            "noctbeat-watch-test-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let scans = Arc::new(AtomicU64::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let scans2 = scans.clone();
+        let stop2 = stop.clone();
+        let root2 = root.clone();
+        let handle = std::thread::spawn(move || {
+            run_watcher(&root2, &move || stop2.load(Ordering::SeqCst), move || {
+                scans2.fetch_add(1, Ordering::SeqCst);
+            });
+        });
+        // Let the OS watcher install before writing anything.
+        std::thread::sleep(Duration::from_millis(600));
+
+        let count = || scans.load(Ordering::SeqCst);
+        let wait_for = |target: u64, budget: Duration| {
+            let deadline = Instant::now() + budget;
+            while Instant::now() < deadline {
+                if count() >= target {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            false
+        };
+
+        // Non-audio noise must not scan.
+        std::fs::write(root.join("notes.txt"), "x").unwrap();
+        std::fs::write(root.join("cover.jpg"), "x").unwrap();
+        assert!(
+            !wait_for(1, Duration::from_millis(2200)),
+            "non-audio files triggered a scan"
+        );
+
+        // A batch of audio files coalesces into at least one scan.
+        std::fs::write(root.join("a.mp3"), "x").unwrap();
+        std::fs::write(root.join("b.flac"), "x").unwrap();
+        assert!(
+            wait_for(1, Duration::from_secs(6)),
+            "audio drop did not trigger a scan"
+        );
+
+        // A later batch fires again — the loop does not stop after one scan.
+        std::fs::write(root.join("c.m4a"), "x").unwrap();
+        assert!(
+            wait_for(2, Duration::from_secs(6)),
+            "later audio batch did not trigger another scan"
+        );
+
+        stop.store(true, Ordering::SeqCst);
+        let _ = handle.join();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
