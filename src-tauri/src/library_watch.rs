@@ -27,10 +27,30 @@ const IDLE_CHECK: Duration = Duration::from_secs(2);
 
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
-/// Whether any path in a notify event is decoder-playable audio. Pure and
-/// testable — the event loop's trigger condition.
-fn touches_audio(paths: &[PathBuf]) -> bool {
-    paths.iter().any(|p| is_audio(p))
+/// Whether a changed path is worth a rescan. Audio files always are;
+/// anything that is — or plausibly was — a *directory* must be too:
+/// moving an album folder in or out of the library reports the folder
+/// path on Linux, never its tracks. A moved-away or deleted folder no
+/// longer exists on disk, so the fallback treats extensionless,
+/// non-hidden names as candidates: the cost of a rare false positive
+/// (an extensionless file) is one incremental, cached rescan, while the
+/// cost of a miss is a silently stale library. Hidden names are skipped
+/// — they are never album folders and scan ignores them anyway.
+fn path_relevant(path: &Path) -> bool {
+    if is_audio(path) {
+        return true;
+    }
+    if path.is_dir() {
+        return true;
+    }
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    !name.starts_with('.') && path.extension().is_none()
+}
+
+/// Whether any path in a notify event is worth a rescan. Pure apart from
+/// the directory stat — the event loop's trigger condition.
+fn event_relevant(ev: &notify::Event) -> bool {
+    ev.paths.iter().any(|p| path_relevant(p))
 }
 
 /// Reconcile the watcher with the currently configured music dir. Every
@@ -99,7 +119,7 @@ fn run_watcher(root: &Path, stopped: &dyn Fn() -> bool, scan: impl Fn()) {
         };
         if !first
             .as_ref()
-            .map(|ev| touches_audio(&ev.paths))
+            .map(event_relevant)
             .unwrap_or(true)
         {
             continue;
@@ -113,7 +133,7 @@ fn run_watcher(root: &Path, stopped: &dyn Fn() -> bool, scan: impl Fn()) {
         loop {
             match rx.recv_timeout(DEBOUNCE) {
                 Ok(ev) => {
-                    if ev.as_ref().map(|e| touches_audio(&e.paths)).unwrap_or(true) {
+                    if ev.as_ref().map(event_relevant).unwrap_or(true) {
                         last_relevant = Instant::now();
                     }
                 }
@@ -138,17 +158,22 @@ mod tests {
     use std::sync::Arc;
 
     #[test]
-    fn audio_events_are_relevant() {
-        assert!(touches_audio(&[PathBuf::from("/music/new song.mp3")]));
-        assert!(touches_audio(&[PathBuf::from("/music/FLAC.FLAC")]));
-        assert!(!touches_audio(&[PathBuf::from("/music/cover.jpg")]));
-        assert!(!touches_audio(&[PathBuf::from("/music/notes.txt")]));
-        assert!(!touches_audio(&[]));
-        // Mixed batches are relevant if any one path is audio.
-        assert!(touches_audio(&[
-            PathBuf::from("/music/cover.jpg"),
-            PathBuf::from("/music/disc1/track.m4a"),
-        ]));
+    fn audio_and_folder_paths_are_relevant() {
+        // Audio by extension, regardless of existence.
+        assert!(path_relevant(Path::new("/music/new song.mp3")));
+        assert!(path_relevant(Path::new("/music/FLAC.FLAC")));
+        // Existing directories count even without an audio extension —
+        // moving an album folder reports the folder, not its tracks.
+        let tmp = std::env::temp_dir();
+        assert!(path_relevant(&tmp));
+        // Extensionless non-hidden names may be moved-away/deleted folders.
+        assert!(path_relevant(Path::new("/music/Moved Album")));
+        // Ordinary files with an extension are irrelevant, as are hidden
+        // names — neither affects the audio listing.
+        assert!(!path_relevant(Path::new("/music/cover.jpg")));
+        assert!(!path_relevant(Path::new("/music/notes.txt")));
+        assert!(!path_relevant(Path::new("/music/.DS_Store")));
+        assert!(!path_relevant(Path::new("/music/.hidden")));
     }
 
     /// Real end-to-end watcher behaviour over real files: noise is ignored,
@@ -212,6 +237,29 @@ mod tests {
             wait_for(2, Duration::from_secs(6)),
             "later audio batch did not trigger another scan"
         );
+
+        // Moving an album folder into the library reports the *folder* path,
+        // never its tracks — the scan must still fire.
+        let outside = root.with_file_name(format!(
+            "{}-outside",
+            root.file_name().and_then(|n| n.to_str()).unwrap_or("w")
+        ));
+        std::fs::create_dir_all(outside.join("Album")).unwrap();
+        std::fs::write(outside.join("Album").join("song.mp3"), "x").unwrap();
+        std::fs::rename(outside.join("Album"), root.join("Album")).unwrap();
+        assert!(
+            wait_for(3, Duration::from_secs(6)),
+            "moving an album folder in did not trigger a scan"
+        );
+
+        // Moving it back out must fire too — the folder no longer exists
+        // at the reported path, so this exercises the extensionless fallback.
+        std::fs::rename(root.join("Album"), outside.join("Album")).unwrap();
+        assert!(
+            wait_for(4, Duration::from_secs(6)),
+            "moving an album folder out did not trigger a scan"
+        );
+        let _ = std::fs::remove_dir_all(&outside);
 
         stop.store(true, Ordering::SeqCst);
         let _ = handle.join();
