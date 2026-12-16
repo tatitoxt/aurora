@@ -656,6 +656,29 @@ impl LocalPlayer {
     }
 
     fn advance(&mut self, dir: i64) -> Result<(), String> {
+        // Nothing playing yet: Next simply starts the queue — shuffle and
+        // fade bookkeeping are meaningless without a current track, and
+        // Play next inserts landed at the front anyway.
+        let Some(i) = self.index else {
+            if self.queue.is_empty() {
+                return Err("empty queue".into());
+            }
+            // Starting the queue on a lined-up track consumes its request —
+            // Play next inserts land at the front, and leaving the entry
+            // pending would replay the track once later requests are
+            // consumed.
+            if let Some(first) = self.queue.first() {
+                if self.priority.front() == Some(&first.path) {
+                    self.priority.pop_front();
+                }
+            }
+            return self.play_index(0);
+        };
+        // Priority candidates — armed fade, explicit Play next, shuffle
+        // pick — each try once; a failure drops into the forward scan
+        // resuming past the failed candidate instead of stopping dead.
+        let mut scan_start: Option<i64> = None;
+        let mut ring_pick = false;
         if dir == 1 {
             if let Some(armed) = self.xfade_armed.take() {
                 // A fade armed into the priority track consumes its entry.
@@ -664,46 +687,81 @@ impl LocalPlayer {
                         self.priority.pop_front();
                     }
                 }
-                return self.play_index(armed);
-            }
-            // An explicit Play next outranks shuffle picks and sequence
-            // position alike. Stale entries — their track left the queue
-            // — and the playing track itself are dropped as reached.
-            while let Some(front) = self.priority.front().cloned() {
-                match self.queue.iter().position(|i| i.path == front) {
-                    Some(pos) if Some(pos) != self.index => {
-                        self.priority.pop_front();
-                        if self.play_index(pos).is_ok() {
-                            return Ok(());
+                if self.play_index(armed).is_ok() {
+                    return Ok(());
+                }
+                scan_start = Some(armed as i64 + 1);
+                ring_pick = self.shuffle;
+            } else {
+                // An explicit Play next outranks shuffle picks and sequence
+                // position alike. Stale entries — their track left the queue
+                // — and the playing track itself are dropped as reached.
+                while let Some(front) = self.priority.front().cloned() {
+                    match self.queue.iter().position(|q| q.path == front) {
+                        Some(pos) if pos != i => {
+                            self.priority.pop_front();
+                            if self.play_index(pos).is_ok() {
+                                return Ok(());
+                            }
+                            // Undecodable: consumed above; the scan resumes
+                            // past it rather than dying on the pick.
+                            scan_start = Some(pos as i64 + 1);
+                            break;
                         }
-                        // Undecodable: consumed above, fall through to the
-                        // ordinary advance rather than dying on the pick.
-                        break;
+                        _ => {
+                            self.priority.pop_front();
+                        }
                     }
-                    _ => {
-                        self.priority.pop_front();
+                }
+                if scan_start.is_none() && self.shuffle && self.queue.len() > 1 {
+                    let pick = self.shuffled_index();
+                    if self.play_index(pick).is_ok() {
+                        return Ok(());
                     }
+                    scan_start = Some(pick as i64 + 1);
+                    ring_pick = true;
                 }
             }
         }
-        let Some(i) = self.index else {
-            if self.queue.is_empty() {
-                return Err("empty queue".into());
+        // Walk the queue skipping tracks that fail to decode: a corrupt
+        // file mid-album must not stop playback dead. `open` decodes
+        // before touching state, so a failed candidate leaves the cursor
+        // untouched and the scan can simply continue. Bounded by the
+        // queue length (+1 for the wrap) so a queue of pure corrupt
+        // files terminates instead of looping.
+        let len = self.queue.len() as i64;
+        let mut cursor = scan_start.unwrap_or(i as i64 + dir);
+        // Repeat-all may wrap once; a failed shuffle pick may too, since
+        // shuffle has no fixed order — every position is equally valid.
+        // The same applies to a fade armed by a shuffle pick gone bad.
+        let wrap_allowed = dir == 1 && (self.repeat == RepeatMode::All || ring_pick);
+        let mut wrapped = false;
+        let mut attempts = 0i64;
+        loop {
+            attempts += 1;
+            if attempts > len + 1 {
+                return Err("end of queue".into());
             }
-            return self.play_index(0);
-        };
-        if dir == 1 && self.shuffle && self.queue.len() > 1 {
-            let pick = self.shuffled_index();
-            return self.play_index(pick);
-        }
-        let next = i as i64 + dir;
-        if next < 0 || next as usize >= self.queue.len() {
-            if dir == 1 && self.repeat == RepeatMode::All && !self.queue.is_empty() {
-                return self.play_index(0);
+            if cursor < 0 || cursor >= len {
+                if dir == 1 && wrap_allowed && !self.queue.is_empty() && !wrapped {
+                    cursor = 0;
+                    wrapped = true;
+                    continue;
+                }
+                return Err("end of queue".into());
             }
-            return Err("end of queue".into());
+            // The track that just finished is never a valid next song
+            // unless repeat-all explicitly re-wraps the queue onto it —
+            // single-track repetition is repeat-one's job.
+            if cursor == i as i64 && self.repeat != RepeatMode::All {
+                cursor += dir;
+                continue;
+            }
+            match self.play_index(cursor as usize) {
+                Ok(()) => return Ok(()),
+                Err(_) => cursor += dir,
+            }
         }
-        self.play_index(next as usize)
     }
 
     /// Poll that also advances the queue when a track finished.
@@ -896,7 +954,7 @@ mod tests {
     }
     impl AudioOut for FakeAudio {
         fn open(&self, path: &str) -> Result<Option<u64>, String> {
-            if self.fail_open.load(Ordering::SeqCst) {
+            if self.fail_open.load(Ordering::SeqCst) || path.contains("corrupt") {
                 return Err("decode failed".into());
             }
             self.opened.lock().unwrap().push(path.into());
@@ -1731,6 +1789,109 @@ mod tests {
         // Selecting the track is a play action even when the fade was paused.
         assert!(audio.playing.load(Ordering::SeqCst));
         assert_eq!(p.tick().track.unwrap().title, "two");
+    }
+
+    #[test]
+    fn advance_skips_undecodable_tracks() {
+        let (mut p, _audio) = player();
+        p.set_queue(vec![
+            item("one"),
+            item("corrupt"),
+            item("corrupt2"),
+            item("four"),
+        ]);
+        p.play_index(0).unwrap();
+        // Forward: both corrupt entries are skipped, landing on "four".
+        p.advance(1).unwrap();
+        assert_eq!(p.current_index(), Some(3));
+        assert_eq!(p.tick().track.unwrap().title, "four");
+        // Backward from "four" skips them in reverse too.
+        p.advance(-1).unwrap();
+        assert_eq!(p.current_index(), Some(0));
+    }
+
+    #[test]
+    fn advance_past_pure_corruption_terminates() {
+        let (mut p, _audio) = player();
+        p.set_queue(vec![item("one"), item("corrupt"), item("corrupt2")]);
+        p.play_index(0).unwrap();
+        // Everything ahead is corrupt: bounded scan errors out instead
+        // of looping.
+        assert!(p.advance(1).is_err());
+        // Repeat-all wraps around the corruption and lands back on the
+        // one playable track rather than dying at the queue end.
+        p.set_repeat(RepeatMode::All);
+        p.advance(1).unwrap();
+        assert_eq!(p.current_index(), Some(0));
+    }
+
+    #[test]
+    fn corrupt_shuffle_pick_falls_back_to_scan() {
+        let (mut p, _) = player();
+        p.set_queue(vec![
+            item("one"),
+            item("corrupt"),
+            item("corrupt2"),
+            item("four"),
+        ]);
+        p.play_index(0).unwrap();
+        p.set_shuffle(true);
+        // Whatever the shuffle picks, the corrupt ones fail and the ring
+        // scan lands on the one playable track.
+        p.advance(1).unwrap();
+        assert_eq!(p.current_index(), Some(3));
+    }
+
+    #[test]
+    fn shuffle_scan_never_replays_current_without_repeat() {
+        let (mut p, _) = player();
+        p.set_queue(vec![item("one"), item("corrupt"), item("corrupt2")]);
+        p.play_index(0).unwrap();
+        p.set_shuffle(true);
+        // Every alternative is corrupt: the ring scan must not reopen
+        // the track that just finished — repeat-off means end of queue.
+        assert!(p.advance(1).is_err());
+    }
+
+    #[test]
+    fn next_on_unstarted_queue_plays_the_first_track() {
+        let (mut p, _) = player();
+        p.set_queue(vec![item("one"), item("two"), item("three")]);
+        p.set_shuffle(true);
+        // No current track: shuffle must not jump ahead of initialization.
+        p.advance(1).unwrap();
+        assert_eq!(p.current_index(), Some(0));
+    }
+
+    #[test]
+    fn starting_queue_on_lined_up_track_consumes_request() {
+        let (mut p, _) = player();
+        p.set_queue(vec![item("a"), item("b"), item("c")]);
+        // Line up "a" before anything plays: insert at front, already
+        // first — then start the queue with Next.
+        p.add_next(item("a"));
+        p.advance(1).unwrap();
+        assert_eq!(p.current_index(), Some(0));
+        // Line up "c", let "a" finish: c plays, then ordinary order —
+        // the consumed "a" must not replay from its stale request.
+        p.add_next(item("c"));
+        p.advance(1).unwrap();
+        assert_eq!(p.tick().track.unwrap().title, "c");
+        p.advance(1).unwrap();
+        assert_eq!(p.tick().track.unwrap().title, "b");
+    }
+
+    #[test]
+    fn corrupt_armed_crossfade_falls_back_to_scan() {
+        let (mut p, _) = player();
+        p.set_queue(vec![item("one"), item("corrupt"), item("three")]);
+        p.play_index(0).unwrap();
+        // The fade-in was armed while the file still looked fine; by the
+        // natural end it no longer decodes. Advance must skip past it.
+        p.xfade_armed = Some(1);
+        p.advance(1).unwrap();
+        assert_eq!(p.current_index(), Some(2));
+        assert_eq!(p.tick().track.unwrap().title, "three");
     }
 
     #[test]
