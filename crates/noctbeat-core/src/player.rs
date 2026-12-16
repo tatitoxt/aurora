@@ -385,6 +385,20 @@ impl LocalPlayer {
         Ok(())
     }
 
+    /// Record an explicit Play next request, deduplicated: lining the
+    /// same track up twice moves its request to the front rather than
+    /// replaying the track after the others were consumed.
+    fn prioritize(&mut self, path: &str) {
+        self.priority.retain(|p| p != path);
+        self.priority.push_front(path.to_string());
+    }
+
+    /// Drop any pending Play next request for `path` — e.g. the user
+    /// sent it to the end of the queue, so it must not jump ahead.
+    fn deprioritize(&mut self, path: &str) {
+        self.priority.retain(|p| p != path);
+    }
+
     /// Insert `item` right after the playing track so it plays next.
     /// A path already in the queue moves there instead of duplicating —
     /// the ask was "play this next", not "queue it twice". The playing
@@ -394,7 +408,7 @@ impl LocalPlayer {
             if Some(pos) == self.index {
                 return;
             }
-            self.priority.push_front(item.path.clone());
+            self.prioritize(&item.path.clone());
             let it = self.queue.remove(pos);
             if let Some(i) = self.index {
                 if pos < i {
@@ -404,7 +418,7 @@ impl LocalPlayer {
             let target = self.index.map(|i| i + 1).unwrap_or(0);
             self.queue.insert(target.min(self.queue.len()), it);
         } else {
-            self.priority.push_front(item.path.clone());
+            self.prioritize(&item.path.clone());
             let target = self.index.map(|i| i + 1).unwrap_or(0).min(self.queue.len());
             self.queue.insert(target, item);
         }
@@ -429,7 +443,8 @@ impl LocalPlayer {
             return Ok(());
         }
         if next {
-            self.priority.push_front(self.queue[index].path.clone());
+            let path = self.queue[index].path.clone();
+            self.prioritize(&path);
             // Desired final position is right after the cursor; a source
             // ahead of the cursor drags it down one slot on removal.
             let target = match self.index {
@@ -444,6 +459,8 @@ impl LocalPlayer {
             };
             self.move_item(index, target)?;
         } else {
+            let path = self.queue[index].path.clone();
+            self.deprioritize(&path);
             self.move_item(index, len - 1)?;
         }
         Ok(())
@@ -453,6 +470,7 @@ impl LocalPlayer {
     /// queue moves to the end instead of duplicating; the playing track
     /// itself stays put — moving it would reorder live playback.
     pub fn add_end(&mut self, item: QueueItem) {
+        self.deprioritize(&item.path.clone());
         if let Some(pos) = self.queue.iter().position(|i| i.path == item.path) {
             if Some(pos) == self.index {
                 return;
@@ -469,6 +487,7 @@ impl LocalPlayer {
     pub fn clear(&mut self) {
         self.audio.pause();
         self.audio.cancel_crossfade();
+        self.priority.clear();
         self.queue.clear();
         self.index = None;
         self.loaded = false;
@@ -522,6 +541,10 @@ impl LocalPlayer {
         // while paused (pause silences both channels) must still resume.
         self.audio.play();
         self.xfade_armed = None;
+        // Play next requests belonged to the queue being replaced —
+        // carrying them over would jump the new playlist's order when
+        // it happens to contain a previously lined-up file.
+        self.priority.clear();
         self.queue = items;
         self.current_duration_ms = duration;
         self.index = Some(index);
@@ -1325,6 +1348,52 @@ mod tests {
         p.advance(1).unwrap();
         // Stale entry dropped: ordinary advance to position 1.
         assert_eq!(p.current_index(), Some(1));
+    }
+
+    #[test]
+    fn add_to_queue_end_drops_play_next_priority() {
+        let (mut p, _) = player();
+        p.set_queue(vec![item("a"), item("b"), item("c")]);
+        p.play_index(0).unwrap();
+        p.add_next(item("c"));
+        // Changing your mind — send it to the end instead: no priority.
+        p.add_end(item("c"));
+        p.advance(1).unwrap();
+        // Ordinary advance to position 1, not the end-sent "c" at index 2.
+        assert_eq!(p.current_index(), Some(1));
+    }
+
+    #[test]
+    fn replacement_queue_drops_old_priorities() {
+        let (mut p, _) = player();
+        p.set_queue(vec![item("a"), item("b")]);
+        p.play_index(0).unwrap();
+        p.add_next(item("b"));
+        // A new playback context containing the same file must not
+        // inherit the old line-up request.
+        p.play_new_queue(vec![item("x"), item("y"), item("b")], 0)
+            .unwrap();
+        p.advance(1).unwrap();
+        // Ordinary advance to "y" — a leaked request would jump to "b".
+        assert_eq!(p.current_index(), Some(1));
+    }
+
+    #[test]
+    fn relining_a_track_moves_its_request_not_duplicates() {
+        let (mut p, _) = player();
+        p.set_queue(vec![item("a"), item("b"), item("c"), item("d")]);
+        p.play_index(0).unwrap();
+        p.add_next(item("b"));
+        p.add_next(item("c"));
+        p.add_next(item("b"));
+        // B plays once, then c — the re-line moved b's request forward
+        // instead of queueing a replay of b after c.
+        p.advance(1).unwrap();
+        assert_eq!(p.tick().track.unwrap().title, "b");
+        p.advance(1).unwrap();
+        assert_eq!(p.tick().track.unwrap().title, "c");
+        p.advance(1).unwrap();
+        assert_eq!(p.tick().track.unwrap().title, "d");
     }
 
     #[test]
