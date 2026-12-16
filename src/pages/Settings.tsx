@@ -13,6 +13,7 @@ import {
 import { branding } from "../branding";
 import { isLinux } from "../lib";
 import { LANG_NAMES, useT, type MsgKey } from "../i18n";
+import { unhide, useHidden } from "../hidden";
 import { LYRIC_ANIMS } from "../lyricanim";
 import {
   bridge,
@@ -188,6 +189,22 @@ export default function Settings() {
   const [diagJson, setDiagJson] = useState<string | null>(null);
   const [storage, setStorage] = useState<StorageEntry[]>([]);
   const [storageNote, setStorageNote] = useState("");
+  const hidden = useHidden();
+  const [hiddenTitles, setHiddenTitles] = useState<Map<string, string>>(new Map());
+  useEffect(() => {
+    if (hidden.size === 0) return;
+    let live = true;
+    void bridge
+      .libraryTracks()
+      .then((items) => {
+        if (!live) return;
+        setHiddenTitles(new Map(items.map((it) => [it.path, it.track.title])));
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [hidden.size]);
   useEffect(() => {
     let live = true;
     void bridge
@@ -842,6 +859,21 @@ export default function Settings() {
             </div>
           ))}
           {storageNote && <span className="share__note" role="status">{storageNote}</span>}
+        </div>
+        <div className="field">
+          <span>{t("set.hidden")}</span>
+          <span className="license-note">{t("set.hiddenNote")}</span>
+          {hidden.size === 0 && (
+            <span className="license-note">{t("set.hiddenEmpty")}</span>
+          )}
+          {[...hidden].map((path) => (
+            <div className="row" key={path}>
+              <span>
+                {hiddenTitles.get(path) ?? path.split(/[\\/]/).pop() ?? path}
+              </span>
+              <button onClick={() => unhide(path)}>{t("set.unhide")}</button>
+            </div>
+          ))}
         </div>
 
         </div>

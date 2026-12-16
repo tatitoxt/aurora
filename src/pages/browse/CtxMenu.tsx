@@ -9,6 +9,7 @@ import type { CtxState, DlgState, View } from "./types";
 import type { Dispatch, SetStateAction } from "react";
 import { pickImageFile, fileToCoverDataUrl, setPlaylistCover, playlistCover } from "./covers";
 import { startRadio } from "../../autoplay";
+import { isHidden, toggleHidden } from "../../hidden";
 
 /** Right-click context menu for playlist rows, queue rows, rail
     playlists and the add-to-playlist picker. */
@@ -188,6 +189,21 @@ export default function CtxMenu({
           {t("brw.startRadio")}
         </button>
       )}
+    {ctx.kind === "pl" &&
+      plTracks[ctx.index] &&
+      !plTracks[ctx.index].remote && (
+        <button
+          onClick={() => {
+            const row = plTracks[ctx.index];
+            setCtx(null);
+            if (row) toggleHidden(row.path);
+          }}
+        >
+          {isHidden(plTracks[ctx.index].path)
+            ? t("brw.unhideTrack")
+            : t("brw.hideTrack")}
+        </button>
+      )}
     {ctx.kind === "pl" && (
       <button
         onClick={() => {
@@ -252,6 +268,20 @@ export default function CtxMenu({
           }}
         >
           {t("brw.startRadio")}
+        </button>
+      )}
+    {ctx.kind === "queue" &&
+      !/^(remote:|https?:)/i.test(queue.items[ctx.index]?.path ?? "") && (
+        <button
+          onClick={() => {
+            const it = queue.items[ctx.index];
+            setCtx(null);
+            if (it) toggleHidden(it.path);
+          }}
+        >
+          {isHidden(queue.items[ctx.index]?.path ?? "")
+            ? t("brw.unhideTrack")
+            : t("brw.hideTrack")}
         </button>
       )}
     {ctx.kind === "queue" && queue.currentIndex !== ctx.index && (

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useT } from "../../i18n";
 import { buildDailyMixes, mixDateKey } from "../../dailymix";
+import { filterHidden, useHidden } from "../../hidden";
 import { subscribe, type QueueItem } from "../../bridge";
 import {
   bridge,
@@ -88,9 +89,10 @@ export default function HomeView({
     const id = window.setInterval(() => setDay(mixDateKey()), 60_000);
     return () => window.clearInterval(id);
   }, []);
+  const hidden = useHidden();
   const mixes = useMemo(
-    () => buildDailyMixes(library, stats, day),
-    [library, stats, day],
+    () => buildDailyMixes(filterHidden(library, hidden), stats, day),
+    [library, stats, day, hidden],
   );
   return (
 <>
