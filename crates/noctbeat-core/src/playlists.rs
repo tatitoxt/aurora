@@ -61,12 +61,36 @@ fn file_entry(
     };
     let p = PathBuf::from(&decoded);
     let path = if p.is_absolute() { p } else { base.join(p) };
+    // `base.join` concatenates without resolving `.`/`..`, so a playlist
+    // entry like `../music/x.mp3` would otherwise alias the same file the
+    // library scan sees as `/music/x.mp3` — breaking every path-keyed
+    // comparison (hide filtering, seed matching) downstream.
+    let path = normalize_lexically(&path);
     PlaylistEntry::File {
         path,
         title,
         artist,
         duration_ms,
     }
+}
+
+/// Resolve `.` and `..` components without touching the filesystem:
+/// the scan never emits them, so playlist entries must not either.
+/// Parent components past the root clamp, matching the OS's own lexical
+/// resolution of absolute paths.
+fn normalize_lexically(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for c in path.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
 }
 
 /// One writable playlist row: absolute path + display metadata.
@@ -330,6 +354,19 @@ mod tests {
     fn m3u_absolute_paths_kept() {
         let out = parse(Path::new("/l/x.m3u"), "/music/a.mp3\n");
         assert_eq!(file(&out[0]), &PathBuf::from("/music/a.mp3"));
+    }
+
+    #[test]
+    fn m3u_dotdot_entries_normalize_to_scan_paths() {
+        let out = parse(Path::new("/lists/mix.m3u"), "../music/song.mp3\n");
+        assert_eq!(file(&out[0]), &PathBuf::from("/music/song.mp3"));
+        // `.` components vanish too, and root escapes clamp.
+        let out = parse(
+            Path::new("/lists/mix.m3u"),
+            "./a/./b.mp3\n../../../etc/x.mp3\n",
+        );
+        assert_eq!(file(&out[0]), &PathBuf::from("/lists/a/b.mp3"));
+        assert_eq!(file(&out[1]), &PathBuf::from("/etc/x.mp3"));
     }
 
     #[test]
