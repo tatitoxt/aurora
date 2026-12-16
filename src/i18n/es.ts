@@ -272,6 +272,7 @@ const es: Record<keyof typeof en, string> = {
   "fs.auto": "Autom\u00e1tico",
   "srch.top": "Resultado principal",
   "srch.songs": "Canciones",
+  "srch.fromLibrary": "De tu biblioteca",
   "srch.artists": "Artistas",
   "srch.artist": "Artista",
   "srch.song": "Canci\u00f3n",

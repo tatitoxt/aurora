@@ -270,6 +270,7 @@ const pt: Record<keyof typeof en, string> = {
   "fs.auto": "Autom\u00e1tico",
   "srch.top": "Melhor resultado",
   "srch.songs": "M\u00fasicas",
+  "srch.fromLibrary": "Da sua biblioteca",
   "srch.artists": "Artistas",
   "srch.artist": "Artista",
   "srch.song": "M\u00fasica",

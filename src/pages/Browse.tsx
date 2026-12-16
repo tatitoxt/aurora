@@ -1403,6 +1403,12 @@ export default function Browse() {
             playlists={playlists}
             goArtist={(name) => go(`ar:${encodeURIComponent(name)}`)}
             goAlbum={goAlbum}
+            queue={queue}
+            onLocalPlayed={() => {
+              refresh();
+              pushSearch(q);
+            }}
+            fail={fail}
           />
         )}
 

@@ -282,6 +282,7 @@ const en = {
   "fs.auto": "Automatic",
   "srch.top": "Top result",
   "srch.songs": "Songs",
+  "srch.fromLibrary": "From your library",
   "srch.artists": "Artists",
   "srch.artist": "Artist",
   "srch.song": "Song",
