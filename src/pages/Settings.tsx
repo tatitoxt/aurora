@@ -880,21 +880,28 @@ export default function Settings() {
           <span>{t("set.hidden")}</span>
           <span className="license-note">{t("set.hiddenNote")}</span>
           {hidden.size === 0 && (
-            <span className="license-note">{t("set.hiddenEmpty")}</span>
+            <div className="stolist stolist--empty">
+              <span className="stolist__empty">{t("set.hiddenEmpty")}</span>
+            </div>
           )}
           {hidden.size > 0 && (
             <div className="stolist">
-              {[...hidden].map((path) => (
-                <div className="stolist__row" key={path}>
-                  <span className="stolist__icon"><EyeSlash size={15} /></span>
-                  <span className="stolist__text">
-                    <span className="stolist__label">
-                      {hiddenTitles.get(path) ?? path.split(/[\\/]/).pop() ?? path}
+              {[...hidden].map((path) => {
+                const base = path.split(/[\\/]/).pop() ?? path;
+                const dir = path.length > base.length ? path.slice(0, path.length - base.length - 1) : "";
+                return (
+                  <div className="stolist__row" key={path}>
+                    <span className="stolist__icon"><EyeSlash size={15} /></span>
+                    <span className="stolist__text">
+                      <span className="stolist__label">
+                        {hiddenTitles.get(path) ?? base}
+                      </span>
+                      {dir && <span className="stolist__meta">{dir}</span>}
                     </span>
-                  </span>
-                  <button className="gbtn" onClick={() => unhide(path)}>{t("set.unhide")}</button>
-                </div>
-              ))}
+                    <button className="gbtn" onClick={() => unhide(path)}>{t("set.unhide")}</button>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
