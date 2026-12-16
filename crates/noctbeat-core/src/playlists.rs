@@ -60,6 +60,12 @@ fn file_entry(
         raw.to_string()
     };
     let p = PathBuf::from(&decoded);
+    // NOTE: paths are stored as written (relative entries resolved against
+    // the playlist's directory but not lexically normalized). Normalizing
+    // here would rewrite persisted playlists on unrelated edits and resolve
+    // `..` against the wrong parent when a symlink is involved; playback
+    // resolves through the OS, and consumers that key on paths (hide
+    // filtering) normalize for comparison only.
     let path = if p.is_absolute() { p } else { base.join(p) };
     PlaylistEntry::File {
         path,

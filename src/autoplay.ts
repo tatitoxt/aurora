@@ -6,6 +6,7 @@ import {
   type Track,
 } from "./bridge";
 import { subscribeNowPlaying } from "./useNowPlayingMeta";
+import { filterHidden, hiddenPaths } from "./hidden";
 
 /** Shared autoplay/radio setting. Playback must outlive Browse, so the
  * listener is app-level while the playbar only edits this small store. */
@@ -135,7 +136,7 @@ export function useRadioAutoplay(active = true) {
         .then(([items, recent, stats]) => {
           if (items.length === 0) return;
           const radio = buildRadioQueue(
-            items,
+            filterHidden(items, hiddenPaths()),
             ended,
             recent,
             Math.random,
@@ -195,7 +196,7 @@ export async function startRadio(seed: QueueItem): Promise<void> {
   const tagged = items.find((it) => it.path === seed.path);
   const affinity = enrichRadioSeed(items, seed);
   const radio = buildRadioQueue(
-    items,
+    filterHidden(items, hiddenPaths()),
     affinity.track,
     recent,
     Math.random,

@@ -1,7 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import {
   AppWindow,
+  ClockCounterClockwise,
+  EyeSlash,
+  FileText,
+  GearSix,
+  Image as ImageIcon,
   Info,
   Key,
   PlayCircle,
@@ -13,6 +18,7 @@ import {
 import { branding } from "../branding";
 import { isLinux } from "../lib";
 import { LANG_NAMES, useT, type MsgKey } from "../i18n";
+import { normalizePath, unhide, useHidden } from "../hidden";
 import { LYRIC_ANIMS } from "../lyricanim";
 import {
   bridge,
@@ -42,6 +48,13 @@ function fmtBytes(bytes: number) {
   }
   return `${v >= 100 ? Math.round(v) : v.toFixed(1)} ${units[u]}`;
 }
+
+const STO_ICONS: Record<string, ReactNode> = {
+  history: <ClockCounterClockwise size={15} />,
+  lyrics: <FileText size={15} />,
+  artwork: <ImageIcon size={15} />,
+  settings: <GearSix size={15} />,
+};
 
 function formatListenCode(code: string) {
   return code.length > 4 ? `${code.slice(0, 4)}-${code.slice(4)}` : code;
@@ -188,6 +201,24 @@ export default function Settings() {
   const [diagJson, setDiagJson] = useState<string | null>(null);
   const [storage, setStorage] = useState<StorageEntry[]>([]);
   const [storageNote, setStorageNote] = useState("");
+  const hidden = useHidden();
+  const [hiddenTitles, setHiddenTitles] = useState<Map<string, string>>(new Map());
+  useEffect(() => {
+    if (hidden.size === 0) return;
+    let live = true;
+    void bridge
+      .libraryTracks()
+      .then((items) => {
+        if (!live) return;
+        setHiddenTitles(
+          new Map(items.map((it) => [normalizePath(it.path), it.track.title])),
+        );
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [hidden.size]);
   useEffect(() => {
     let live = true;
     void bridge
@@ -824,24 +855,55 @@ export default function Settings() {
         <div className="field">
           <span>{t("set.storage")}</span>
           <span className="license-note">{t("set.storageNote")}</span>
-          {storage.map((row) => (
-            <div className="row" key={row.key}>
-              <span>
-                {t(`set.sto.${row.key}` as MsgKey)}
-                <span className="license-note">
-                  {" "}
-                  · {fmtBytes(row.bytes)}
-                  {row.files > 1 ? ` · ${t("set.stoFiles", { n: row.files })}` : ""}
+          <div className="stolist">
+            {storage.map((row) => (
+              <div className="stolist__row" key={row.key}>
+                <span className="stolist__icon">{STO_ICONS[row.key] ?? <GearSix size={15} />}</span>
+                <span className="stolist__text">
+                  <span className="stolist__label">{t(`set.sto.${row.key}` as MsgKey)}</span>
+                  <span className="stolist__meta">
+                    {fmtBytes(row.bytes)}
+                    {row.files > 1 ? ` · ${t("set.stoFiles", { n: row.files })}` : ""}
+                  </span>
                 </span>
-              </span>
-              {row.clearable && (
-                <button onClick={() => clearStorageRow(row.key)}>
-                  {t("set.stoClear")}
-                </button>
-              )}
-            </div>
-          ))}
+                {row.clearable && (
+                  <button className="gbtn gbtn--danger" onClick={() => clearStorageRow(row.key)}>
+                    {t("set.stoClear")}
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
           {storageNote && <span className="share__note" role="status">{storageNote}</span>}
+        </div>
+        <div className="field">
+          <span>{t("set.hidden")}</span>
+          <span className="license-note">{t("set.hiddenNote")}</span>
+          {hidden.size === 0 && (
+            <div className="stolist stolist--empty">
+              <span className="stolist__empty">{t("set.hiddenEmpty")}</span>
+            </div>
+          )}
+          {hidden.size > 0 && (
+            <div className="stolist">
+              {[...hidden].map((path) => {
+                const base = path.split(/[\\/]/).pop() ?? path;
+                const dir = path.length > base.length ? path.slice(0, path.length - base.length - 1) : "";
+                return (
+                  <div className="stolist__row" key={path}>
+                    <span className="stolist__icon"><EyeSlash size={15} /></span>
+                    <span className="stolist__text">
+                      <span className="stolist__label">
+                        {hiddenTitles.get(path) ?? base}
+                      </span>
+                      {dir && <span className="stolist__meta">{dir}</span>}
+                    </span>
+                    <button className="gbtn" onClick={() => unhide(path)}>{t("set.unhide")}</button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         </div>
