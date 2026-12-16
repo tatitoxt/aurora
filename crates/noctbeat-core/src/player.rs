@@ -1864,6 +1864,20 @@ mod tests {
     }
 
     #[test]
+    fn reverse_fed_play_next_preserves_album_order() {
+        /* The queue_line_up command feeds multi-track play-next in
+        reverse because add_next inserts behind the cursor; this locks
+        the contract that pairing the two yields forward album order. */
+        let mut p = LocalPlayer::new(std::sync::Arc::new(FakeAudio::new()));
+        p.play_new_queue(vec![item("cur"), item("x")], 0).unwrap();
+        for t in ["t3", "t2", "t1"] {
+            p.add_next(item(t));
+        }
+        let pos: Vec<String> = (1..=3).map(|i| p.queue()[i].path.clone()).collect();
+        assert_eq!(pos, vec!["/music/t1.mp3", "/music/t2.mp3", "/music/t3.mp3"]);
+    }
+
+    #[test]
     fn starting_queue_on_lined_up_track_consumes_request() {
         let (mut p, _) = player();
         p.set_queue(vec![item("a"), item("b"), item("c")]);

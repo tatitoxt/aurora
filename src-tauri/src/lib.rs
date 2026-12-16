@@ -1414,14 +1414,23 @@ async fn queue_line_up(
         let mut added = 0u32;
         {
             let mut player = state.player.lock().map_err(|e| e.to_string())?;
-            for item in candidates {
+            /* add_next inserts each track directly behind the cursor, so a
+            sequence fed in album order would come out reversed. Feed
+            play-next in reverse so the album plays in order; add_end
+            appends, which is already forward. */
+            let ordered: Vec<&QueueItem> = if next {
+                candidates.iter().rev().collect()
+            } else {
+                candidates.iter().collect()
+            };
+            for item in ordered {
                 if !player.queue().iter().any(|i| i.path == item.path) {
                     added += 1;
                 }
                 if next {
-                    player.add_next(item);
+                    player.add_next(item.clone());
                 } else {
-                    player.add_end(item);
+                    player.add_end(item.clone());
                 }
             }
         }
