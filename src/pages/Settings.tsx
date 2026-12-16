@@ -1,7 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import {
   AppWindow,
+  ClockCounterClockwise,
+  EyeSlash,
+  FileText,
+  GearSix,
+  Image as ImageIcon,
   Info,
   Key,
   PlayCircle,
@@ -43,6 +48,13 @@ function fmtBytes(bytes: number) {
   }
   return `${v >= 100 ? Math.round(v) : v.toFixed(1)} ${units[u]}`;
 }
+
+const STO_ICONS: Record<string, ReactNode> = {
+  history: <ClockCounterClockwise size={15} />,
+  lyrics: <FileText size={15} />,
+  artwork: <ImageIcon size={15} />,
+  settings: <GearSix size={15} />,
+};
 
 function formatListenCode(code: string) {
   return code.length > 4 ? `${code.slice(0, 4)}-${code.slice(4)}` : code;
@@ -843,23 +855,25 @@ export default function Settings() {
         <div className="field">
           <span>{t("set.storage")}</span>
           <span className="license-note">{t("set.storageNote")}</span>
-          {storage.map((row) => (
-            <div className="row" key={row.key}>
-              <span>
-                {t(`set.sto.${row.key}` as MsgKey)}
-                <span className="license-note">
-                  {" "}
-                  · {fmtBytes(row.bytes)}
-                  {row.files > 1 ? ` · ${t("set.stoFiles", { n: row.files })}` : ""}
+          <div className="stolist">
+            {storage.map((row) => (
+              <div className="stolist__row" key={row.key}>
+                <span className="stolist__icon">{STO_ICONS[row.key] ?? <GearSix size={15} />}</span>
+                <span className="stolist__text">
+                  <span className="stolist__label">{t(`set.sto.${row.key}` as MsgKey)}</span>
+                  <span className="stolist__meta">
+                    {fmtBytes(row.bytes)}
+                    {row.files > 1 ? ` · ${t("set.stoFiles", { n: row.files })}` : ""}
+                  </span>
                 </span>
-              </span>
-              {row.clearable && (
-                <button onClick={() => clearStorageRow(row.key)}>
-                  {t("set.stoClear")}
-                </button>
-              )}
-            </div>
-          ))}
+                {row.clearable && (
+                  <button className="gbtn gbtn--danger" onClick={() => clearStorageRow(row.key)}>
+                    {t("set.stoClear")}
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
           {storageNote && <span className="share__note" role="status">{storageNote}</span>}
         </div>
         <div className="field">
@@ -868,14 +882,21 @@ export default function Settings() {
           {hidden.size === 0 && (
             <span className="license-note">{t("set.hiddenEmpty")}</span>
           )}
-          {[...hidden].map((path) => (
-            <div className="row" key={path}>
-              <span>
-                {hiddenTitles.get(path) ?? path.split(/[\\/]/).pop() ?? path}
-              </span>
-              <button onClick={() => unhide(path)}>{t("set.unhide")}</button>
+          {hidden.size > 0 && (
+            <div className="stolist">
+              {[...hidden].map((path) => (
+                <div className="stolist__row" key={path}>
+                  <span className="stolist__icon"><EyeSlash size={15} /></span>
+                  <span className="stolist__text">
+                    <span className="stolist__label">
+                      {hiddenTitles.get(path) ?? path.split(/[\\/]/).pop() ?? path}
+                    </span>
+                  </span>
+                  <button className="gbtn" onClick={() => unhide(path)}>{t("set.unhide")}</button>
+                </div>
+              ))}
             </div>
-          ))}
+          )}
         </div>
 
         </div>
